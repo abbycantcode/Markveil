@@ -179,6 +179,8 @@ bash setup.sh
 5. Installs SVG and PNG icons into `~/.local/share/icons/hicolor/`, installs `.desktop` entries into `~/.local/share/applications/`, and sets `dev.abby.markveil.desktop` as the default handler for `text/markdown` and `text/x-markdown` without changing `.json` or `.txt` defaults.
 6. Registers `Super+Shift+M` as a GNOME custom keybinding when `gsettings` is writable, and skips it on KDE, Sway, Hyprland, XFCE, or headless environments.
 
+After upgrading an older installation, reopen Markveil. If a GNOME dock shortcut still points to the old desktop entry, pin Markveil again from the app grid.
+
 ## CLI reference
 
 `markveil`, `mdv`, and `md-viewer` accept the same arguments.
