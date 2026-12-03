@@ -37,9 +37,9 @@ Tradeoffs: Markveil targets Linux desktops with GTK3 and WebKit2GTK 4.1. It has 
 
 ## The Folio workspace
 
-Folio opens new installations with a forest-green toolbar, sage sidebar, and ivory reading surface. Select a file under **Open documents**, then switch between four sidebar tabs below it: **Outline**, **Context**, **Comments**, and **Agentic Env**. Collapse the sidebar with `Ctrl+B` to give the document more room. When multiple files are open, their tabs move above the document.
+Folio opens new installations with a forest-green toolbar, sage sidebar, and ivory reading surface. Select a file under **Open documents**, then switch between four sidebar tabs below it: **Outline**, **Context**, **Comments**, and **Agent environments**. Collapse the sidebar with `Ctrl+B` to give the document more room. When multiple files are open and the sidebar is hidden, their tabs move above the document.
 
-Choose **Preview**, **Split**, or **Edit** in the toolbar. The menu contains **Ask local agent**, **Open Clipboard**, theme switching, and preferences. Existing theme and sidebar preferences carry over. To open a document in Folio, run `mdv --theme folio README.md`.
+New documents start in **Edit**. Existing files open in **Preview**. Choose **Split** in the toolbar to edit alongside the rendered document. The application menu includes **Recent Files**, **Review & Agent**, and **View** submenus.
 
 ## Live demo: Watch mode & `*.review.md` round-trip
 
@@ -86,7 +86,7 @@ Choose **Preview**, **Split**, or **Edit** in the toolbar. The menu contains **A
 Markveil discovers and classifies coding-agent files offline across both global user directories (`~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.cursor`, `~/.config/opencode`, `~/.grok`, plus standalone `~/.config/CLAUDE.md`, `~/.config/GEMINI.md`, and `~/.antigravity/GEMINI.md`) and project-local roots (repository-level `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `MEMORY.md`, and local `.claude/`, `.codex/`, `.agents/`, `.gemini/`, `.cursor/`, `.opencode/`, `skills/`, `agents/`, `rules/`, `references/`, and `prompts/` folders).
 
 - **Taxonomy.** Artifacts are tagged by environment (`claude`, `codex`, `gemini`, `agents`, `cursor`, `opencode`, `grok`, `project`), scope (`global` or `project`), and kind (`skill`, `agent`, `rule`, `command`, `reference`, `prompt`, `memory`, `config`).
-- **4th sidebar tab & Welcome browser.** Open the **Agentic Env** tab in the sidebar—or browse **Agentic Environments** on the Welcome screen—to filter by free-text query, scope (`All`, `Project`, `Global`), environment, or kind. Scans run asynchronously off the GTK main thread.
+- **Agent environments.** Open an environment card in the sidebar or on the Welcome screen to browse its files. Search by name or path, or narrow the results by scope and file type. Scans run asynchronously off the GTK main thread.
 - **Inline classification strip & Context card.** Opening a classified artifact renders an editorial `.mdv-agentic-strip` header above the document body showing badges, relative path, estimated tokens, triggers/globs, and clickable sibling `references/` and `scripts/` links. The **Context** tab displays the same metadata in an **Agentic artifact** card with clickable related-file links.
 
 ### Watch mode
@@ -176,7 +176,7 @@ bash setup.sh
 2. Creates `.venv` with `--system-site-packages` and ensures `markdown` and `pyyaml` are available.
 3. Verifies GTK3, WebKit2 4.1, GtkSourceView 3/300, Pygments, `mdviewer` imports, icons, and bundled KaTeX and Mermaid assets.
 4. Symlinks `markveil`, `mdv`, `md-viewer` (compatibility alias), and `md-viewer-clipboard` into `~/.local/bin/`.
-5. Installs SVG and PNG icons into `~/.local/share/icons/hicolor/`, installs `.desktop` entries into `~/.local/share/applications/`, and sets `markveil.desktop` as the default handler for `text/markdown` and `text/x-markdown` without changing `.json` or `.txt` defaults.
+5. Installs SVG and PNG icons into `~/.local/share/icons/hicolor/`, installs `.desktop` entries into `~/.local/share/applications/`, and sets `dev.abby.markveil.desktop` as the default handler for `text/markdown` and `text/x-markdown` without changing `.json` or `.txt` defaults.
 6. Registers `Super+Shift+M` as a GNOME custom keybinding when `gsettings` is writable, and skips it on KDE, Sway, Hyprland, XFCE, or headless environments.
 
 ## CLI reference

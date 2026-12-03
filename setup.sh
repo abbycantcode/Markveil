@@ -113,11 +113,11 @@ fi
 
 echo "[*] Installing desktop entries..."
 mkdir -p ~/.local/share/applications
-rm -f ~/.local/share/applications/md-viewer.desktop
 sed \
     -e "s|^Exec=markveil|Exec=$HOME/.local/bin/markveil|" \
     -e "s|^TryExec=markveil|TryExec=$HOME/.local/bin/markveil|" \
-    "$SCRIPT_DIR/markveil.desktop" > ~/.local/share/applications/markveil.desktop
+    "$SCRIPT_DIR/dev.abby.markveil.desktop" > ~/.local/share/applications/dev.abby.markveil.desktop
+rm -f ~/.local/share/applications/{md-viewer,markveil}.desktop
 sed \
     -e "s|^Exec=md-viewer-clipboard|Exec=$HOME/.local/bin/md-viewer-clipboard|" \
     -e "s|^TryExec=md-viewer-clipboard|TryExec=$HOME/.local/bin/md-viewer-clipboard|" \
@@ -128,7 +128,7 @@ fi
 
 if command -v xdg-mime >/dev/null 2>&1; then
     echo "[*] Setting Markveil as default handler for Markdown MIME types..."
-    xdg-mime default markveil.desktop text/markdown text/x-markdown || true
+    xdg-mime default dev.abby.markveil.desktop text/markdown text/x-markdown || true
 else
     echo "[!] xdg-mime not found; skipping MIME default registration."
 fi
