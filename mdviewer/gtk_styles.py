@@ -47,6 +47,8 @@ def build_gtk_css(theme_id: str, zoom_level: float = 1.0) -> str:
     editor_pt = max(8, min(28, int(round(11 * clamped_zoom))))
 
     return f"""
+@define-color placeholder_text_color {t.muted};
+
 window.markveil-window,
 window.markveil-window.background,
 dialog.markveil-window,
@@ -768,30 +770,7 @@ window.markveil-window .workspace-location {{
     font-size: 0.9em;
 }}
 
-/* Agentic Environment Badges & Filter Pills (strictly Markveil palette) */
-window.markveil-window .env-scope-group button {{
-    background-image: none;
-    background-color: {t.bg};
-    color: {t.text};
-    border: 1px solid {t.border};
-    border-radius: 4px;
-    padding: 2px 7px;
-    font-size: 0.84em;
-    min-height: 22px;
-}}
-window.markveil-window .env-scope-group button label {{
-    color: {t.text};
-}}
-window.markveil-window .env-scope-group button:checked {{
-    background-image: none;
-    background-color: {t.selection_bg};
-    color: {t.selection_text};
-    border-color: {t.accent};
-    font-weight: bold;
-}}
-window.markveil-window .env-scope-group button:checked label {{
-    color: {t.selection_text};
-}}
+/* Agent environment badges in the Context tab */
 window.markveil-window .env-badge {{
     background-color: {t.surface_alt};
     color: {t.text};
@@ -810,20 +789,56 @@ window.markveil-window .env-badge-accent {{
     font-family: "IBM Plex Mono", "Ubuntu Mono", monospace;
     font-size: 0.76em;
 }}
-window.markveil-window .env-welcome-list {{
-    background-color: {t.surface};
+window.markveil-window .env-browser {{
+    padding: 10px 12px 6px;
+}}
+window.markveil-window .env-browser .env-results {{
+    background-color: transparent;
+    padding: 2px 0;
+}}
+window.markveil-window .env-browser entry image {{
+    color: {t.muted};
+    opacity: 1;
+}}
+window.markveil-window .env-browser .env-empty,
+window.markveil-window .env-browser .env-meta,
+window.markveil-window .env-browser .env-count,
+window.markveil-window .env-browser .env-results row .env-meta,
+window.markveil-window .env-browser .env-results row .env-count {{
+    color: {t.muted};
+}}
+window.markveil-window .env-browser .env-empty {{
+    padding: 12px 6px;
+}}
+window.markveil-window .env-browser .env-meta,
+window.markveil-window .env-browser .env-count {{
+    font-size: 0.85em;
+}}
+window.markveil-window .env-browser .env-results row.env-card {{
+    background-color: {t.bg};
     border: 1px solid {t.border};
     border-radius: 6px;
-    padding: 4px;
+    padding: 7px 9px;
+    margin-bottom: 5px;
 }}
-window.markveil-window .env-welcome-list row {{
-    background-image: none;
-    background-color: transparent;
-    border-radius: 4px;
-    padding: 4px 6px;
+window.markveil-window .env-browser .env-card-title {{
+    font-weight: 700;
 }}
-window.markveil-window .env-welcome-list row:hover {{
+window.markveil-window .env-browser .env-results row.env-file {{
+    padding: 6px 8px;
+    border-bottom: 1px solid {t.border};
+    border-radius: 0;
+}}
+window.markveil-window .env-browser .env-results row.env-more label {{
+    color: {t.accent};
+    font-weight: 700;
+}}
+window.markveil-window .env-browser .env-results row:hover,
+window.markveil-window .env-browser .env-results row:focus {{
     background-color: {t.surface_alt};
+}}
+window.markveil-window .env-browser .env-results row.env-card:hover {{
+    border-color: {t.border_strong};
 }}
 
 /* Cards, Search Bar, StatusBar, Notebook, Editor, Progress */
@@ -902,6 +917,53 @@ window.markveil-window progressbar progress {{
     min-height: 4px;
     border: 0;
 }}
+/* Application menu rows, annotations and submenu headers */
+popover.markveil-popover.app-menu {{
+    border-color: {t.border_strong};
+    border-radius: 8px;
+}}
+popover.markveil-popover.app-menu viewport {{
+    background-color: {t.bg};
+}}
+popover.markveil-popover.app-menu .menu-action,
+popover.markveil-popover.app-menu .menu-submenu,
+popover.markveil-popover.app-menu .menu-back,
+popover.markveil-popover.app-menu checkbutton {{
+    min-height: 25px;
+    padding: 4px 9px;
+    border-radius: 4px;
+}}
+popover.markveil-popover.app-menu .menu-back {{
+    font-weight: 700;
+}}
+popover.markveil-popover.app-menu modelbutton,
+popover.markveil-popover.app-menu modelbutton arrow {{
+    color: {t.text};
+}}
+popover.markveil-popover.app-menu separator {{
+    background-color: {t.border};
+    margin: 0 7px;
+}}
+popover.markveil-popover.app-menu .menu-secondary,
+popover.markveil-popover.app-menu .menu-action:disabled label {{
+    color: {t.muted};
+}}
+popover.markveil-popover.app-menu .menu-secondary {{
+    font-size: 0.85em;
+}}
+popover.markveil-popover.app-menu .menu-action:disabled label {{
+    opacity: 0.75;
+}}
+popover.markveil-popover.app-menu checkbutton:hover {{
+    background-color: {t.surface_alt};
+}}
+popover.markveil-popover.app-menu .menu-action:focus,
+popover.markveil-popover.app-menu modelbutton:focus,
+popover.markveil-popover.app-menu checkbutton:focus {{
+    outline: 1px solid {t.accent};
+    outline-offset: -2px;
+}}
+
 window.markveil-window button:focus,
 window.markveil-window row:focus {{
     outline-style: solid;

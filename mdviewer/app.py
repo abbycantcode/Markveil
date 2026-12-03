@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Callable
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
@@ -23,7 +24,7 @@ else:
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from mdviewer import clipboard as _clipboard_mod  # noqa: E402
+from mdviewer import APP_ID, clipboard as _clipboard_mod  # noqa: E402
 from mdviewer.cli import LaunchOptions  # noqa: E402
 from mdviewer.clipboard import read_clipboard_smart, write_clipboard_text  # noqa: E402
 from mdviewer.config import (  # noqa: E402
@@ -121,7 +122,7 @@ class MarkdownViewerApp(Gtk.Application):
         self,
         launch_options: LaunchOptions | None = None,
         *,
-        application_id: str | None = "dev.abby.markveil",
+        application_id: str | None = APP_ID,
     ) -> None:
         super().__init__(
             application_id=application_id,
@@ -158,6 +159,14 @@ class MarkdownViewerApp(Gtk.Application):
     # ------------------------------------------------------------------
     # Gtk.Application Lifecycle
     # ------------------------------------------------------------------
+    def do_startup(self) -> None:
+        Gtk.Application.do_startup(self)
+        # Match the desktop entry on both Wayland and X11, including CLI aliases.
+        app_id = self.get_application_id()
+        if app_id:
+            GLib.set_prgname(app_id)
+            Gdk.set_program_class(app_id)
+
     def do_activate(self) -> None:
         if self.window is not None:
             self.window.present()
@@ -350,7 +359,8 @@ class MarkdownViewerApp(Gtk.Application):
         self._menu_btn.set_image(
             Gtk.Image.new_from_icon_name("open-menu-symbolic", Gtk.IconSize.BUTTON)
         )
-        self._menu_btn.set_tooltip_text("Menu")
+        self._menu_btn.set_tooltip_text("Application menu")
+        self._menu_btn.get_accessible().set_name("Application menu")
         self._menu_popover = self._build_menu_popover(self._menu_btn)
         self._menu_btn.set_popover(self._menu_popover)
         hb.pack_end(self._menu_btn)
@@ -373,93 +383,151 @@ class MarkdownViewerApp(Gtk.Application):
 
         win.set_titlebar(hb)
 
-    def _build_menu_popover(self, relative_to: Gtk.Widget) -> Gtk.Popover:
-        pop = Gtk.Popover.new(relative_to)
+    def _build_menu_popover(self, relative_to: Gtk.Widget) -> Gtk.PopoverMenu:
+        pop = Gtk.PopoverMenu(relative_to=relative_to, position=Gtk.PositionType.BOTTOM)
         pop.get_style_context().add_class("markveil-popover")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        box.set_margin_top(6)
-        box.set_margin_bottom(6)
-        box.set_margin_start(6)
-        box.set_margin_end(6)
-        box.set_size_request(240, -1)
+        pop.get_style_context().add_class("app-menu")
 
-        def add_item(label: str, callback: object) -> Gtk.ModelButton:
-            btn = Gtk.ModelButton()
-            btn.set_label(label)
-            btn.connect("clicked", lambda _b: (pop.popdown(), callback()))
-            box.pack_start(btn, False, False, 0)
-            return btn
+        def page(name: str, title: str = "") -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, margin=6)
+            scrolled = Gtk.ScrolledWindow()
+            scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scrolled.set_propagate_natural_height(True)
+            scrolled.set_size_request(304, -1)
+            scrolled.add(box)
+            pop.add(scrolled)
+            pop.child_set_property(scrolled, "submenu", name)
+            pop.connect("show", self._size_menu_page, scrolled)
+            if title:
+                back = Gtk.ModelButton(text=title, menu_name="main", inverted=True, centered=True)
+                back.get_style_context().add_class("menu-back")
+                back.get_accessible().set_description("Back to application menu")
+                box.pack_start(back, False, False, 0)
+                separator(box)
+            scrolled.show_all()
+            return box
 
-        def add_sep() -> None:
-            sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-            sep.set_margin_top(3)
-            sep.set_margin_bottom(3)
-            box.pack_start(sep, False, False, 0)
+        def separator(box: Gtk.Box) -> None:
+            box.pack_start(Gtk.Separator(margin_top=3, margin_bottom=3), False, False, 0)
 
-        add_item("New Tab   (Ctrl+N)", self.action_new_tab)
-        add_item("Open Clipboard   (Ctrl+Shift+V)", self.action_open_clipboard)
-        self._menu_save_as = add_item("Save As…   (Ctrl+Shift+S)", self.action_save_as)
+        def submenu(box: Gtk.Box, title: str, name: str) -> None:
+            button = Gtk.ModelButton(text=title, menu_name=name)
+            button.get_style_context().add_class("menu-submenu")
+            box.pack_start(button, False, False, 0)
 
-        add_sep()
-        rec_hdr = Gtk.Label(label="Recent files")
-        rec_hdr.get_style_context().add_class("sidebar-section-title")
-        rec_hdr.set_xalign(0.0)
-        rec_hdr.set_margin_start(8)
-        rec_hdr.set_margin_top(2)
-        box.pack_start(rec_hdr, False, False, 0)
+        main = page("main")
+        self._add_menu_action(main, pop, "New Document", self.action_new_tab, "Ctrl+N")
+        self._add_menu_action(main, pop, "Open Clipboard", self.action_open_clipboard, "Ctrl+Shift+V")
+        submenu(main, "Recent Files", "recent")
 
+        separator(main)
+        self._menu_save_as = self._add_menu_action(
+            main, pop, "Save As…", self.action_save_as, "Ctrl+Shift+S"
+        )
+        self._menu_print = self._add_menu_action(
+            main, pop, "Print / Export PDF…", self.action_print, "Ctrl+P"
+        )
+        self._menu_copy_path = self._add_menu_action(
+            main, pop, "Copy File Path", self.action_copy_file_path, "Ctrl+Shift+C"
+        )
+
+        separator(main)
+        submenu(main, "Review & Agent", "review")
+        submenu(main, "View", "view")
+        self._add_menu_action(main, pop, "Preferences…", self.action_preferences)
+        self._add_menu_action(main, pop, "Keyboard Shortcuts", self.action_shortcuts, "F1")
+
+        recent = page("recent", "Recent Files")
         self._menu_recent_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        box.pack_start(self._menu_recent_box, False, False, 0)
+        recent.pack_start(self._menu_recent_box, False, False, 0)
 
-        add_sep()
-        self._agent_btn = add_item("Ask local agent…   (Ctrl+Shift+A)", self.action_ask_agent)
-        self._theme_btn = add_item("Cycle theme   (Ctrl+T)", self.cycle_theme)
-        add_item("Compare / Visual Diff…   (Ctrl+D)", self.action_open_diff_picker)
-        add_item("Add Review Comment   (Ctrl+Shift+M)", self.action_add_comment)
-        add_item("Export Review Comments…", self.action_export_reviews)
-        add_item("Print / Export PDF…   (Ctrl+P)", self.action_print)
-        add_item("Copy File Path   (Ctrl+Shift+C)", self.action_copy_file_path)
+        review = page("review", "Review & Agent")
+        self._add_menu_action(review, pop, "Visual Diff…", self.action_open_diff_picker, "Ctrl+D")
+        self._menu_add_comment = self._add_menu_action(
+            review, pop, "Add Review Comment", self.action_add_comment, "Ctrl+Shift+M"
+        )
+        self._menu_export_reviews = self._add_menu_action(
+            review, pop, "Export Review Comments…", self.action_export_reviews
+        )
+        separator(review)
+        self._agent_btn = self._add_menu_action(
+            review, pop, "Ask Local Agent…", self.action_ask_agent, "Ctrl+Shift+A"
+        )
 
-        add_sep()
+        view = page("view", "View")
+        self._add_menu_action(view, pop, "Cycle Theme", self.cycle_theme, "Ctrl+T")
         self._menu_status_bar_btn = Gtk.CheckButton(label="Show Status Bar")
         self._menu_status_bar_btn.set_active(self.config.status_bar_visible)
-        self._menu_status_bar_btn.set_margin_start(6)
         self._menu_status_bar_btn.connect("toggled", self._on_status_bar_menu_toggled)
-        box.pack_start(self._menu_status_bar_btn, False, False, 0)
+        view.pack_start(self._menu_status_bar_btn, False, False, 0)
 
-        add_item("Preferences…", self.action_preferences)
-        add_item("Keyboard Shortcuts   (F1)", self.action_shortcuts)
-
-        box.show_all()
-        pop.add(box)
+        for box in (main, recent, review, view):
+            box.show_all()
         pop.connect("show", self._refresh_recent_menu)
         return pop
 
-    def _refresh_recent_menu(self, _popover: Gtk.Popover) -> None:
-        for child in list(self._menu_recent_box.get_children()):
-            self._menu_recent_box.remove(child)
+    def _size_menu_page(self, _popover: Gtk.Popover, page: Gtk.ScrolledWindow) -> None:
+        height = self.window.get_allocated_height() if self.window is not None else 500
+        page.set_max_content_height(max(160, min(440, height - 80)))
 
-        existing = [p for p in self.config.recent_files if Path(p).is_file()][:6]
+    def _add_menu_action(
+        self,
+        box: Gtk.Box,
+        popover: Gtk.Popover,
+        title: str,
+        callback: Callable[[], object],
+        shortcut: str = "",
+        *,
+        subtitle: str = "",
+    ) -> Gtk.Button:
+        button = Gtk.Button()
+        button.get_style_context().add_class("menu-action")
+        button.get_accessible().set_name(title)
+        if shortcut or subtitle:
+            button.get_accessible().set_description(", ".join(filter(None, (subtitle, shortcut))))
+        content = Gtk.Box(spacing=12)
+        labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        label = Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        labels.pack_start(label, False, False, 0)
+        if subtitle:
+            sublabel = Gtk.Label(label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.START)
+            sublabel.get_style_context().add_class("menu-secondary")
+            labels.pack_start(sublabel, False, False, 0)
+        content.pack_start(labels, True, True, 0)
+        if shortcut:
+            hint = Gtk.Label(label=shortcut, xalign=1)
+            hint.get_style_context().add_class("menu-secondary")
+            content.pack_end(hint, False, False, 0)
+        button.add(content)
+
+        def activate(_button: Gtk.Button) -> None:
+            popover.hide()
+            callback()
+
+        button.connect("clicked", activate)
+        box.pack_start(button, False, False, 0)
+        return button
+
+    def _refresh_recent_menu(self, popover: Gtk.Popover) -> None:
+        for child in self._menu_recent_box.get_children():
+            child.destroy()
+
+        existing = [Path(p) for p in self.config.recent_files if Path(p).is_file()]
+        for path in existing:
+            try:
+                parent = str(Path("~") / path.parent.relative_to(Path.home()))
+            except ValueError:
+                parent = str(path.parent)
+            button = self._add_menu_action(
+                self._menu_recent_box, popover, path.name,
+                lambda path=path: self.open_file(str(path)),
+                subtitle=parent,
+            )
+            button.set_tooltip_text(str(path))
         if not existing:
-            lbl = Gtk.Label(label="No recent files")
-            lbl.get_style_context().add_class("muted-label")
-            lbl.set_xalign(0.0)
-            lbl.set_margin_start(10)
-            self._menu_recent_box.pack_start(lbl, False, False, 0)
-        else:
-            for file_path in existing:
-                btn = Gtk.ModelButton()
-                btn.set_label(Path(file_path).name)
-                btn.set_tooltip_text(file_path)
-                btn.connect(
-                    "clicked",
-                    lambda _b, fp=file_path: (
-                        self._menu_popover.popdown(),
-                        self.open_file(fp),
-                    ),
-                )
-                self._menu_recent_box.pack_start(btn, False, False, 0)
-
+            label = Gtk.Label(label="No recent files", xalign=0, margin=8)
+            label.get_style_context().add_class("menu-secondary")
+            self._menu_recent_box.pack_start(label, False, False, 0)
         self._menu_recent_box.show_all()
 
     def _build_statusbar(self, root: Gtk.Box) -> None:
@@ -959,11 +1027,6 @@ class MarkdownViewerApp(Gtk.Application):
         except Exception as exc:
             print(f"[markveil] Failed to load GTK CSS: {exc}", file=sys.stderr)
 
-        if hasattr(self, "_theme_btn"):
-            self._theme_btn.set_label(
-                f"Cycle theme  ·  {THEMES[self.resolved_theme].name}   (Ctrl+T)"
-            )
-
     def set_theme(self, theme_id: str) -> None:
         self.config.theme = theme_id
         self.resolved_theme = resolve_theme_id(theme_id, system_dark=self.system_dark)
@@ -1003,6 +1066,11 @@ class MarkdownViewerApp(Gtk.Application):
         self._search_btn.set_sensitive(has_tab)
         self._agent_btn.set_sensitive(has_tab and not self.quick_mode)
         self._menu_save_as.set_sensitive(has_tab and not tab.readonly)
+        self._menu_print.set_sensitive(has_tab)
+        self._menu_copy_path.set_sensitive(has_tab and bool(tab.current_file))
+        self._menu_add_comment.set_sensitive(has_tab and not tab.diff_active)
+        self._menu_export_reviews.set_sensitive(has_tab and len(tab.review_session) > 0)
+        self._menu_status_bar_btn.set_sensitive(not self.quick_mode)
 
         if self.quick_mode:
             self._sidebar_btn.hide()
@@ -1148,7 +1216,7 @@ class MarkdownViewerApp(Gtk.Application):
                     tab.current_file,
                     has_active_document=True,
                 )
-                self.sidebar.set_project_context(tab.current_file)
+                self.sidebar.env_browser.set_project_context(tab.current_file)
         finally:
             self._suppress_ui_signals = False
 
@@ -1170,7 +1238,7 @@ class MarkdownViewerApp(Gtk.Application):
     # Actions
     # ------------------------------------------------------------------
     def action_new_tab(self) -> None:
-        self.open_text_tab(text="# New Document\n\n", display_name="Untitled.md", mode="split")
+        self.open_text_tab(text="", mode="edit")
 
     def action_open_file(self) -> None:
         fc = Gtk.FileChooserNative.new(
@@ -1242,7 +1310,7 @@ class MarkdownViewerApp(Gtk.Application):
             tab = self.open_text_tab(
                 text="",
                 display_name="Clipboard.md",
-                mode="split",
+                mode="edit",
                 clipboard_mode=True,
                 clipboard_was_html=False,
             )
@@ -1252,7 +1320,7 @@ class MarkdownViewerApp(Gtk.Application):
         self.open_text_tab(
             text=text,
             display_name="Clipboard.md",
-            mode="preview" if text else "split",
+            mode="preview" if text else "edit",
             clipboard_mode=True,
             clipboard_was_html=was_html,
         )

@@ -54,7 +54,11 @@ EOF
   chmod 755 "${pkgdir}/usr/bin/md-viewer-clipboard"
 
   # Desktop entries
-  install -Dm644 markveil.desktop "${pkgdir}/usr/share/applications/markveil.desktop"
+  local desktop_file=dev.abby.markveil.desktop
+  if [[ ! -f "${desktop_file}" ]]; then
+    desktop_file=markveil.desktop  # v2.0.0 release archive
+  fi
+  install -Dm644 "${desktop_file}" "${pkgdir}/usr/share/applications/${desktop_file}"
   install -Dm644 md-viewer-clipboard.desktop "${pkgdir}/usr/share/applications/md-viewer-clipboard.desktop"
 
   # Application icons

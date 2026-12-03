@@ -1,0 +1,356 @@
+"""Browse agent files by environment in the sidebar and on the welcome screen."""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+from typing import Callable
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+
+from gi.repository import GLib, Gtk, Pango  # noqa: E402
+
+from mdviewer.agentic_env import (  # noqa: E402
+    AgenticArtifact,
+    AgenticCatalog,
+    discover_agentic_catalog_async,
+    find_project_root,
+)
+
+_ENV_NAMES = {
+    "agents": "Shared agents",
+    "claude": "Claude Code",
+    "codex": "Codex",
+    "cursor": "Cursor",
+    "gemini": "Gemini",
+    "grok": "Grok",
+    "opencode": "OpenCode",
+    "project": "Project files",
+}
+_KIND_NAMES = {
+    "skill": "Skill",
+    "agent": "Agent",
+    "rule": "Rule",
+    "command": "Command",
+    "reference": "Reference",
+    "prompt": "Prompt",
+    "memory": "Memory",
+    "config": "Config",
+}
+_PAGE_SIZE = 35
+
+
+def _environment_name(source: str) -> str:
+    return _ENV_NAMES.get(source, source.replace("-", " ").title())
+
+
+def _artifact_title(artifact: AgenticArtifact) -> str:
+    path = Path(artifact.rel_path)
+    owner = path.parent.parent
+    if (
+        path.suffix in (".yaml", ".yml")
+        and path.parent.name == "agents"
+        and owner.parent.name in ("skills", "skills-cursor")
+        and artifact.name == path.stem
+    ):
+        return owner.name
+    return artifact.name or path.name
+
+
+def _label(text: str = "", style: str = "", *, ellipsize=Pango.EllipsizeMode.END) -> Gtk.Label:
+    label = Gtk.Label(label=text, xalign=0)
+    label.set_ellipsize(ellipsize)
+    if style:
+        label.get_style_context().add_class(style)
+    return label
+
+
+class AgenticEnvBrowser(Gtk.Box):
+    """Show only environment cards until the user opens one."""
+
+    def __init__(
+        self,
+        on_open_file: Callable[[str], None] | None,
+        *,
+        project_root: str | Path | None = None,
+        compact: bool = False,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        self.get_style_context().add_class("env-browser")
+        self._on_open_file = on_open_file
+        self._project_root = Path(project_root) if project_root is not None else None
+        self._catalog: AgenticCatalog | None = None
+        self._scan_seq = 0
+        self._loading = False
+        self._destroyed = False
+        self._scan_error = False
+        self._environment: str | None = None
+        self._files: list[AgenticArtifact] = []
+        self._shown_files = 0
+        self._file_names: Counter[str] = Counter()
+
+        heading = Gtk.Box(spacing=6)
+        self._back = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.MENU)
+        self._back.set_tooltip_text("All agent environments")
+        self._back.get_accessible().set_name("All agent environments")
+        self._back.set_no_show_all(True)
+        self._back.connect("clicked", self._go_back)
+        heading.pack_start(self._back, False, False, 0)
+        self._title = _label("Agent environments", "sidebar-section-title")
+        heading.pack_start(self._title, True, True, 0)
+        self._count = _label(style="env-count")
+        heading.pack_start(self._count, False, False, 0)
+        self._refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU)
+        self._refresh.set_tooltip_text("Refresh agent environments")
+        self._refresh.get_accessible().set_name("Refresh agent environments")
+        self._refresh.connect("clicked", lambda _button: self.refresh(force=True))
+        heading.pack_start(self._refresh, False, False, 0)
+        self.pack_start(heading, False, False, 0)
+
+        self._search = Gtk.SearchEntry(placeholder_text="Search agent files", width_chars=12)
+        self._search.get_accessible().set_name("Search agent files")
+
+        self._scope = Gtk.ComboBoxText()
+        for value, label in (("all", "All scopes"), ("project", "Project"), ("global", "Global")):
+            self._scope.append(value, label)
+
+        self._kind = Gtk.ComboBoxText()
+        self._kind.append("all", "All types")
+        for value, label in _KIND_NAMES.items():
+            self._kind.append(value, label)
+
+        filters = Gtk.Box(spacing=6, homogeneous=compact)
+        for combo, label in ((self._scope, "Filter by scope"), (self._kind, "Filter by file type")):
+            combo.set_active_id("all")
+            combo.set_tooltip_text(label)
+            combo.get_accessible().set_name(label)
+            combo.connect("changed", self._render)
+            filters.pack_start(combo, True, True, 0)
+
+        if compact:
+            self.pack_start(self._search, False, False, 0)
+        else:
+            filters.pack_start(self._search, True, True, 0)
+        self.pack_start(filters, False, False, 0)
+        self._search.connect("search-changed", self._render)
+
+        self._scrolled = Gtk.ScrolledWindow()
+        self._scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        if not compact:
+            self._scrolled.set_max_content_height(260)
+            self._scrolled.set_propagate_natural_height(True)
+        self._list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self._list.get_style_context().add_class("env-results")
+        self._list.connect("row-activated", self._activate_row)
+        self._empty = Gtk.Label(xalign=0, wrap=True)
+        self._empty.get_style_context().add_class("env-empty")
+        self._list.set_placeholder(self._empty)
+        self._empty.show()
+        self._scrolled.add(self._list)
+        self.pack_start(self._scrolled, True, True, 0)
+
+        self.connect("map", lambda _widget: GLib.idle_add(self._ensure_catalog))
+        self.connect("destroy", self._on_destroy)
+
+    def _on_destroy(self, _widget: Gtk.Widget) -> None:
+        self._destroyed = True
+
+    def _ensure_catalog(self) -> bool:
+        if not self._destroyed and self.get_mapped() and self._catalog is None and not self._loading:
+            self.refresh()
+        return False
+
+    def set_project_context(self, file_path: str | None) -> None:
+        root = find_project_root(file_path)
+        if root == self._project_root:
+            return
+        self._project_root = root
+        self._scan_seq += 1
+        self._catalog = None
+        self._loading = False
+        if self.get_mapped():
+            self.refresh()
+
+    def refresh(self, *, force: bool = False) -> None:
+        self._scan_seq += 1
+        scan_seq = self._scan_seq
+        self._loading = True
+        self._scan_error = False
+        self._render()
+
+        def apply_catalog(catalog: AgenticCatalog) -> bool:
+            if not self._destroyed and scan_seq == self._scan_seq:
+                self.set_catalog(catalog)
+            return False
+
+        try:
+            discover_agentic_catalog_async(
+                lambda catalog: GLib.idle_add(apply_catalog, catalog),
+                project_root=self._project_root,
+                force_refresh=force,
+            )
+        except RuntimeError:
+            self._loading = False
+            self._scan_error = True
+            self._render()
+
+    def set_catalog(self, catalog: AgenticCatalog) -> None:
+        """Show this catalog and discard results from any earlier scan."""
+        self._scan_seq += 1
+        self._catalog = catalog
+        self._loading = False
+        self._scan_error = False
+        self._render()
+
+    def _render(self, *_args: object) -> None:
+        for row in self._list.get_children():
+            row.destroy()
+        self._refresh.set_sensitive(not self._loading)
+        self._back.set_visible(self._environment is not None)
+        self._title.set_text(
+            _environment_name(self._environment) if self._environment else "Agent environments"
+        )
+
+        scope = self._scope.get_active_id() or "all"
+        kind = self._kind.get_active_id() or "all"
+        query = self._search.get_text().strip()
+        # Environment labels can differ from their directory names.
+        if self._catalog:
+            env_source = self._environment or "all"
+            matching_sources = {
+                source for source in self._catalog.counts_by_env()
+                if query and query.casefold() in _environment_name(source).casefold()
+            }
+            if matching_sources:
+                filtered = [
+                    art for art in self._catalog.filter(scope, env_source, kind)
+                    if art.env_source in matching_sources
+                ]
+                matching_paths = {art.path for art in filtered}
+                filtered.extend(
+                    art for art in self._catalog.filter(scope, env_source, kind, query)
+                    if art.path not in matching_paths
+                )
+            else:
+                filtered = self._catalog.filter(scope, env_source, kind, query)
+        else:
+            filtered = []
+
+        self._count.set_text(f"{len(filtered):,}" if filtered else "")
+        self._count.get_accessible().set_name(f"{len(filtered):,} files")
+        if self._loading:
+            self._empty.set_text("Scanning agent environments…")
+        elif self._scan_error:
+            self._empty.set_text("Couldn’t scan agent environments. Try refreshing.")
+        elif query or scope != "all" or kind != "all":
+            self._empty.set_text("No files match these filters.")
+        elif self._environment:
+            self._empty.set_text("No files in this environment.")
+        else:
+            self._empty.set_text("No agent files found.")
+        self._scrolled.get_vadjustment().set_value(0)
+
+        if self._environment:
+            self._files = filtered
+            self._shown_files = 0
+            self._file_names = Counter(_artifact_title(art).casefold() for art in filtered)
+            self._append_files()
+        else:
+            groups: dict[str, Counter[str]] = {}
+            for art in filtered:
+                groups.setdefault(art.env_source, Counter())[art.scope] += 1
+            for source in sorted(groups, key=_environment_name):
+                self._append_card(source, groups[source], scope)
+
+    def _append_card(self, source: str, counts: Counter[str], scope: str) -> None:
+        name = _environment_name(source)
+        total = sum(counts.values())
+        if len(counts) == 1:
+            subtitle = next(iter(counts)).title()
+        else:
+            subtitle = " · ".join(f"{counts[key]:,} {key}" for key in ("project", "global") if counts[key])
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        text.pack_start(_label(name, "env-card-title"), False, False, 0)
+        if scope == "all" and subtitle:
+            text.pack_start(_label(subtitle, "env-meta"), False, False, 0)
+
+        content = Gtk.Box(spacing=8)
+        content.pack_start(text, True, True, 0)
+        content.pack_start(_label(f"{total:,}", "env-count"), False, False, 0)
+        content.pack_start(
+            Gtk.Image.new_from_icon_name("go-next-symbolic", Gtk.IconSize.MENU), False, False, 0
+        )
+        self._add_row(content, "env-card", f"{name}, {total:,} files", environment=source)
+
+    def _append_files(self) -> None:
+        for art in self._files[self._shown_files : self._shown_files + _PAGE_SIZE]:
+            name = _artifact_title(art)
+            repeated = self._file_names[name.casefold()] > 1
+
+            kind = _KIND_NAMES.get(art.kind, art.kind.title())
+            detail = f"{kind} · {art.scope.title()}"
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            content.pack_start(_label(name, "env-file-title"), False, False, 0)
+            content.pack_start(_label(detail, "env-meta"), False, False, 0)
+            if repeated:
+                content.pack_start(
+                    _label(art.rel_path, "env-meta", ellipsize=Pango.EllipsizeMode.START),
+                    False, False, 0,
+                )
+            hint = "\n".join(part for part in (art.path, art.description) if part)
+            accessible_name = f"{name}, {detail}, {art.rel_path}" if repeated else f"{name}, {detail}"
+            self._add_row(content, "env-file", accessible_name, path=art.path).set_tooltip_text(hint)
+
+        self._shown_files = min(self._shown_files + _PAGE_SIZE, len(self._files))
+        remaining = len(self._files) - self._shown_files
+        if remaining:
+            label = f"Show {min(_PAGE_SIZE, remaining)} more"
+            self._add_row(_label(label), "env-more", label)
+
+    def _add_row(
+        self,
+        child: Gtk.Widget,
+        style: str,
+        accessible_name: str,
+        *,
+        environment: str | None = None,
+        path: str | None = None,
+    ) -> Gtk.ListBoxRow:
+        row = Gtk.ListBoxRow()
+        row.environment = environment
+        row.file_path = path
+        row.get_style_context().add_class(style)
+        row.get_accessible().set_name(accessible_name)
+        row.add(child)
+        self._list.add(row)
+        row.show_all()
+        return row
+
+    def _activate_row(self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+        if row.environment is not None:
+            self._environment = row.environment
+            self._render()
+            self._back.grab_focus()
+        elif row.file_path:
+            if self._on_open_file:
+                self._on_open_file(row.file_path)
+        else:
+            index = row.get_index()
+            row.destroy()
+            self._append_files()
+            next_row = self._list.get_row_at_index(index)
+            if next_row is not None:
+                next_row.grab_focus()
+
+    def _go_back(self, _button: Gtk.Button) -> None:
+        environment = self._environment
+        self._environment = None
+        self._render()
+        for row in self._list.get_children():
+            if row.environment == environment:
+                row.grab_focus()
+                break
+        else:
+            self._search.grab_focus()

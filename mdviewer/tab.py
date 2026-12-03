@@ -2270,9 +2270,9 @@ class DocumentTab(Gtk.Box):
         self._notice_infobar.hide()
 
     def show_empty_clipboard_prompt(self) -> None:
-        """Open empty Clipboard tab in Split/Edit mode with a clear inline prompt."""
+        """Focus the editor when the clipboard is empty."""
         if not self.readonly and self.view_mode == "preview":
-            self.set_view_mode("split", rerender=False)
+            self.set_view_mode("edit", rerender=False)
         self._clipboard_status_lbl.set_text("Clipboard Studio · Empty")
         self.show_notice(
             "Clipboard is empty — paste here or copy text and click Refresh.",

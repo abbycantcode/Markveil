@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -332,10 +331,18 @@ def test_folio_document_navigation(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         first = a.get_active_tab()
         assert a.resolved_theme == "folio"
         assert first.render_count == 1
+        assert first.view_mode == "preview"
         assert first.source_buffer.get_style_scheme().get_id() == "markveil-folio"
         assert a._menu_save_as.get_sensitive() is True
 
-        draft = a.open_text_tab(text="# Draft", display_name="notes.md", mode="edit")
+        a.action_new_tab()
+        draft = a.get_active_tab()
+        assert draft is not None
+        assert draft.view_mode == "edit"
+        assert draft.get_text() == ""
+        assert draft._source_scrolled.get_visible()
+        assert not draft._preview_scrolled.get_visible()
+        assert a.window.get_focus() is draft.source_view
         assert draft.render_count == 1
         rail = a.sidebar.documents
         assert rail.get_selected_row().document is draft
@@ -362,6 +369,56 @@ def test_folio_document_navigation(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         assert a._content_stack.get_visible_child_name() == "welcome"
         assert not a.sidebar.get_visible()
         assert not a._statusbar.get_visible()
+
+    _run_app_scenario(app, verify)
+
+
+def test_application_menu_recent_files_and_disabled_actions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    from mdviewer.app import MarkdownViewerApp
+
+    files = [tmp_path / folder / "notes.md" for folder in ("first", "second")]
+    for path in files:
+        path.parent.mkdir()
+        path.write_text(f"# {path.parent.name}", encoding="utf-8")
+    app = MarkdownViewerApp()
+    app.config.recent_files = [str(path) for path in files]
+
+    def find_submenu(widget: Gtk.Widget, name: str) -> Gtk.ModelButton | None:
+        if isinstance(widget, Gtk.ModelButton) and widget.get_property("menu-name") == name:
+            return widget
+        if isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                if button := find_submenu(child, name):
+                    return button
+        return None
+
+    def verify(a: MarkdownViewerApp) -> None:
+        menu = a._menu_popover
+        a._menu_btn.set_active(True)
+        _pump_events(0.12)
+        assert menu.get_property("visible-submenu") == "main"
+        assert not a._menu_save_as.get_sensitive()
+        assert not a._menu_copy_path.get_sensitive()
+        assert not a._menu_recent_box.get_mapped()
+
+        recent = find_submenu(menu, "recent")
+        assert recent is not None
+        recent.clicked()
+        _pump_events(0.2)
+        assert menu.get_property("visible-submenu") == "recent"
+        first, second = a._menu_recent_box.get_children()
+        assert first.get_accessible().get_name() == second.get_accessible().get_name() == "notes.md"
+        assert first.get_accessible().get_description().endswith("/first")
+        assert second.get_accessible().get_description().endswith("/second")
+        second.clicked()
+        _pump_events(0.2)
+        assert a.get_active_tab().current_file == str(files[1])
+        assert a.get_active_tab().view_mode == "preview"
+        assert not menu.get_visible()
+        assert a._menu_copy_path.get_sensitive()
 
     _run_app_scenario(app, verify)
 
@@ -555,136 +612,101 @@ def test_comments_flow_dialog_validation_and_dirty_nav_guard(
 def test_agentic_env_sidebar_filtering_and_empty_clipboard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """P1-1, P0-3, & R2-P0-2: Verify Agentic Env sidebar filtering, async race guard, & empty clipboard Split UX."""
+    """Browse same-named agent files by environment and reject stale scans."""
     isolated_home = tmp_path / "home"
     isolated_home.mkdir()
     monkeypatch.setenv("HOME", str(isolated_home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
 
-    skill_file = tmp_path / "SKILL.md"
-    rule_file = tmp_path / "AGENTS.md"
-    skill_file.write_text("# My Skill\n\nInstructions.\n", encoding="utf-8")
-    rule_file.write_text("# Project Rules\n\nConventions.\n", encoding="utf-8")
-
-    @dataclass(frozen=True)
-    class _StubArtifact:
-        path: str
-        rel_path: str
-        env_source: str
-        scope: str
-        kind: str
-        name: str
-        description: str
-
-    from mdviewer.agentic_env import clear_catalog_cache
+    from mdviewer.agentic_env import AgenticArtifact, AgenticCatalog
     from mdviewer.app import MarkdownViewerApp
     from mdviewer.cli import LaunchOptions
     from mdviewer.clipboard import ClipboardPayload
 
-    clear_catalog_cache()
+    pending: list[Callable[[AgenticCatalog], None]] = []
 
-    pending_sidebar_callbacks: list[Callable[[object], None]] = []
-    pending_welcome_callbacks: list[Callable[[object], None]] = []
+    def _deferred_scan(callback, **_kwargs):
+        pending.append(callback)
 
-    def _deferred_sidebar_scan(callback, **_kwargs):
-        pending_sidebar_callbacks.append(callback)
-
-    def _deferred_welcome_scan(callback, **_kwargs):
-        pending_welcome_callbacks.append(callback)
-
-    monkeypatch.setattr(
-        "mdviewer.sidebar.discover_agentic_catalog_async", _deferred_sidebar_scan
-    )
-    monkeypatch.setattr(
-        "mdviewer.dialogs.discover_agentic_catalog_async", _deferred_welcome_scan
-    )
+    monkeypatch.setattr("mdviewer.env_browser.discover_agentic_catalog_async", _deferred_scan)
     monkeypatch.setattr(
         "mdviewer.app.read_clipboard_smart",
         lambda prefer_html_convert=True: ClipboardPayload(text="", was_html=False),
     )
 
-    app = MarkdownViewerApp(LaunchOptions(files=[str(rule_file)]))
+    rule_file = tmp_path / "AGENTS.md"
+    rule_file.write_text("# Project rules", encoding="utf-8")
+    rule = AgenticArtifact(
+        str(rule_file), rule_file.name, "project", "project", "rule", rule_file.name, ""
+    )
+    agents = []
+    for index in range(36):
+        relative = Path(f"skills/skill-{index:02d}/agents/openai.yaml")
+        path = isolated_home / relative
+        path.parent.mkdir(parents=True)
+        path.write_text("interface:\n  display_name: Example", encoding="utf-8")
+        agents.append(AgenticArtifact(
+            str(path), str(relative), "agents", "global", "agent", "openai", "interface:"
+        ))
+    catalog = AgenticCatalog((rule, *agents), str(tmp_path), 0)
+    app = MarkdownViewerApp(LaunchOptions(files=[]))
 
     def _verify(a: MarkdownViewerApp) -> None:
-        assert a.sidebar is not None
-        assert a.welcome_view is not None
+        welcome = a.welcome_view.env_browser
+        assert pending
+        welcome.set_catalog(catalog)
+        assert len(welcome._list.get_children()) == 2
+
+        a.open_file(str(rule_file))
         a.sidebar.set_active_tab("env")
         _pump_events(0.05)
-
-        # In-flight async scans were queued before manual set_agentic_artifacts()
-        assert len(pending_sidebar_callbacks) >= 1
-
-        manual_artifacts = [
-            _StubArtifact(
-                path=str(skill_file),
-                rel_path="skills/demo/SKILL.md",
-                env_source="claude",
-                scope="global",
-                kind="skill",
-                name="demo-skill",
-                description="Demo global skill",
-            ),
-            _StubArtifact(
-                path=str(rule_file),
-                rel_path="AGENTS.md",
-                env_source="project",
-                scope="project",
-                kind="rule",
-                name="AGENTS.md",
-                description="Repo instructions",
-            ),
-        ]
-        a.sidebar.set_agentic_artifacts(manual_artifacts)
-        a.welcome_view.set_agentic_artifacts([manual_artifacts[0]])
-        _pump_events(0.05)
-        assert a.sidebar._env_count_label.get_text() == "2"
-        assert a.welcome_view._welcome_env_count.get_text() == "1"
-
-        # Now deliver stale in-flight async callbacks with 15 bogus artifacts: must be ignored!
-        stale_catalog = [
-            _StubArtifact(
-                path=str(tmp_path / f"stale_{i}.md"),
-                rel_path=f"stale_{i}.md",
-                env_source="gemini",
-                scope="global",
-                kind="skill",
-                name=f"stale-{i}",
-                description="Stale background result",
-            )
-            for i in range(15)
-        ]
-        for cb in list(pending_sidebar_callbacks):
-            cb(stale_catalog)
-        for cb in list(pending_welcome_callbacks):
-            cb(stale_catalog)
+        assert len(pending) == 2
+        browser = a.sidebar.env_browser
+        browser.set_catalog(catalog)
+        for callback in pending:
+            callback(AgenticCatalog((), None, 0))
         _pump_events(0.08)
-        assert a.sidebar._env_count_label.get_text() == "2"
-        assert a.welcome_view._welcome_env_count.get_text() == "1"
+        assert welcome._count.get_text() == browser._count.get_text() == "37"
 
-        # Filter by scope: project
-        a.sidebar._env_scope_buttons["project"].set_active(True)
-        _pump_events(0.04)
-        assert a.sidebar._env_count_label.get_text() == "1"
+        cards = browser._list.get_children()
+        assert {row.environment for row in cards} == {"agents", "project"}
+        shared = next(row for row in cards if row.environment == "agents")
+        browser._list.emit("row-activated", shared)
+        assert browser._title.get_text() == "Shared agents"
+        rows = browser._list.get_children()
+        assert agents[0].path == rows[0].file_path
+        assert "skill-00" in rows[0].get_accessible().get_name()
+        assert "skill-01" in rows[1].get_accessible().get_name()
+        assert rows[-1].get_accessible().get_name() == "Show 1 more"
+        browser._list.emit("row-activated", rows[-1])
+        last = browser._list.get_children()[-1]
+        assert last.file_path == agents[-1].path
+        browser._list.emit("row-activated", last)
+        assert a.get_active_tab().current_file == agents[-1].path
+        assert a.get_active_tab().view_mode == "preview"
+        pending[-1](catalog)
+        _pump_events(0.06)
 
-        # Reset scope to all and filter by search query
-        a.sidebar._env_scope_buttons["all"].set_active(True)
-        a.sidebar._env_search_entry.set_text("demo-skill")
-        _pump_events(0.04)
-        assert a.sidebar._env_count_label.get_text() == "1"
+        browser._back.clicked()
+        browser._scope.set_active_id("project")
+        assert browser._count.get_text() == "1"
+        assert browser._list.get_row_at_index(0).environment == "project"
+        browser._scope.set_active_id("all")
+        browser._search.set_text("skill-12")
+        _pump_events(0.24)
+        assert browser._count.get_text() == "1"
+        assert browser._list.get_row_at_index(0).environment == "agents"
 
-        # Empty clipboard opens in Split mode with visible InfoBar prompt
         a.action_open_clipboard()
         _pump_events(0.06)
         clip_tab = a.get_active_tab()
-        assert clip_tab is not None
-        assert clip_tab.clipboard_mode is True
-        assert clip_tab.view_mode == "split"
-        assert clip_tab._notice_infobar.get_visible() is True
+        assert clip_tab.clipboard_mode
+        assert clip_tab.view_mode == "edit"
+        assert clip_tab._notice_infobar.get_visible()
 
-        # Loading clipboard payload hides notice and records history
         clip_tab.load_clipboard_payload("# Captured\n\nFrom clipboard.", was_html=False)
         _pump_events(0.05)
-        assert clip_tab._notice_infobar.get_visible() is False
+        assert not clip_tab._notice_infobar.get_visible()
         assert "Captured" in clip_tab.get_text()
 
     _run_app_scenario(app, _verify)

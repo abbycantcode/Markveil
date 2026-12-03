@@ -4,57 +4,23 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 import gi
 
 gi.require_version("Gtk", "3.0")
 
-from gi.repository import GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gtk, Pango  # noqa: E402
 
 from mdviewer.clipboard import write_clipboard_text  # noqa: E402
 from mdviewer.context_inspector import DocumentContextReport, SectionStats  # noqa: E402
+from mdviewer.env_browser import AgenticEnvBrowser  # noqa: E402
 from mdviewer.markdown_engine import HeadingItem  # noqa: E402
 from mdviewer.review_comments import (  # noqa: E402
     ReviewComment,
     default_review_path,
     export_markdown,
 )
-
-try:
-    from mdviewer.agentic_env import (  # noqa: E402
-        discover_agentic_catalog_async,
-        find_project_root,
-    )
-except ImportError:  # pragma: no cover - fallback before backend-core merges
-    discover_agentic_catalog_async = None  # type: ignore[assignment]
-    find_project_root = None  # type: ignore[assignment]
-
-_ENV_SOURCES: tuple[tuple[str, str], ...] = (
-    ("all", "All envs"),
-    ("claude", "claude"),
-    ("codex", "codex"),
-    ("gemini", "gemini"),
-    ("agents", "agents"),
-    ("cursor", "cursor"),
-    ("opencode", "opencode"),
-    ("grok", "grok"),
-    ("project", "project"),
-)
-
-_ENV_KINDS: tuple[tuple[str, str], ...] = (
-    ("all", "All kinds"),
-    ("skill", "Skill"),
-    ("agent", "Agent"),
-    ("rule", "Rule"),
-    ("command", "Command"),
-    ("reference", "Reference"),
-    ("prompt", "Prompt"),
-    ("memory", "Memory"),
-    ("config", "Config"),
-)
-
-_MAX_ENV_ROWS = 120
 
 
 def _format_bytes(size: int) -> str:
@@ -63,17 +29,6 @@ def _format_bytes(size: int) -> str:
     if size < 1024 * 1024:
         return f"{size / 1024:.1f} KB"
     return f"{size / (1024 * 1024):.2f} MB"
-
-
-def _extract_catalog_artifacts(catalog: Any) -> list[Any]:
-    if catalog is None:
-        return []
-    artifacts = getattr(catalog, "artifacts", None)
-    if artifacts is not None:
-        return list(artifacts)
-    if isinstance(catalog, (list, tuple)):
-        return list(catalog)
-    return []
 
 
 class DocumentSidebar(Gtk.Box):
@@ -117,19 +72,8 @@ class DocumentSidebar(Gtk.Box):
         self._active_slug: str = ""
         self._suppress_outline_select = False
 
-        # Agentic Environment browser state
-        self._project_root: Path | None = (
-            Path(project_root) if project_root is not None else None
-        )
-        self._env_artifacts: list[Any] = []
-        self._env_loaded: bool = False
-        self._env_loading: bool = False
-        self._env_scan_seq: int = 0
-        self._env_scope_filter: str = "all"
         self._context_sibling_buttons: list[Gtk.Button] = []
         self._agentic_context_card: Gtk.Box | None = None
-        self._destroyed: bool = False
-        self.connect("destroy", self._on_destroy)
 
         section = Gtk.Label(label="Open documents", xalign=0)
         section.get_style_context().add_class("rail-title")
@@ -163,7 +107,11 @@ class DocumentSidebar(Gtk.Box):
         self._build_outline_tab()
         self._build_context_tab()
         self._build_comments_tab()
-        self._build_env_tab()
+        self.env_browser = AgenticEnvBrowser(
+            on_open_agentic_file, project_root=project_root, compact=True
+        )
+        self.stack.add_titled(self.env_browser, "env", "Agent environments")
+        self.stack.child_set_property(self.env_browser, "icon-name", "emblem-system-symbolic")
 
         self.pack_start(self.stack, True, True, 0)
         self._folder = Gtk.Box(spacing=7)
@@ -179,13 +127,10 @@ class DocumentSidebar(Gtk.Box):
         self.pack_end(self._folder, False, False, 0)
         for button, name in zip(
             self.switcher.get_children(),
-            ("Outline", "Context", "Comments", "Agentic Env"),
+            ("Outline", "Context", "Comments", "Agent environments"),
         ):
             button.set_tooltip_text(name)
             button.get_accessible().set_name(name)
-
-    def _on_destroy(self, _widget: Gtk.Widget) -> None:
-        self._destroyed = True
 
     # ------------------------------------------------------------------
     # Tab Builders
@@ -297,129 +242,18 @@ class DocumentSidebar(Gtk.Box):
         self.stack.add_titled(outer, "comments", "Comments")
         self.stack.child_set_property(outer, "icon-name", "mail-message-new-symbolic")
 
-    def _build_env_tab(self) -> None:
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-
-        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        hdr.set_margin_top(8)
-        hdr.set_margin_start(12)
-        hdr.set_margin_end(12)
-
-        title = Gtk.Label(label="Agentic Env", xalign=0.0)
-        title.get_style_context().add_class("sidebar-section-title")
-        hdr.pack_start(title, True, True, 0)
-
-        self._env_count_label = Gtk.Label(label="0")
-        self._env_count_label.get_style_context().add_class("env-badge")
-        hdr.pack_start(self._env_count_label, False, False, 0)
-
-        self._env_refresh_btn = Gtk.Button.new_from_icon_name(
-            "view-refresh-symbolic", Gtk.IconSize.MENU
-        )
-        self._env_refresh_btn.get_style_context().add_class("sidebar-action-btn")
-        self._env_refresh_btn.set_tooltip_text("Refresh agentic environments")
-        self._env_refresh_btn.connect(
-            "clicked", lambda _b: self.refresh_agentic_catalog(force_refresh=True)
-        )
-        hdr.pack_end(self._env_refresh_btn, False, False, 0)
-        outer.pack_start(hdr, False, False, 0)
-
-        # Search box
-        self._env_search_entry = Gtk.Entry()
-        self._env_search_entry.set_placeholder_text("Filter skills, agents, rules…")
-        self._env_search_entry.set_margin_start(12)
-        self._env_search_entry.set_margin_end(12)
-        self._env_search_entry.connect("changed", lambda _e: self._render_env_list())
-        outer.pack_start(self._env_search_entry, False, False, 0)
-
-        # Scope segmented filter: All | Project | Global
-        scope_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        scope_box.get_style_context().add_class("linked")
-        scope_box.get_style_context().add_class("env-scope-group")
-        scope_box.set_margin_start(12)
-        scope_box.set_margin_end(12)
-        scope_box.set_homogeneous(True)
-
-        self._env_scope_buttons: dict[str, Gtk.RadioButton] = {}
-        first_rb: Gtk.RadioButton | None = None
-        for scope_key, scope_label in (
-            ("all", "All"),
-            ("project", "Project"),
-            ("global", "Global"),
-        ):
-            rb = (
-                Gtk.RadioButton.new_with_label(None, scope_label)
-                if first_rb is None
-                else Gtk.RadioButton.new_with_label_from_widget(first_rb, scope_label)
-            )
-            if first_rb is None:
-                first_rb = rb
-            rb.set_mode(False)
-            rb.connect("toggled", self._on_env_scope_toggled, scope_key)
-            scope_box.pack_start(rb, True, True, 0)
-            self._env_scope_buttons[scope_key] = rb
-        outer.pack_start(scope_box, False, False, 0)
-
-        # Env & Kind dropdowns
-        combos = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        combos.set_margin_start(12)
-        combos.set_margin_end(12)
-
-        self._env_source_combo = Gtk.ComboBoxText()
-        for key, label in _ENV_SOURCES:
-            self._env_source_combo.append(key, label)
-        self._env_source_combo.set_active_id("all")
-        self._env_source_combo.connect("changed", lambda _c: self._render_env_list())
-        combos.pack_start(self._env_source_combo, True, True, 0)
-
-        self._env_kind_combo = Gtk.ComboBoxText()
-        for key, label in _ENV_KINDS:
-            self._env_kind_combo.append(key, label)
-        self._env_kind_combo.set_active_id("all")
-        self._env_kind_combo.connect("changed", lambda _c: self._render_env_list())
-        combos.pack_start(self._env_kind_combo, True, True, 0)
-        outer.pack_start(combos, False, False, 0)
-
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-
-        self._env_list = Gtk.ListBox()
-        self._env_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        self._env_list.set_activate_on_single_click(True)
-        self._env_list.connect("row-activated", self._handle_env_row_activated)
-
-        self._env_placeholder = Gtk.Label(label="Open Agentic Env to browse skills, rules & agents.")
-        self._env_placeholder.get_style_context().add_class("muted-label")
-        self._env_placeholder.set_margin_top(16)
-        self._env_placeholder.set_margin_start(10)
-        self._env_placeholder.set_margin_end(10)
-        self._env_placeholder.set_line_wrap(True)
-        self._env_placeholder.set_xalign(0.0)
-        self._env_list.set_placeholder(self._env_placeholder)
-        self._env_placeholder.show()
-
-        scrolled.add(self._env_list)
-        outer.pack_start(scrolled, True, True, 0)
-
-        self.stack.add_titled(outer, "env", "Env")
-        self.stack.child_set_property(outer, "icon-name", "emblem-system-symbolic")
-
     # ------------------------------------------------------------------
     # Tab Selection API
     # ------------------------------------------------------------------
     def set_active_tab(self, tab_name: str) -> None:
         if tab_name in ("outline", "context", "comments", "env"):
             self.stack.set_visible_child_name(tab_name)
-            if tab_name == "env" and not self._env_loaded and not self._env_loading:
-                self.refresh_agentic_catalog(force_refresh=False)
 
     def get_active_tab(self) -> str:
         return self.stack.get_visible_child_name() or "outline"
 
     def _handle_stack_changed(self, stack: Gtk.Stack, _pspec: object) -> None:
         name = stack.get_visible_child_name()
-        if name == "env" and not self._env_loaded and not self._env_loading:
-            self.refresh_agentic_catalog(force_refresh=False)
         if name and self._on_tab_changed:
             self._on_tab_changed(name)
 
@@ -993,198 +827,3 @@ class DocumentSidebar(Gtk.Box):
                         self._on_status_message(f"Export failed: {exc}")
         dialog.destroy()
         return saved_path
-
-    # ------------------------------------------------------------------
-    # Agentic Environment Browser
-    # ------------------------------------------------------------------
-    def set_project_context(self, file_path: str | None) -> None:
-        """Update active project root from the active document path."""
-        new_root: Path | None = None
-        if find_project_root is not None:
-            try:
-                new_root = find_project_root(file_path)
-            except Exception:
-                new_root = None
-        elif file_path:
-            new_root = Path(file_path).parent
-
-        if new_root != self._project_root:
-            self._env_scan_seq += 1
-            self._project_root = new_root
-            if (self._env_loaded or self._env_loading) and self.get_active_tab() == "env":
-                self.refresh_agentic_catalog(force_refresh=False)
-            else:
-                self._env_loading = False
-
-    def _apply_agentic_artifacts(self, artifacts: list[Any]) -> None:
-        self._env_artifacts = list(artifacts)
-        self._env_loaded = True
-        self._env_loading = False
-        self._render_env_list()
-
-    def set_agentic_artifacts(self, artifacts: list[Any]) -> None:
-        """Directly supply artifacts and invalidate any in-flight async scan."""
-        self._env_scan_seq += 1
-        self._apply_agentic_artifacts(artifacts)
-
-    def refresh_agentic_catalog(self, *, force_refresh: bool = False) -> None:
-        """Load global & project agentic environments asynchronously off the main thread."""
-        if self._destroyed:
-            return
-        self._env_scan_seq += 1
-        scan_seq = self._env_scan_seq
-
-        if discover_agentic_catalog_async is None:
-            self._env_loaded = True
-            self._env_loading = False
-            self._env_artifacts = []
-            self._env_placeholder.set_text("No agentic environments detected.")
-            self._render_env_list()
-            return
-
-        self._env_loading = True
-        self._env_placeholder.set_text("Scanning agentic environments…")
-
-        def _on_catalog(catalog: Any) -> None:
-            def _apply() -> bool:
-                if self._destroyed or scan_seq != self._env_scan_seq:
-                    return False
-                self._apply_agentic_artifacts(_extract_catalog_artifacts(catalog))
-                return False
-
-            GLib.idle_add(_apply)
-
-        try:
-            discover_agentic_catalog_async(
-                _on_catalog,
-                project_root=self._project_root,
-                include_global=True,
-                force_refresh=force_refresh,
-            )
-        except Exception:
-            if scan_seq == self._env_scan_seq:
-                self._env_loading = False
-                self._env_loaded = True
-                self._env_placeholder.set_text("Unable to scan agentic environments.")
-
-    refresh_agentic_env = refresh_agentic_catalog
-
-    def _on_env_scope_toggled(self, btn: Gtk.RadioButton, scope_key: str) -> None:
-        if btn.get_active():
-            self._env_scope_filter = scope_key
-            self._render_env_list()
-
-    def _filtered_env_artifacts(self) -> list[Any]:
-        query = self._env_search_entry.get_text().strip().lower()
-        scope = self._env_scope_filter
-        env_src = self._env_source_combo.get_active_id() or "all"
-        kind = self._env_kind_combo.get_active_id() or "all"
-
-        results: list[Any] = []
-        for art in self._env_artifacts:
-            art_scope = str(getattr(art, "scope", "") or "").lower()
-            art_env = str(getattr(art, "env_source", "") or "").lower()
-            art_kind = str(getattr(art, "kind", "") or "").lower()
-            if scope != "all" and art_scope != scope:
-                continue
-            if env_src != "all" and art_env != env_src:
-                continue
-            if kind != "all" and art_kind != kind:
-                continue
-            if query:
-                haystack = " ".join(
-                    (
-                        str(getattr(art, "name", "") or ""),
-                        str(getattr(art, "description", "") or ""),
-                        str(getattr(art, "rel_path", "") or ""),
-                        art_env,
-                        art_kind,
-                    )
-                ).lower()
-                if query not in haystack:
-                    continue
-            results.append(art)
-        return results
-
-    def _render_env_list(self) -> None:
-        for child in list(self._env_list.get_children()):
-            self._env_list.remove(child)
-
-        filtered = self._filtered_env_artifacts()
-        self._env_count_label.set_text(str(len(filtered)))
-
-        if not filtered:
-            if not self._env_loading:
-                self._env_placeholder.set_text(
-                    "No matching agentic artifacts."
-                    if self._env_artifacts
-                    else "No agentic artifacts discovered yet."
-                )
-            return
-
-        for art in filtered[:_MAX_ENV_ROWS]:
-            row = Gtk.ListBoxRow()
-            row.artifact_path = str(getattr(art, "path", "") or "")  # type: ignore[attr-defined]
-
-            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            vbox.set_margin_top(3)
-            vbox.set_margin_bottom(3)
-
-            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            name = str(getattr(art, "name", "") or Path(row.artifact_path).name)
-            name_lbl = Gtk.Label(label=name, xalign=0.0)
-            name_lbl.get_style_context().add_class("sidebar-section-title")
-            name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            top.pack_start(name_lbl, True, True, 0)
-            vbox.pack_start(top, False, False, 0)
-
-            badges = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            env_source = str(getattr(art, "env_source", "") or "")
-            art_kind = str(getattr(art, "kind", "") or "")
-            art_scope = str(getattr(art, "scope", "") or "")
-            if env_source:
-                eb = Gtk.Label(label=env_source)
-                eb.get_style_context().add_class("env-badge-accent")
-                badges.pack_start(eb, False, False, 0)
-            if art_kind:
-                kb = Gtk.Label(label=art_kind)
-                kb.get_style_context().add_class("env-badge")
-                badges.pack_start(kb, False, False, 0)
-            if art_scope:
-                sb = Gtk.Label(label=art_scope)
-                sb.get_style_context().add_class("env-badge")
-                badges.pack_start(sb, False, False, 0)
-            vbox.pack_start(badges, False, False, 0)
-
-            desc = str(getattr(art, "description", "") or getattr(art, "rel_path", "") or "")
-            if desc:
-                desc_lbl = Gtk.Label(label=desc, xalign=0.0)
-                desc_lbl.get_style_context().add_class("muted-label")
-                desc_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-                vbox.pack_start(desc_lbl, False, False, 0)
-
-            row.set_tooltip_text(row.artifact_path)
-            row.add(vbox)
-            self._env_list.add(row)
-
-        if len(filtered) > _MAX_ENV_ROWS:
-            more_row = Gtk.ListBoxRow()
-            more_row.set_activatable(False)
-            more_lbl = Gtk.Label(
-                label=f"Showing {_MAX_ENV_ROWS} of {len(filtered)} — refine filter to narrow.",
-                xalign=0.0,
-            )
-            more_lbl.get_style_context().add_class("muted-label")
-            more_row.add(more_lbl)
-            self._env_list.add(more_row)
-
-        self._env_list.show_all()
-
-    def _handle_env_row_activated(
-        self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None
-    ) -> None:
-        if row is None:
-            return
-        path = getattr(row, "artifact_path", "")
-        if path and self._on_open_agentic_file:
-            self._on_open_agentic_file(path)
