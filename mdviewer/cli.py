@@ -7,11 +7,7 @@ import sys
 from dataclasses import dataclass
 from typing import TextIO
 
-try:
-    from mdviewer import __version__
-except ImportError:  # pragma: no cover
-    __version__ = "2.0.0"
-
+from mdviewer import __version__
 from mdviewer.themes import THEME_ORDER
 
 THEME_CHOICES = ("auto", *THEME_ORDER)

@@ -161,20 +161,12 @@ def _is_rejected_executable(backend_id: str, resolved: str) -> bool:
     return False
 
 
-def _which_on_path(binary: str, search_path: str) -> str | None:
-    """Resolve binary on search_path, staying compatible with 1-arg test mocks."""
-    try:
-        return shutil.which(binary, path=search_path)
-    except TypeError:
-        return shutil.which(binary)
-
-
 def detect_available_agents(base_path: str | None = None) -> list[AgentBackend]:
     """Probe augmented PATH for supported local agent CLIs."""
     search_path = get_augmented_path(base_path)
     available: list[AgentBackend] = []
     for backend_id, name, binary in _KNOWN_BACKENDS:
-        resolved = _which_on_path(binary, search_path)
+        resolved = shutil.which(binary, path=search_path)
         if resolved and not _is_rejected_executable(backend_id, resolved):
             available.append(AgentBackend(id=backend_id, name=name, executable=resolved))
     return available
@@ -192,7 +184,7 @@ def resolve_agent_backend(
     for bid, name, binary in _KNOWN_BACKENDS:
         if bid == backend_id:
             search_path = get_augmented_path(base_path)
-            resolved = _which_on_path(binary, search_path)
+            resolved = shutil.which(binary, path=search_path)
             if resolved and not _is_rejected_executable(bid, resolved):
                 return AgentBackend(id=bid, name=name, executable=resolved)
             return None

@@ -12,15 +12,6 @@ import gi
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
-gi.require_version("WebKit2", "4.1")
-for _gtksource_ver in ("300", "3.0", "4"):
-    try:
-        gi.require_version("GtkSource", _gtksource_ver)
-        break
-    except ValueError:
-        continue
-else:
-    gi.require_version("GtkSource", "3.0")
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
@@ -40,13 +31,14 @@ from mdviewer.dialogs import (  # noqa: E402
     PreferencesDialog,
     ShortcutsDialog,
     WelcomeView,
+    prompt_discard_changes,
 )
 from mdviewer.diff_engine import diff_files, diff_git_head  # noqa: E402
 from mdviewer.gtk_styles import build_gtk_css  # noqa: E402
 from mdviewer.markdown_engine import HeadingItem  # noqa: E402
 from mdviewer.review_comments import ReviewComment  # noqa: E402
 from mdviewer.sidebar import DocumentSidebar  # noqa: E402
-from mdviewer.tab import DocumentTab, _record_clipboard_history  # noqa: E402
+from mdviewer.tab import DocumentTab  # noqa: E402
 from mdviewer.themes import (  # noqa: E402
     THEMES,
     THEME_ORDER,
@@ -824,28 +816,13 @@ class MarkdownViewerApp(Gtk.Application):
                         existing.set_watch_enabled(True)
                     return existing
 
-        tab = DocumentTab(
+        tab = self._create_document_tab(
             file_path=resolved,
-            theme_id=self.resolved_theme,
-            zoom_level=self.config.zoom_level,
             view_mode=mode,
             readonly=readonly,
             watch_enabled=watch,
-            allow_remote_images=self.config.allow_remote_images,
-            vim_enabled=self.config.vim_navigation,
-            custom_css=self.custom_css,
-            split_ratio=self.config.split_ratio,
             initial_line=line,
             initial_section=section,
-            on_state_changed=self._on_tab_state_changed,
-            on_cursor_changed=self._on_tab_cursor_changed,
-            on_open_file_request=self._on_tab_open_file_request,
-            on_always_allow_remote=self._on_always_allow_remote,
-            on_save_as_request=self._on_tab_save_as_request,
-            on_comment_added=self._on_tab_comment_added,
-            on_status_message=self.show_status_toast,
-            on_confirm_leave=self._confirm_leave_tab,
-            on_file_navigated=self._on_tab_file_navigated,
         )
         self._record_recent_file(resolved)
         return self._add_tab(tab)
@@ -862,22 +839,26 @@ class MarkdownViewerApp(Gtk.Application):
         line: int | None = None,
         section: str | None = None,
     ) -> DocumentTab:
-        tab = DocumentTab(
-            file_path=None,
+        tab = self._create_document_tab(
             initial_text=text,
             display_name=display_name,
-            theme_id=self.resolved_theme,
-            zoom_level=self.config.zoom_level,
             view_mode=mode,
             readonly=readonly,
-            allow_remote_images=self.config.allow_remote_images,
-            vim_enabled=self.config.vim_navigation,
-            custom_css=self.custom_css,
-            split_ratio=self.config.split_ratio,
             clipboard_mode=clipboard_mode,
             clipboard_was_html=clipboard_was_html,
             initial_line=line,
             initial_section=section,
+        )
+        return self._add_tab(tab)
+
+    def _create_document_tab(self, **document_options) -> DocumentTab:
+        return DocumentTab(
+            theme_id=self.resolved_theme,
+            zoom_level=self.config.zoom_level,
+            allow_remote_images=self.config.allow_remote_images,
+            vim_enabled=self.config.vim_navigation,
+            custom_css=self.custom_css,
+            split_ratio=self.config.split_ratio,
             on_state_changed=self._on_tab_state_changed,
             on_cursor_changed=self._on_tab_cursor_changed,
             on_open_file_request=self._on_tab_open_file_request,
@@ -887,8 +868,8 @@ class MarkdownViewerApp(Gtk.Application):
             on_status_message=self.show_status_toast,
             on_confirm_leave=self._confirm_leave_tab,
             on_file_navigated=self._on_tab_file_navigated,
+            **document_options,
         )
-        return self._add_tab(tab)
 
     def _record_recent_file(self, resolved_path: str) -> None:
         add_recent_file(self.config, resolved_path)
@@ -898,17 +879,25 @@ class MarkdownViewerApp(Gtk.Application):
 
     def _confirm_leave_tab(self, tab: DocumentTab, *, closing: bool = False) -> bool:
         """Confirm discarding/saving unsaved edits or unexported review comments."""
+        verb = "closing" if closing else "navigating away"
         if tab.dirty:
-            resp = self._confirm_unsaved_dialog(tab.display_name, closing=closing)
+            resp = prompt_discard_changes(
+                self.window,
+                f"Save changes to “{tab.display_name}” before {verb}?",
+                "Your unsaved edits will be lost if you continue without saving.",
+                "Save",
+            )
             if resp == Gtk.ResponseType.CANCEL:
                 return False
-            if resp == Gtk.ResponseType.YES:
-                if not self._save_tab(tab):
-                    return False
+            if resp == Gtk.ResponseType.YES and not self._save_tab(tab):
+                return False
 
         if tab.has_unexported_comments():
-            resp = self._confirm_unexported_comments_dialog(
-                tab.display_name, closing=closing
+            resp = prompt_discard_changes(
+                self.window,
+                f"Export review comments for “{tab.display_name}” before {verb}?",
+                "You have unexported review comments that will be lost if discarded.",
+                "Export…",
             )
             if resp == Gtk.ResponseType.CANCEL:
                 return False
@@ -950,52 +939,6 @@ class MarkdownViewerApp(Gtk.Application):
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
         return True
-
-    def _confirm_unsaved_dialog(self, title: str, *, closing: bool = True) -> int:
-        verb = "closing" if closing else "navigating away"
-        dlg = Gtk.MessageDialog(
-            transient_for=self.window,
-            modal=True,
-            message_type=Gtk.MessageType.WARNING,
-            buttons=Gtk.ButtonsType.NONE,
-            text=f"Save changes to “{title}” before {verb}?",
-        )
-        dlg.get_style_context().add_class("markveil-window")
-        dlg.format_secondary_text(
-            "Your unsaved edits will be lost if you continue without saving."
-        )
-        dlg.add_button("Discard", Gtk.ResponseType.NO)
-        dlg.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-        save_btn = dlg.add_button("Save", Gtk.ResponseType.YES)
-        save_btn.get_style_context().add_class("suggested-action")
-        dlg.set_default_response(Gtk.ResponseType.YES)
-        resp = dlg.run()
-        dlg.destroy()
-        return resp
-
-    def _confirm_unexported_comments_dialog(
-        self, title: str, *, closing: bool = True
-    ) -> int:
-        verb = "closing" if closing else "navigating away"
-        dlg = Gtk.MessageDialog(
-            transient_for=self.window,
-            modal=True,
-            message_type=Gtk.MessageType.WARNING,
-            buttons=Gtk.ButtonsType.NONE,
-            text=f"Export review comments for “{title}” before {verb}?",
-        )
-        dlg.get_style_context().add_class("markveil-window")
-        dlg.format_secondary_text(
-            "You have unexported review comments that will be lost if discarded."
-        )
-        dlg.add_button("Discard", Gtk.ResponseType.NO)
-        dlg.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-        exp_btn = dlg.add_button("Export…", Gtk.ResponseType.YES)
-        exp_btn.get_style_context().add_class("suggested-action")
-        dlg.set_default_response(Gtk.ResponseType.YES)
-        resp = dlg.run()
-        dlg.destroy()
-        return resp
 
     # ------------------------------------------------------------------
     # Theme & Zoom
@@ -1298,7 +1241,7 @@ class MarkdownViewerApp(Gtk.Application):
     def action_open_clipboard(self) -> None:
         payload = read_clipboard_smart(prefer_html_convert=True)
         if payload.text:
-            _record_clipboard_history(payload.text, was_html=payload.was_html)
+            _clipboard_mod.record_clipboard_history(payload.text, was_html=payload.was_html)
             self.open_text_tab(
                 text=payload.text,
                 display_name="Clipboard.md",
@@ -1782,20 +1725,10 @@ class MarkdownViewerApp(Gtk.Application):
 
     @staticmethod
     def _flush_clipboard_on_exit() -> None:
-        flush_fn = getattr(_clipboard_mod, "flush_clipboard", None)
-        if callable(flush_fn):
-            try:
-                flush_fn()
-                return
-            except Exception as exc:
-                print(f"[markveil] Failed to flush clipboard: {exc}", file=sys.stderr)
-                return
         try:
-            display = Gdk.Display.get_default()
-            if display is not None:
-                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).store()
+            _clipboard_mod.flush_clipboard()
         except Exception as exc:
-            print(f"[markveil] Failed to store GTK clipboard: {exc}", file=sys.stderr)
+            print(f"[markveil] Failed to flush clipboard: {exc}", file=sys.stderr)
 
     def _schedule_config_save(self, delay_ms: int = _CONFIG_SAVE_DEBOUNCE_MS) -> None:
         """Debounce disk writes so interactive toggles/resizes never stall on fsync."""
@@ -1851,31 +1784,20 @@ class MarkdownViewerApp(Gtk.Application):
         if not ctrl or alt:
             return False
 
-        # Ctrl + Shift shortcuts (checked first to avoid shadowing Ctrl+<key>)
         if shift:
-            if key_lower == Gdk.KEY_s:
-                self.action_save_as()
-                return True
-            if key_lower == Gdk.KEY_w:
-                self.action_toggle_watch()
-                return True
-            if key_lower == Gdk.KEY_a:
-                self.action_ask_agent()
-                return True
-            if key_lower == Gdk.KEY_c:
-                self.action_copy_file_path()
-                return True
-            if key_lower == Gdk.KEY_m:
-                self.action_add_comment()
-                return True
-            if key_lower == Gdk.KEY_v:
-                self.action_open_clipboard()
-                return True
             if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
                 self.action_switch_tab(-1)
                 return True
-            if keyval == Gdk.KEY_question:
-                self.action_shortcuts()
+            action = {
+                Gdk.KEY_s: self.action_save_as,
+                Gdk.KEY_w: self.action_toggle_watch,
+                Gdk.KEY_a: self.action_ask_agent,
+                Gdk.KEY_c: self.action_copy_file_path,
+                Gdk.KEY_m: self.action_add_comment,
+                Gdk.KEY_v: self.action_open_clipboard,
+            }.get(key_lower)
+            if action is not None:
+                action()
                 return True
 
         # Ctrl + <key> shortcuts (no Shift, or symbol keys like + / ?)
@@ -1898,48 +1820,31 @@ class MarkdownViewerApp(Gtk.Application):
             self.action_toggle_split()
             return True
 
-        if not shift:
-            if key_lower == Gdk.KEY_n:
-                self.action_new_tab()
-                return True
-            if key_lower == Gdk.KEY_o:
-                self.action_open_file()
-                return True
-            if key_lower == Gdk.KEY_w:
-                self.action_close_active_tab()
-                return True
-            if key_lower == Gdk.KEY_s:
-                self.action_save()
-                return True
-            if key_lower == Gdk.KEY_e:
-                self.action_cycle_view_mode()
-                return True
-            if key_lower == Gdk.KEY_r:
-                self.action_reload()
-                return True
-            if key_lower == Gdk.KEY_b:
-                self.action_toggle_sidebar()
-                return True
-            if key_lower == Gdk.KEY_f:
-                self.action_open_search(replace=False)
-                return True
-            if key_lower == Gdk.KEY_h:
-                self.action_open_search(replace=True)
-                return True
-            if key_lower == Gdk.KEY_p:
-                self.action_print()
-                return True
-            if key_lower == Gdk.KEY_t:
-                self.cycle_theme()
-                return True
-            if key_lower == Gdk.KEY_d:
-                self.action_open_diff_picker()
-                return True
-            if key_lower == Gdk.KEY_q:
-                if self.window is not None and not self._on_window_delete(
-                    self.window, Gdk.Event.new(Gdk.EventType.DELETE)
-                ):
-                    self.quit()
-                return True
+        if shift:
+            return False
+        if key_lower in (Gdk.KEY_f, Gdk.KEY_h):
+            self.action_open_search(replace=key_lower == Gdk.KEY_h)
+            return True
+        if key_lower == Gdk.KEY_q:
+            if self.window is not None and not self._on_window_delete(
+                self.window, Gdk.Event.new(Gdk.EventType.DELETE)
+            ):
+                self.quit()
+            return True
 
+        action = {
+            Gdk.KEY_n: self.action_new_tab,
+            Gdk.KEY_o: self.action_open_file,
+            Gdk.KEY_w: self.action_close_active_tab,
+            Gdk.KEY_s: self.action_save,
+            Gdk.KEY_e: self.action_cycle_view_mode,
+            Gdk.KEY_r: self.action_reload,
+            Gdk.KEY_b: self.action_toggle_sidebar,
+            Gdk.KEY_p: self.action_print,
+            Gdk.KEY_t: self.cycle_theme,
+            Gdk.KEY_d: self.action_open_diff_picker,
+        }.get(key_lower)
+        if action is not None:
+            action()
+            return True
         return False

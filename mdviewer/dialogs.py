@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 from urllib.parse import urlparse
 
 import gi
@@ -17,60 +17,122 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, WebKit2  # noqa: E40
 
 from mdviewer.agent_cli import (  # noqa: E402
     PROMPT_PRESETS,
+    SUPPORTED_AGENT_IDS,
+    SUPPORTED_AGENT_LABELS,
     AgentTaskHandle,
-    detect_available_agents,
+    detect_installed_agents,
     run_agent_async,
 )
-from mdviewer.clipboard import write_clipboard_text  # noqa: E402
+from mdviewer.clipboard import get_clipboard_history, write_clipboard_text  # noqa: E402
 from mdviewer.config import AppConfig  # noqa: E402
 from mdviewer.env_browser import AgenticEnvBrowser  # noqa: E402
 from mdviewer.gtk_styles import get_webview_bg_rgba  # noqa: E402
 from mdviewer.markdown_engine import render_document  # noqa: E402
 from mdviewer.themes import THEMES, THEME_ORDER  # noqa: E402
 
-try:
-    from mdviewer.agent_cli import (  # noqa: E402
-        SUPPORTED_AGENT_IDS,
-        detect_installed_agents,
+
+def clipboard_history_button(
+    tooltip: str,
+    on_open: Callable[[str, bool], None] | None,
+    *,
+    label_limit: int,
+    allow_clear: bool = False,
+) -> Gtk.MenuButton:
+    button = Gtk.MenuButton(label="History ▾", tooltip_text=tooltip)
+    popover = Gtk.Popover.new(button)
+    popover.get_style_context().add_class("markveil-popover")
+    box = Gtk.Box(
+        orientation=Gtk.Orientation.VERTICAL,
+        spacing=2,
+        margin=6,
+        width_request=260,
     )
-except ImportError:  # pragma: no cover - fallback before backend-core merges
-    SUPPORTED_AGENT_IDS = ("claude", "codex", "agy")
-    detect_installed_agents = detect_available_agents
+    popover.add(box)
 
-try:
-    from mdviewer.clipboard import get_clipboard_history  # noqa: E402
-except ImportError:  # pragma: no cover - fallback before backend-core merges
-    get_clipboard_history = None  # type: ignore[assignment]
+    def open_entry(_button: Gtk.ModelButton, text: str, was_html: bool) -> None:
+        popover.popdown()
+        if on_open:
+            on_open(text, was_html)
+
+    def clear_history(_button: Gtk.ModelButton) -> None:
+        popover.popdown()
+        get_clipboard_history().clear()
+
+    def refresh(_popover: Gtk.Popover) -> None:
+        for child in box.get_children():
+            box.remove(child)
+
+        entries = get_clipboard_history().entries()
+        if entries:
+            for entry in entries[:10]:
+                first_line = next(
+                    (line.strip() for line in entry.text.splitlines() if line.strip()),
+                    "(empty)",
+                )
+                if len(first_line) > label_limit:
+                    first_line = first_line[:label_limit - 3] + "…"
+                was_html = entry.source.lower() == "html"
+                tag = "HTML → MD" if was_html else "Text"
+                item = Gtk.ModelButton()
+                item.set_label(f"[{tag}] {first_line}")
+                item.connect("clicked", open_entry, entry.text, was_html)
+                box.pack_start(item, False, False, 0)
+
+            if allow_clear:
+                separator = Gtk.Separator(
+                    orientation=Gtk.Orientation.HORIZONTAL, margin_top=3, margin_bottom=3
+                )
+                clear = Gtk.ModelButton()
+                clear.set_label("Clear History")
+                clear.connect("clicked", clear_history)
+                box.pack_start(separator, False, False, 0)
+                box.pack_start(clear, False, False, 0)
+        else:
+            label = Gtk.Label(
+                label="No clipboard captures yet.",
+                xalign=0.0,
+                margin_start=6,
+                margin_end=6,
+                margin_top=4,
+                margin_bottom=4,
+            )
+            label.get_style_context().add_class("muted-label")
+            box.pack_start(label, False, False, 0)
+
+        box.show_all()
+
+    popover.connect("show", refresh)
+    button.set_popover(popover)
+    return button
 
 
-_AGENT_LABELS: dict[str, str] = {
-    "claude": "Claude Code",
-    "codex": "Codex CLI",
-    "agy": "Antigravity CLI",
-    "cursor-agent": "Cursor Agent",
-    "opencode": "OpenCode",
-    "kimi": "Kimi Code",
-    "gemini": "Gemini CLI",
-    "cline": "Cline",
-    "devin": "Devin CLI",
-}
-
-
-def _entry_is_html(entry: Any) -> bool:
-    return (
-        str(getattr(entry, "source", "text") or "text").strip().lower() == "html"
-        or bool(getattr(entry, "was_html", False))
+def prompt_discard_changes(
+    parent: Gtk.Window | None,
+    message: str,
+    detail: str,
+    action_label: str | None = None,
+) -> int:
+    dialog = Gtk.MessageDialog(
+        transient_for=parent,
+        modal=True,
+        message_type=Gtk.MessageType.WARNING,
+        buttons=Gtk.ButtonsType.NONE,
+        text=message,
     )
-
-
-def _format_clipboard_entry_label(entry: Any) -> str:
-    text = str(getattr(entry, "text", entry) or "")
-    was_html = _entry_is_html(entry)
-    first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "(empty)")
-    if len(first_line) > 48:
-        first_line = first_line[:45] + "…"
-    tag = "HTML → MD" if was_html else "Text"
-    return f"[{tag}] {first_line}"
+    dialog.get_style_context().add_class("markveil-window")
+    dialog.format_secondary_text(detail)
+    dialog.add_button("Discard", Gtk.ResponseType.NO)
+    dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+    if action_label is None:
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+    else:
+        action_button = dialog.add_button(action_label, Gtk.ResponseType.YES)
+        action_button.get_style_context().add_class("suggested-action")
+        dialog.set_default_response(Gtk.ResponseType.YES)
+    try:
+        return dialog.run()
+    finally:
+        dialog.destroy()
 
 
 # ---------------------------------------------------------------------------
@@ -95,7 +157,6 @@ class WelcomeView(Gtk.ScrolledWindow):
         self.get_style_context().add_class("preview-scrolled")
 
         self._on_open_recent = on_open_recent
-        self._on_open_clipboard_entry = on_open_clipboard_entry
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         outer.set_halign(Gtk.Align.CENTER)
         outer.set_valign(Gtk.Align.START)
@@ -158,12 +219,9 @@ class WelcomeView(Gtk.ScrolledWindow):
             clip_btn.connect("clicked", lambda _b: on_open_clipboard())
         actions.pack_start(clip_btn, False, False, 0)
 
-        self._clip_history_btn = Gtk.MenuButton(label="History ▾")
-        self._clip_history_btn.set_tooltip_text("Recent clipboard captures")
-        self._clip_history_popover = self._build_clipboard_history_popover(
-            self._clip_history_btn
+        self._clip_history_btn = clipboard_history_button(
+            "Recent clipboard captures", on_open_clipboard_entry, label_limit=48
         )
-        self._clip_history_btn.set_popover(self._clip_history_popover)
         actions.pack_start(self._clip_history_btn, False, False, 0)
 
         actions.set_margin_bottom(22)
@@ -189,60 +247,6 @@ class WelcomeView(Gtk.ScrolledWindow):
 
         self.add(outer)
         self.set_recent_files(recent_files or [])
-
-    def _build_clipboard_history_popover(self, relative_to: Gtk.Widget) -> Gtk.Popover:
-        pop = Gtk.Popover.new(relative_to)
-        pop.get_style_context().add_class("markveil-popover")
-        self._clip_history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self._clip_history_box.set_margin_top(6)
-        self._clip_history_box.set_margin_bottom(6)
-        self._clip_history_box.set_margin_start(6)
-        self._clip_history_box.set_margin_end(6)
-        self._clip_history_box.set_size_request(260, -1)
-        pop.add(self._clip_history_box)
-        pop.connect("show", self._refresh_clipboard_history_popover)
-        return pop
-
-    def _refresh_clipboard_history_popover(self, _pop: Gtk.Popover) -> None:
-        for child in list(self._clip_history_box.get_children()):
-            self._clip_history_box.remove(child)
-
-        entries: list[Any] = []
-        if get_clipboard_history is not None:
-            try:
-                hist = get_clipboard_history()
-                raw = hist.entries() if callable(getattr(hist, "entries", None)) else getattr(hist, "entries", [])
-                entries = list(raw)
-            except Exception:
-                entries = []
-
-        if not entries:
-            lbl = Gtk.Label(label="No clipboard captures yet.")
-            lbl.get_style_context().add_class("muted-label")
-            lbl.set_xalign(0.0)
-            lbl.set_margin_start(6)
-            lbl.set_margin_end(6)
-            lbl.set_margin_top(4)
-            lbl.set_margin_bottom(4)
-            self._clip_history_box.pack_start(lbl, False, False, 0)
-        else:
-            for entry in entries[:10]:
-                text = str(getattr(entry, "text", entry) or "")
-                was_html = _entry_is_html(entry)
-                btn = Gtk.ModelButton()
-                btn.set_label(_format_clipboard_entry_label(entry))
-                btn.connect(
-                    "clicked",
-                    lambda _b, t=text, h=was_html: (
-                        self._clip_history_popover.popdown(),
-                        self._on_open_clipboard_entry(t, h)
-                        if self._on_open_clipboard_entry
-                        else None,
-                    ),
-                )
-                self._clip_history_box.pack_start(btn, False, False, 0)
-
-        self._clip_history_box.show_all()
 
     def set_recent_files(self, paths: list[str]) -> None:
         for child in list(self._recent_list.get_children()):
@@ -762,7 +766,7 @@ class PreferencesDialog(Gtk.Dialog):
             seen_ids.add(b.id)
         for aid in SUPPORTED_AGENT_IDS:
             if aid not in seen_ids:
-                label = _AGENT_LABELS.get(aid, aid)
+                label = "Cline" if aid == "cline" else SUPPORTED_AGENT_LABELS[aid]
                 self._agent_combo.append(aid, f"{label} ({aid})")
                 seen_ids.add(aid)
         if config.preferred_agent and config.preferred_agent not in seen_ids:

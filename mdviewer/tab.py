@@ -2,21 +2,14 @@
 
 from __future__ import annotations
 
-import inspect
 import json
 import re
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
-
-try:
-    import yaml
-except ImportError:  # pragma: no cover
-    yaml = None
 
 import gi
 
@@ -34,9 +27,18 @@ else:
 
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkSource, WebKit2  # noqa: E402
 
-from mdviewer.clipboard import read_clipboard_smart, write_clipboard_text  # noqa: E402
+from mdviewer.agentic_env import classify_agentic_file, sync_live_metadata  # noqa: E402
+from mdviewer.clipboard import (  # noqa: E402
+    read_clipboard_smart,
+    record_clipboard_history,
+    write_clipboard_text,
+)
 from mdviewer.context_inspector import DocumentContextReport, analyze_document  # noqa: E402
-from mdviewer.dialogs import CommentEditorDialog  # noqa: E402
+from mdviewer.dialogs import (  # noqa: E402
+    CommentEditorDialog,
+    clipboard_history_button,
+    prompt_discard_changes,
+)
 from mdviewer.diff_engine import DiffReport, compute_changed_lines, diff_texts  # noqa: E402
 from mdviewer.gtk_styles import (  # noqa: E402
     get_gtksource_scheme_candidates,
@@ -46,42 +48,14 @@ from mdviewer.markdown_engine import (  # noqa: E402
     HeadingItem,
     RenderResult,
     detect_file_kind,
+    is_supported_local_file,
     render_document,
     toggle_task_checkbox_in_text,
 )
 from mdviewer.review_comments import (  # noqa: E402
     ReviewComment,
     ReviewSession,
-    default_review_path,
-)
-
-# Defensive cross-track imports (work standalone and after parallel tracks merge)
-try:
-    from mdviewer.agentic_env import (  # noqa: E402
-        classify_agentic_file,
-        find_project_root,
-    )
-except ImportError:  # pragma: no cover
-    classify_agentic_file = None  # type: ignore[assignment]
-    find_project_root = None  # type: ignore[assignment]
-
-try:
-    from mdviewer.markdown_engine import is_supported_local_file as _engine_is_supported_local_file  # noqa: E402
-except ImportError:  # pragma: no cover
-    _engine_is_supported_local_file = None  # type: ignore[assignment]
-
-try:
-    from mdviewer.review_comments import find_sidecar_review_path  # noqa: E402
-except ImportError:  # pragma: no cover
-    find_sidecar_review_path = None  # type: ignore[assignment]
-
-try:
-    from mdviewer.clipboard import get_clipboard_history as _clipboard_history_getter  # noqa: E402
-except ImportError:  # pragma: no cover
-    _clipboard_history_getter = None  # type: ignore[assignment]
-
-_RENDER_ACCEPTS_AGENTIC_META: bool = (
-    "agentic_meta" in inspect.signature(render_document).parameters
+    find_sidecar_review_path,
 )
 
 _MAX_REVISIONS = 25
@@ -89,68 +63,6 @@ _WATCH_DEBOUNCE_MS = 150
 _SPLIT_DEBOUNCE_MS = 180
 
 _LINE_ANCHOR_RE = re.compile(r"^L(\d+)(?:-L?(\d+))?$", re.IGNORECASE)
-_FRONT_MATTER_RE = re.compile(
-    r"\A---\s*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)", re.DOTALL
-)
-
-_FALLBACK_LOCAL_SUFFIXES = frozenset(
-    {
-        ".md",
-        ".markdown",
-        ".mdown",
-        ".mkd",
-        ".mdx",
-        ".json",
-        ".jsonc",
-        ".yaml",
-        ".yml",
-        ".toml",
-        ".diff",
-        ".patch",
-        ".mmd",
-        ".mermaid",
-        ".txt",
-        ".py",
-        ".sh",
-        ".bash",
-        ".zsh",
-        ".js",
-        ".jsx",
-        ".ts",
-        ".tsx",
-        ".rs",
-        ".go",
-        ".c",
-        ".h",
-        ".cpp",
-        ".hpp",
-        ".css",
-        ".html",
-        ".xml",
-        ".sql",
-        ".ini",
-        ".cfg",
-        ".conf",
-        ".mdc",
-        ".rules",
-        ".cursorrules",
-    }
-)
-
-_FALLBACK_EXTENSIONLESS_NAMES = frozenset(
-    {
-        "makefile",
-        "dockerfile",
-        "license",
-        "readme",
-        "changelog",
-        "procfile",
-        "justfile",
-        "gemfile",
-        "rakefile",
-        ".cursorrules",
-    }
-)
 
 _DESTRUCTIVE_CONTEXT_ACTIONS = frozenset(
     action
@@ -166,210 +78,6 @@ _DESTRUCTIVE_CONTEXT_ACTIONS = frozenset(
     )
     if (action := getattr(WebKit2.ContextMenuAction, name, None)) is not None
 )
-
-
-@dataclass(frozen=True)
-class _FallbackClipboardEntry:
-    text: str
-    source: str = "text"
-    timestamp: float = 0.0
-
-    @property
-    def was_html(self) -> bool:
-        return self.source == "html"
-
-
-class _FallbackClipboardHistory:
-    def __init__(self, max_entries: int = 12) -> None:
-        self._max = max_entries
-        self._entries: list[_FallbackClipboardEntry] = []
-
-    def record(
-        self,
-        text: str,
-        source: str = "text",
-        *,
-        was_html: bool | None = None,
-    ) -> None:
-        if not text:
-            return
-        if was_html is not None:
-            resolved_source = "html" if was_html else "text"
-        else:
-            resolved_source = (source or "text").strip() or "text"
-        self._entries = [e for e in self._entries if e.text != text]
-        self._entries.insert(
-            0,
-            _FallbackClipboardEntry(
-                text=text, source=resolved_source, timestamp=time.time()
-            ),
-        )
-        if len(self._entries) > self._max:
-            self._entries = self._entries[: self._max]
-
-    def entries(self) -> list[_FallbackClipboardEntry]:
-        return list(self._entries)
-
-    def latest(self) -> _FallbackClipboardEntry | None:
-        return self._entries[0] if self._entries else None
-
-    def clear(self) -> None:
-        self._entries.clear()
-
-
-_FALLBACK_CLIPBOARD_HISTORY = _FallbackClipboardHistory()
-
-
-def _entry_is_html(entry: Any) -> bool:
-    return (
-        str(getattr(entry, "source", "text") or "text").strip().lower() == "html"
-        or bool(getattr(entry, "was_html", False))
-    )
-
-
-def _get_clipboard_history() -> Any:
-    if _clipboard_history_getter is not None:
-        return _clipboard_history_getter()
-    return _FALLBACK_CLIPBOARD_HISTORY
-
-
-def _record_clipboard_history(text: str, was_html: bool = False) -> None:
-    if not text:
-        return
-    hist = _get_clipboard_history()
-    source = "html" if was_html else "text"
-    try:
-        hist.record(text, source=source)
-    except Exception as exc:
-        print(
-            f"[markveil] Failed to record clipboard history: {exc}",
-            file=sys.stderr,
-        )
-
-
-def _list_clipboard_history() -> list[Any]:
-    hist = _get_clipboard_history()
-    try:
-        raw = (
-            hist.entries()
-            if callable(getattr(hist, "entries", None))
-            else getattr(hist, "entries", [])
-        )
-        return list(raw)
-    except Exception as exc:
-        print(
-            f"[markveil] Failed to read clipboard history: {exc}",
-            file=sys.stderr,
-        )
-        return []
-
-
-def _clear_clipboard_history() -> None:
-    hist = _get_clipboard_history()
-    try:
-        hist.clear()
-    except Exception as exc:
-        print(
-            f"[markveil] Failed to clear clipboard history: {exc}",
-            file=sys.stderr,
-        )
-
-
-def _coerce_meta_list(value: Any) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, str):
-        return [part.strip() for part in value.split(",") if part.strip()]
-    if isinstance(value, (list, tuple)):
-        return [
-            str(item).strip()
-            for item in value
-            if item is not None and str(item).strip()
-        ]
-    text = str(value).strip()
-    return [text] if text else []
-
-
-def _coerce_meta_bool(value: Any) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() in ("true", "yes", "1", "on")
-    return False
-
-
-def _sync_agentic_meta_with_text(
-    base_meta: dict[str, Any],
-    text: str,
-    est_tokens: int,
-) -> dict[str, Any]:
-    """Sync live token estimate and YAML front-matter fields from in-memory buffer text."""
-    meta = dict(base_meta)
-    meta["token_estimate"] = max(0, int(est_tokens))
-    if str(meta.get("kind") or "").lower() == "config":
-        return meta
-
-    match = _FRONT_MATTER_RE.match(text or "")
-    if match is None:
-        meta["triggers"] = []
-        meta["globs"] = []
-        meta["always_apply"] = False
-        return meta
-
-    fm_data: dict[str, Any] | None = None
-    if yaml is not None:
-        try:
-            parsed = yaml.safe_load(match.group(1))
-            if isinstance(parsed, dict):
-                fm_data = parsed
-        except Exception:
-            fm_data = None
-
-    if fm_data is None:
-        return meta
-
-    if "name" in fm_data or "title" in fm_data:
-        raw_name = fm_data.get("name") or fm_data.get("title")
-        if isinstance(raw_name, str) and raw_name.strip():
-            meta["name"] = raw_name.strip()
-
-    if "description" in fm_data or "summary" in fm_data:
-        raw_desc = fm_data.get("description") or fm_data.get("summary")
-        if isinstance(raw_desc, str):
-            meta["description"] = " ".join(raw_desc.split())[:240]
-        else:
-            meta["description"] = ""
-
-    meta["triggers"] = _coerce_meta_list(
-        fm_data.get("triggers") if "triggers" in fm_data else fm_data.get("trigger")
-    )
-    meta["globs"] = _coerce_meta_list(
-        fm_data.get("globs") if "globs" in fm_data else fm_data.get("paths")
-    )
-    if "alwaysApply" in fm_data:
-        meta["always_apply"] = _coerce_meta_bool(fm_data.get("alwaysApply"))
-    elif "always_apply" in fm_data:
-        meta["always_apply"] = _coerce_meta_bool(fm_data.get("always_apply"))
-    else:
-        meta["always_apply"] = False
-    return meta
-
-
-def _is_supported_local_target(path: Path) -> bool:
-    if _engine_is_supported_local_file is not None:
-        try:
-            if _engine_is_supported_local_file(path):
-                return True
-        except (OSError, TypeError, ValueError) as exc:
-            print(
-                f"[markveil] Local target check failed for {path}: {exc}",
-                file=sys.stderr,
-            )
-    if path.suffix.lower() in _FALLBACK_LOCAL_SUFFIXES:
-        return True
-    if path.name.lower() in _FALLBACK_EXTENSIONLESS_NAMES:
-        return True
-    return False
 
 
 def _parse_line_anchor(fragment: str | None) -> tuple[int, int | None] | None:
@@ -456,7 +164,6 @@ class DocumentTab(Gtk.Box):
         self.last_render_result: RenderResult | None = None
         self.context_report: DocumentContextReport | None = None
         self.review_session: ReviewSession = ReviewSession()
-        self._local_comments_dirty: bool = False
         self.active_heading_slug: str = ""
         self.scroll_ratio: float = 0.0
         self.cursor_line: int = 1
@@ -639,12 +346,12 @@ class DocumentTab(Gtk.Box):
         paste_plain_btn.connect("clicked", lambda _b: self.paste_from_clipboard(False))
         self._clipboard_bar.pack_start(paste_plain_btn, False, False, 0)
 
-        self._clip_history_btn = Gtk.MenuButton(label="History ▾")
-        self._clip_history_btn.set_tooltip_text("Switch between recent clipboard captures")
-        self._clip_history_popover = self._build_clipboard_history_popover(
-            self._clip_history_btn
+        self._clip_history_btn = clipboard_history_button(
+            "Switch between recent clipboard captures",
+            lambda text, was_html: self.load_clipboard_payload(text, was_html, record_history=False),
+            label_limit=46,
+            allow_clear=True,
         )
-        self._clip_history_btn.set_popover(self._clip_history_popover)
         self._clipboard_bar.pack_start(self._clip_history_btn, False, False, 0)
 
         copy_md_btn = Gtk.Button(label="Copy Markdown")
@@ -661,73 +368,6 @@ class DocumentTab(Gtk.Box):
         if not self.clipboard_mode:
             self._clipboard_bar.hide()
         self.pack_start(self._clipboard_bar, False, False, 0)
-
-    def _build_clipboard_history_popover(self, relative_to: Gtk.Widget) -> Gtk.Popover:
-        pop = Gtk.Popover.new(relative_to)
-        pop.get_style_context().add_class("markveil-popover")
-        self._clip_history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self._clip_history_box.set_margin_top(6)
-        self._clip_history_box.set_margin_bottom(6)
-        self._clip_history_box.set_margin_start(6)
-        self._clip_history_box.set_margin_end(6)
-        self._clip_history_box.set_size_request(260, -1)
-        pop.add(self._clip_history_box)
-        pop.connect("show", self._refresh_clipboard_history_popover)
-        return pop
-
-    def _refresh_clipboard_history_popover(self, _pop: Gtk.Popover) -> None:
-        for child in list(self._clip_history_box.get_children()):
-            self._clip_history_box.remove(child)
-
-        entries = _list_clipboard_history()
-        if not entries:
-            lbl = Gtk.Label(label="No clipboard captures yet.")
-            lbl.get_style_context().add_class("muted-label")
-            lbl.set_xalign(0.0)
-            lbl.set_margin_start(6)
-            lbl.set_margin_end(6)
-            lbl.set_margin_top(4)
-            lbl.set_margin_bottom(4)
-            self._clip_history_box.pack_start(lbl, False, False, 0)
-        else:
-            for entry in entries[:10]:
-                text = str(getattr(entry, "text", entry) or "")
-                was_html = _entry_is_html(entry)
-                first_line = next(
-                    (ln.strip() for ln in text.splitlines() if ln.strip()),
-                    "(empty)",
-                )
-                if len(first_line) > 46:
-                    first_line = first_line[:43] + "…"
-                tag = "HTML → MD" if was_html else "Text"
-                btn = Gtk.ModelButton()
-                btn.set_label(f"[{tag}] {first_line}")
-                btn.connect(
-                    "clicked",
-                    lambda _b, t=text, h=was_html: (
-                        self._clip_history_popover.popdown(),
-                        self.load_clipboard_payload(t, h, record_history=False),
-                    ),
-                )
-                self._clip_history_box.pack_start(btn, False, False, 0)
-
-            sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-            sep.set_margin_top(3)
-            sep.set_margin_bottom(3)
-            self._clip_history_box.pack_start(sep, False, False, 0)
-
-            clear_btn = Gtk.ModelButton()
-            clear_btn.set_label("Clear History")
-            clear_btn.connect(
-                "clicked",
-                lambda _b: (
-                    self._clip_history_popover.popdown(),
-                    _clear_clipboard_history(),
-                ),
-            )
-            self._clip_history_box.pack_start(clear_btn, False, False, 0)
-
-        self._clip_history_box.show_all()
 
     def _build_watch_bar(self) -> None:
         self._watch_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -976,12 +616,11 @@ class DocumentTab(Gtk.Box):
     def _refresh_agentic_meta(self) -> None:
         self._base_agentic_meta = None
         self._agentic_meta = None
-        if not self.current_file or classify_agentic_file is None:
+        if not self.current_file:
             return
         try:
-            proj = find_project_root(self.current_file) if find_project_root is not None else None
-            artifact = classify_agentic_file(self.current_file, project_root=proj)
-            if artifact is not None and hasattr(artifact, "to_banner_dict"):
+            artifact = classify_agentic_file(self.current_file)
+            if artifact is not None:
                 banner = artifact.to_banner_dict()
                 self._base_agentic_meta = dict(banner)
                 self._agentic_meta = dict(banner)
@@ -994,34 +633,12 @@ class DocumentTab(Gtk.Box):
             self._agentic_meta = None
 
     def _load_sidecar_reviews(self) -> None:
-        if not self.current_file:
-            return
-        if self.current_file.endswith(".review.md"):
-            return
-        sidecar: Path | None = None
-        if find_sidecar_review_path is not None:
-            try:
-                found = find_sidecar_review_path(self.current_file)
-                sidecar = Path(found) if found else None
-            except OSError as exc:
-                print(
-                    f"[markveil] Failed to locate sidecar review for {self.current_file}: {exc}",
-                    file=sys.stderr,
-                )
-                sidecar = None
-        else:
-            candidate = Path(default_review_path(self.current_file))
-            if candidate.is_file():
-                sidecar = candidate
-
-        if sidecar is None or not sidecar.is_file():
-            return
-        if not hasattr(self.review_session, "load_from_sidecar"):
+        sidecar = find_sidecar_review_path(self.current_file)
+        if sidecar is None:
             return
         try:
             self.review_session.load_from_sidecar(str(sidecar))
             count = len(self.review_session)
-            self._local_comments_dirty = False
             if count > 0 and self._on_status_message:
                 noun = "comment" if count == 1 else "comments"
                 self._on_status_message(
@@ -1034,14 +651,10 @@ class DocumentTab(Gtk.Box):
             )
 
     def has_unexported_comments(self) -> bool:
-        if hasattr(self.review_session, "has_unexported_changes"):
-            return bool(self.review_session.has_unexported_changes)
-        return bool(self._local_comments_dirty and len(self.review_session) > 0)
+        return self.review_session.has_unexported_changes
 
     def mark_comments_exported(self) -> None:
-        if hasattr(self.review_session, "mark_exported"):
-            self.review_session.mark_exported()
-        self._local_comments_dirty = False
+        self.review_session.mark_exported()
 
     def get_text(self) -> str:
         return self.source_buffer.get_text(
@@ -1133,11 +746,15 @@ class DocumentTab(Gtk.Box):
             self.render_preview(initial_scroll_ratio=self.scroll_ratio)
             return
         disk_text = self._read_disk_file(self.current_file)
-        prev_text = self.get_text()
-        changed = compute_changed_lines(prev_text, disk_text) if highlight_changes else None
+        self._apply_disk_text(disk_text, highlight_changes=highlight_changes, clear_conflict=True)
 
+    def _apply_disk_text(
+        self, disk_text: str, *, highlight_changes: bool = True, clear_conflict: bool = False
+    ) -> None:
+        changed = compute_changed_lines(self.get_text(), disk_text) if highlight_changes else None
         self._last_disk_text = disk_text
-        self._conflict_infobar.hide()
+        if clear_conflict:
+            self._conflict_infobar.hide()
         self._set_buffer_text(disk_text, mark_clean=True)
         self._record_revision(disk_text)
         self._refresh_agentic_meta()
@@ -1179,36 +796,32 @@ class DocumentTab(Gtk.Box):
         self.context_report = report
 
         base_meta = self._base_agentic_meta
-        if base_meta is None and report.agentic_artifact is not None and hasattr(
-            report.agentic_artifact, "to_banner_dict"
-        ):
+        if base_meta is None and report.agentic_artifact is not None:
             base_meta = report.agentic_artifact.to_banner_dict(
                 token_estimate=report.est_tokens
             )
             self._base_agentic_meta = dict(base_meta)
 
         if base_meta is not None:
-            self._agentic_meta = _sync_agentic_meta_with_text(
+            self._agentic_meta = sync_live_metadata(
                 base_meta, text, report.est_tokens
             )
         else:
             self._agentic_meta = None
 
-        render_kwargs: dict[str, Any] = {
-            "file_path": self.current_file,
-            "theme": self.theme_id,
-            "allow_remote_images": self.allow_remote_images,
-            "custom_css": self.custom_css,
-            "changed_lines": changed_lines,
-            "vim_enabled": self.vim_enabled,
-            "initial_scroll_ratio": ratio,
-            "initial_section": initial_section,
-            "follow_changed": follow_changed,
-        }
-        if _RENDER_ACCEPTS_AGENTIC_META and self._agentic_meta is not None:
-            render_kwargs["agentic_meta"] = self._agentic_meta
-
-        result = render_document(text, **render_kwargs)
+        result = render_document(
+            text,
+            file_path=self.current_file,
+            theme=self.theme_id,
+            allow_remote_images=self.allow_remote_images,
+            custom_css=self.custom_css,
+            changed_lines=changed_lines,
+            vim_enabled=self.vim_enabled,
+            initial_scroll_ratio=ratio,
+            initial_section=initial_section,
+            follow_changed=follow_changed,
+            agentic_meta=self._agentic_meta,
+        )
         self.render_count += 1
         self.last_render_result = result
         self.headings = list(result.headings)
@@ -1713,7 +1326,6 @@ class DocumentTab(Gtk.Box):
                     feedback=feedback,
                     line=line,
                 )
-                self._local_comments_dirty = True
                 if self._on_comment_added:
                     self._on_comment_added(self)
                 self._notify_state_changed()
@@ -1740,13 +1352,11 @@ class DocumentTab(Gtk.Box):
                     heading=final_heading,
                     quote=final_quote,
                 )
-                self._local_comments_dirty = True
                 self._notify_state_changed()
         dialog.destroy()
 
     def delete_review_comment(self, comment_id: str) -> None:
         if self.review_session.delete(comment_id):
-            self._local_comments_dirty = len(self.review_session) > 0
             self._notify_state_changed()
 
     def scroll_to_comment(self, comment: ReviewComment) -> None:
@@ -1835,7 +1445,7 @@ class DocumentTab(Gtk.Box):
                     self.show_notice(msg, Gtk.MessageType.WARNING)
                 return True
 
-            if _is_supported_local_target(target):
+            if is_supported_local_file(target) or target.suffix.lower() == ".cursorrules":
                 target_str = str(target.resolve())
                 frag = unquote(parsed.fragment) if parsed.fragment else None
                 if self.current_file and target_str == self.current_file and frag:
@@ -1882,48 +1492,22 @@ class DocumentTab(Gtk.Box):
         toplevel = self.get_toplevel()
         parent = toplevel if isinstance(toplevel, Gtk.Window) else None
         if self.dirty:
-            dlg = Gtk.MessageDialog(
-                transient_for=parent,
-                modal=True,
-                message_type=Gtk.MessageType.WARNING,
-                buttons=Gtk.ButtonsType.NONE,
-                text=f"Save changes to “{self.display_name}” before navigating away?",
+            resp = prompt_discard_changes(
+                parent,
+                f"Save changes to “{self.display_name}” before navigating away?",
+                "Your unsaved edits will be lost if you navigate without saving.",
+                "Save",
             )
-            dlg.get_style_context().add_class("markveil-window")
-            dlg.format_secondary_text(
-                "Your unsaved edits will be lost if you navigate without saving."
-            )
-            dlg.add_button("Discard", Gtk.ResponseType.NO)
-            dlg.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-            save_btn = dlg.add_button("Save", Gtk.ResponseType.YES)
-            save_btn.get_style_context().add_class("suggested-action")
-            dlg.set_default_response(Gtk.ResponseType.YES)
-            resp = dlg.run()
-            dlg.destroy()
             if resp == Gtk.ResponseType.CANCEL:
                 return False
-            if resp == Gtk.ResponseType.YES:
-                if not self.save():
-                    return False
-        if self.has_unexported_comments():
-            dlg = Gtk.MessageDialog(
-                transient_for=parent,
-                modal=True,
-                message_type=Gtk.MessageType.WARNING,
-                buttons=Gtk.ButtonsType.NONE,
-                text=f"Discard unexported review comments on “{self.display_name}”?",
-            )
-            dlg.get_style_context().add_class("markveil-window")
-            dlg.format_secondary_text(
-                "You have review comments that have not been exported yet."
-            )
-            dlg.add_button("Discard", Gtk.ResponseType.NO)
-            dlg.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-            dlg.set_default_response(Gtk.ResponseType.CANCEL)
-            resp = dlg.run()
-            dlg.destroy()
-            if resp != Gtk.ResponseType.NO:
+            if resp == Gtk.ResponseType.YES and not self.save():
                 return False
+        if self.has_unexported_comments():
+            return prompt_discard_changes(
+                parent,
+                f"Discard unexported review comments on “{self.display_name}”?",
+                "You have review comments that have not been exported yet.",
+            ) == Gtk.ResponseType.NO
         return True
 
     def navigate_to_file(
@@ -1959,7 +1543,6 @@ class DocumentTab(Gtk.Box):
 
         # Isolate/reset review session per file and load sidecar if present
         self.review_session = ReviewSession()
-        self._local_comments_dirty = False
         self._load_sidecar_reviews()
 
         text = self._read_disk_file(resolved)
@@ -2119,22 +1702,7 @@ class DocumentTab(Gtk.Box):
             self._conflict_infobar.show()
             return False
 
-        prev_text = self.get_text()
-        changed = compute_changed_lines(prev_text, disk_text)
-        self._last_disk_text = disk_text
-        self._set_buffer_text(disk_text, mark_clean=True)
-        self._record_revision(disk_text)
-        self._refresh_agentic_meta()
-        self.pending_updates = 0
-        self._update_watch_bar()
-
-        if not self.diff_active:
-            self.render_preview(
-                changed_lines=changed,
-                initial_scroll_ratio=self.scroll_ratio,
-                follow_changed=self.follow_new_content,
-            )
-        self._notify_state_changed()
+        self._apply_disk_text(disk_text)
         return False
 
     def _update_watch_bar(self) -> None:
@@ -2292,7 +1860,7 @@ class DocumentTab(Gtk.Box):
             self.show_empty_clipboard_prompt()
             return
         if record_history:
-            _record_clipboard_history(text, was_html=was_html)
+            record_clipboard_history(text, was_html=was_html)
         self.hide_notice()
         self._set_buffer_text(text, mark_clean=not mark_dirty)
         self.dirty = bool(mark_dirty)

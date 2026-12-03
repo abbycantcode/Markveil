@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 
 _FENCE_OPEN_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$")
@@ -137,6 +138,30 @@ def _format_hunk_header(
     return f"@@ -{i_start},{i_len} +{j_start},{j_len} @@{ctx_suffix}"
 
 
+def _render_diff_row(
+    css_class: str,
+    old: tuple[int | str, str],
+    new: tuple[int | str, str],
+    *,
+    split: bool,
+    sign: str = " ",
+) -> str:
+    old_no, old_code = old
+    new_no, new_code = new
+    if split:
+        cells = (
+            f'<td class="diff-ln">{old_no}</td><td class="diff-code">{old_code}</td>'
+            f'<td class="diff-ln">{new_no}</td><td class="diff-code">{new_code}</td>'
+        )
+    else:
+        code = old_code if sign == "-" else new_code
+        cells = (
+            f'<td class="diff-ln">{old_no}</td><td class="diff-ln">{new_no}</td>'
+            f'<td class="diff-sign">{sign}</td><td class="diff-code">{code}</td>'
+        )
+    return f'<tr class="{css_class}">{cells}</tr>'
+
+
 def render_diff_html(
     old_text: str,
     new_text: str,
@@ -192,112 +217,52 @@ def render_diff_html(
         )
         for tag, i1, i2, j1, j2 in group:
             if tag == "equal":
-                for off in range(i2 - i1):
-                    old_no = i1 + off + 1
-                    new_no = j1 + off + 1
-                    esc = html.escape(old_lines[i1 + off])
-                    if is_split:
-                        rows.append(
-                            '<tr class="diff-line-ctx">'
-                            f'<td class="diff-ln">{old_no}</td><td class="diff-code">{esc}</td>'
-                            f'<td class="diff-ln">{new_no}</td><td class="diff-code">{esc}</td>'
-                            "</tr>"
-                        )
-                    else:
-                        rows.append(
-                            '<tr class="diff-line-ctx">'
-                            f'<td class="diff-ln">{old_no}</td><td class="diff-ln">{new_no}</td>'
-                            f'<td class="diff-sign"> </td><td class="diff-code">{esc}</td>'
-                            "</tr>"
-                        )
-            elif tag == "delete":
-                for idx in range(i1, i2):
-                    esc = html.escape(old_lines[idx])
-                    if is_split:
-                        rows.append(
-                            '<tr class="diff-line-del">'
-                            f'<td class="diff-ln">{idx + 1}</td><td class="diff-code">{esc}</td>'
-                            '<td class="diff-ln"></td><td class="diff-code"></td>'
-                            "</tr>"
-                        )
-                    else:
-                        rows.append(
-                            '<tr class="diff-line-del">'
-                            f'<td class="diff-ln">{idx + 1}</td><td class="diff-ln"></td>'
-                            f'<td class="diff-sign">-</td><td class="diff-code">{esc}</td>'
-                            "</tr>"
-                        )
-            elif tag == "insert":
-                for idx in range(j1, j2):
-                    esc = html.escape(new_lines[idx])
-                    if is_split:
-                        rows.append(
-                            '<tr class="diff-line-add">'
-                            '<td class="diff-ln"></td><td class="diff-code"></td>'
-                            f'<td class="diff-ln">{idx + 1}</td><td class="diff-code">{esc}</td>'
-                            "</tr>"
-                        )
-                    else:
-                        rows.append(
-                            '<tr class="diff-line-add">'
-                            f'<td class="diff-ln"></td><td class="diff-ln">{idx + 1}</td>'
-                            f'<td class="diff-sign">+</td><td class="diff-code">{esc}</td>'
-                            "</tr>"
-                        )
-            elif tag == "replace":
-                old_slice = old_lines[i1:i2]
-                new_slice = new_lines[j1:j2]
-                paired = min(len(old_slice), len(new_slice))
+                for offset in range(i2 - i1):
+                    code = html.escape(old_lines[i1 + offset])
+                    rows.append(_render_diff_row(
+                        "diff-line-ctx",
+                        (i1 + offset + 1, code),
+                        (j1 + offset + 1, code),
+                        split=is_split,
+                    ))
+                continue
 
-                inline_old: list[str] = []
-                inline_new: list[str] = []
-                if paired <= _MAX_INLINE_DIFF_LINES:
-                    for k in range(paired):
-                        o_html, n_html = _render_inline_pair(old_slice[k], new_slice[k])
-                        inline_old.append(o_html)
-                        inline_new.append(n_html)
-                else:
-                    for k in range(paired):
-                        inline_old.append(html.escape(old_slice[k]))
-                        inline_new.append(html.escape(new_slice[k]))
-                for k in range(paired, len(old_slice)):
-                    inline_old.append(html.escape(old_slice[k]))
-                for k in range(paired, len(new_slice)):
-                    inline_new.append(html.escape(new_slice[k]))
+            old_slice = old_lines[i1:i2]
+            new_slice = new_lines[j1:j2]
+            paired = min(len(old_slice), len(new_slice))
+            if paired > _MAX_INLINE_DIFF_LINES:
+                paired = 0
 
-                if is_split:
-                    total = max(len(inline_old), len(inline_new))
-                    for k in range(total):
-                        has_old = k < len(inline_old)
-                        has_new = k < len(inline_new)
-                        o_ln = str(i1 + k + 1) if has_old else ""
-                        o_code = inline_old[k] if has_old else ""
-                        n_ln = str(j1 + k + 1) if has_new else ""
-                        n_code = inline_new[k] if has_new else ""
-                        cls = "diff-line-del" if has_old and not has_new else (
-                            "diff-line-add" if has_new and not has_old else "diff-line-del diff-line-add"
-                        )
-                        rows.append(
-                            f'<tr class="{cls}">'
-                            f'<td class="diff-ln">{o_ln}</td><td class="diff-code">{o_code}</td>'
-                            f'<td class="diff-ln">{n_ln}</td><td class="diff-code">{n_code}</td>'
-                            "</tr>"
-                        )
-                else:
-                    for k, o_html in enumerate(inline_old):
-                        rows.append(
-                            '<tr class="diff-line-del">'
-                            f'<td class="diff-ln">{i1 + k + 1}</td><td class="diff-ln"></td>'
-                            f'<td class="diff-sign">-</td><td class="diff-code">{o_html}</td>'
-                            "</tr>"
-                        )
-                    for k, n_html in enumerate(inline_new):
-                        rows.append(
-                            '<tr class="diff-line-add">'
-                            f'<td class="diff-ln"></td><td class="diff-ln">{j1 + k + 1}</td>'
-                            f'<td class="diff-sign">+</td><td class="diff-code">{n_html}</td>'
-                            "</tr>"
-                        )
+            inline_old: list[str] = []
+            inline_new: list[str] = []
+            for old_line, new_line in zip(old_slice[:paired], new_slice[:paired]):
+                old_code, new_code = _render_inline_pair(old_line, new_line)
+                inline_old.append(old_code)
+                inline_new.append(new_code)
+            inline_old.extend(html.escape(line) for line in old_slice[paired:])
+            inline_new.extend(html.escape(line) for line in new_slice[paired:])
+            old_rows = enumerate(inline_old, start=i1 + 1)
+            new_rows = enumerate(inline_new, start=j1 + 1)
+            empty = ("", "")
+
+            if is_split:
+                for old_row, new_row in zip_longest(old_rows, new_rows, fillvalue=empty):
+                    if old_row == empty:
+                        css_class = "diff-line-add"
+                    elif new_row == empty:
+                        css_class = "diff-line-del"
+                    else:
+                        css_class = "diff-line-del diff-line-add"
+                    rows.append(_render_diff_row(css_class, old_row, new_row, split=True))
+            else:
+                rows.extend(
+                    _render_diff_row("diff-line-del", old_row, empty, split=False, sign="-")
+                    for old_row in old_rows
+                )
+                rows.extend(
+                    _render_diff_row("diff-line-add", empty, new_row, split=False, sign="+")
+                    for new_row in new_rows
+                )
 
     full_html = (
         '<div class="diff-container">'

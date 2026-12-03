@@ -846,27 +846,16 @@ def test_html_clipboard_history_badge_rendering(
         assert entries[0].source == "html"
         assert entries[1].source == "text"
 
-        # Tab clipboard history popover labels
-        clip_tab._refresh_clipboard_history_popover(clip_tab._clip_history_popover)
-        tab_labels = [
-            child.get_label()
-            for child in clip_tab._clip_history_box.get_children()
-            if isinstance(child, Gtk.ModelButton)
-        ]
-        assert "[HTML → MD] # Converted Heading" in tab_labels
-        assert "[Text] Plain snippet line" in tab_labels
-
-        # WelcomeView clipboard history popover labels
-        a.welcome_view._refresh_clipboard_history_popover(
-            a.welcome_view._clip_history_popover
-        )
-        welcome_labels = [
-            child.get_label()
-            for child in a.welcome_view._clip_history_box.get_children()
-            if isinstance(child, Gtk.ModelButton)
-        ]
-        assert "[HTML → MD] # Converted Heading" in welcome_labels
-        assert "[Text] Plain snippet line" in welcome_labels
+        for view in (clip_tab, a.welcome_view):
+            popover = view._clip_history_btn.get_popover()
+            popover.emit("show")
+            labels = [
+                child.get_label()
+                for child in popover.get_child().get_children()
+                if isinstance(child, Gtk.ModelButton)
+            ]
+            assert "[HTML → MD] # Converted Heading" in labels
+            assert "[Text] Plain snippet line" in labels
 
     _run_app_scenario(app, _verify)
     get_clipboard_history().clear()
