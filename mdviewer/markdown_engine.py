@@ -24,7 +24,15 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import get_lexer_by_name
 import yaml
 
+from mdviewer.client_js import get_client_js
 from mdviewer.sanitizer import sanitize_html
+from mdviewer.themes import (
+    get_bg_hex,
+    get_document_css,
+    get_pygments_style,
+    is_dark_theme,
+    resolve_theme_id,
+)
 
 try:
     import gi
@@ -34,220 +42,9 @@ try:
 except Exception:
     GLib = None  # type: ignore[assignment]
 
-# ---------------------------------------------------------------------------
-# Theme and client JS imports (with minimal built-in fallbacks)
-# ---------------------------------------------------------------------------
-_DEFAULT_FALLBACK_CSS = """\
-:root {
-    --bg-color: #ffffff;
-    --text-color: #0f172a;
-    --muted-color: #64748b;
-    --border-color: #e2e8f0;
-    --link-color: #2563eb;
-    --inline-code-bg: #f1f5f9;
-    --pre-bg: #0f172a;
-    --pre-color: #f8fafc;
-}
-body.dark {
-    --bg-color: #0d1117;
-    --text-color: #e6edf3;
-    --muted-color: #8b949e;
-    --border-color: #30363d;
-    --link-color: #58a6ff;
-    --inline-code-bg: #161b22;
-    --pre-bg: #161b22;
-    --pre-color: #e6edf3;
-}
-body {
-    background: var(--bg-color);
-    color: var(--text-color);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    line-height: 1.65;
-    margin: 0;
-    padding: 2rem;
-}
-.markdown-container { max-width: 860px; margin: 0 auto; }
-a { color: var(--link-color); }
-code { background: var(--inline-code-bg); padding: 0.15em 0.35em; border-radius: 4px; }
-pre code { background: transparent; padding: 0; }
-.task-list-item { list-style: none; margin-left: -1.4em; }
-.task-checkbox { margin-right: 0.5em; }
-.blocked-remote-img {
-    display: inline-block;
-    border: 1px dashed var(--border-color);
-    padding: 0.25rem 0.5rem;
-    color: var(--muted-color);
-}
-[data-changed="true"] {
-    border-left: 3px solid #22c55e;
-    padding-left: 0.65rem;
-}
-.file-status-badge {
-    display: inline-block;
-    padding: 0.25rem 0.65rem;
-    border-radius: 6px;
-    font-size: 0.85rem;
-    font-weight: 600;
-    margin-bottom: 1rem;
-}
-.status-valid { background: rgba(34, 197, 94, 0.14); color: #16a34a; }
-.status-invalid { background: rgba(239, 68, 68, 0.14); color: #dc2626; }
-.diff-line { font-family: monospace; white-space: pre-wrap; padding: 0.05rem 0.5rem; }
-.diff-add { background: rgba(34, 197, 94, 0.14); }
-.diff-del { background: rgba(239, 68, 68, 0.14); }
-.diff-hunk-header { color: var(--muted-color); font-family: monospace; font-weight: 600; }
-"""
-
-_DEFAULT_FALLBACK_JS = """\
-(function () {
-    function init() {
-        if (typeof renderMathInElement === "function") {
-            document.querySelectorAll(".katex-display-math, .katex-inline-math").forEach(function (el) {
-                if (typeof katex !== "undefined") {
-                    var expr = el.getAttribute("data-math") || "";
-                    try {
-                        katex.render(expr, el, {
-                            displayMode: el.classList.contains("katex-display-math"),
-                            throwOnError: false
-                        });
-                    } catch (e) {}
-                }
-            });
-        }
-        if (typeof mermaid !== "undefined") {
-            try {
-                mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
-                document.querySelectorAll(".mermaid:not(.rendered)").forEach(function (el, idx) {
-                    var src = el.getAttribute("data-source") || el.textContent.trim();
-                    mermaid.render("mermaid-chart-" + idx, src).then(function (res) {
-                        el.innerHTML = res.svg;
-                        el.classList.add("rendered");
-                    }).catch(function () {});
-                });
-            } catch (e) {}
-        }
-    }
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", init);
-    } else {
-        init();
-    }
-})();
-"""
-
-try:
-    from mdviewer.themes import (
-        get_bg_hex as _theme_get_bg_hex,
-        get_document_css as _theme_get_document_css,
-        get_pygments_style as _theme_get_pygments_style,
-        is_dark_theme as _theme_is_dark_theme,
-        resolve_theme_id as _theme_resolve_theme_id,
-    )
-except ImportError:
-    _theme_get_bg_hex = None
-    _theme_get_document_css = None
-    _theme_get_pygments_style = None
-    _theme_is_dark_theme = None
-    _theme_resolve_theme_id = None
-
-try:
-    from mdviewer.client_js import get_client_js as _client_get_js
-except ImportError:
-    _client_get_js = None
-
-
-def _resolve_theme_and_dark(theme: str, dark: bool | None) -> tuple[str, bool]:
-    system_dark = bool(dark) if dark is not None else False
-    if _theme_resolve_theme_id is not None:
-        try:
-            resolved_theme = str(_theme_resolve_theme_id(theme, system_dark=system_dark))
-        except TypeError:
-            resolved_theme = str(_theme_resolve_theme_id(theme, system_dark))
-        except Exception:
-            resolved_theme = "obsidian" if system_dark else "paper"
-    else:
-        if theme.lower() == "auto":
-            resolved_theme = "obsidian" if system_dark else "paper"
-        else:
-            resolved_theme = theme
-
-    if dark is not None:
-        return resolved_theme, dark
-    if _theme_is_dark_theme is not None:
-        try:
-            return resolved_theme, bool(_theme_is_dark_theme(resolved_theme))
-        except Exception:
-            pass
-    return resolved_theme, resolved_theme.lower() in ("obsidian", "nordic", "dark")
-
-
-def _get_pygments_style(resolved_theme: str, dark: bool) -> str:
-    if _theme_get_pygments_style is not None:
-        try:
-            return str(_theme_get_pygments_style(resolved_theme))
-        except TypeError:
-            return str(_theme_get_pygments_style(resolved_theme, dark))
-        except Exception:
-            pass
-    return "github-dark" if dark else "friendly"
-
-
-def _get_bg_hex(resolved_theme: str, dark: bool) -> str:
-    if _theme_get_bg_hex is not None:
-        try:
-            return str(_theme_get_bg_hex(resolved_theme))
-        except TypeError:
-            return str(_theme_get_bg_hex(resolved_theme, dark))
-        except Exception:
-            pass
-    return "#0d1117" if dark else "#ffffff"
-
-
-@lru_cache(maxsize=16)
-def _get_document_css(resolved_theme: str, dark: bool) -> str:
-    if _theme_get_document_css is not None:
-        try:
-            return str(_theme_get_document_css(resolved_theme))
-        except TypeError:
-            return str(_theme_get_document_css(resolved_theme, dark))
-        except Exception:
-            pass
-    return _DEFAULT_FALLBACK_CSS
-
-
 @lru_cache(maxsize=16)
 def _get_pygments_css(pygments_style: str) -> str:
     return HtmlFormatter(style=pygments_style).get_style_defs(".highlight")
-
-
-def _get_client_js(
-    resolved_theme: str,
-    dark: bool,
-    *,
-    vim_enabled: bool = True,
-    initial_scroll_ratio: float = 0.0,
-    initial_section: str | None = None,
-    follow_changed: bool = False,
-) -> str:
-    if _client_get_js is not None:
-        try:
-            return str(
-                _client_get_js(
-                    vim_enabled=vim_enabled,
-                    initial_scroll_ratio=initial_scroll_ratio,
-                    initial_section=initial_section,
-                    follow_changed=follow_changed,
-                    theme_id=resolved_theme,
-                )
-            )
-        except TypeError:
-            try:
-                return str(_client_get_js(dark=dark))
-            except TypeError:
-                return str(_client_get_js())
-        except Exception:
-            pass
-    return _DEFAULT_FALLBACK_JS
 
 
 # ---------------------------------------------------------------------------
@@ -592,28 +389,6 @@ def _is_fence_open(line: str) -> tuple[str, int, str] | None:
     if fence[0] == "`" and "`" in info:
         return None
     return (fence[0], len(fence), info)
-
-
-def _scan_task_source_lines(body: str, line_offset: int) -> list[int]:
-    """Return exact 1-based original source line numbers for GFM task list items."""
-    task_lines: list[int] = []
-    fence_state: tuple[str, int] | None = None
-
-    for idx, line in enumerate(body.splitlines(), start=1):
-        if fence_state is not None:
-            if _is_fence_close(line, fence_state[0], fence_state[1]):
-                fence_state = None
-            continue
-
-        opened = _is_fence_open(line)
-        if opened is not None:
-            fence_state = (opened[0], opened[1])
-            continue
-
-        if _TASK_LINE_RE.match(line):
-            task_lines.append(line_offset + idx)
-
-    return task_lines
 
 
 def toggle_task_checkbox_in_text(
@@ -1651,73 +1426,41 @@ def _render_json_tree_html(
     label_html = (
         f'<span class="json-key">{html.escape(key)}</span>: ' if key is not None else ""
     )
-    if isinstance(value, dict):
+    if isinstance(value, (dict, list)):
+        kind = "Object" if isinstance(value, dict) else "Array"
         count = len(value)
         if depth >= max_depth:
             return (
                 f'<div class="json-leaf">{label_html}'
-                f'<span class="json-meta">Object ({count}) — max depth reached</span></div>'
+                f'<span class="json-meta">{kind} ({count}) — max depth reached</span></div>'
             )
-        open_attr = " open" if depth < 2 else ""
+
+        if isinstance(value, dict):
+            children = ((str(child_key), child) for child_key, child in value.items())
+        else:
+            children = ((f"[{idx}]", child) for idx, child in enumerate(value))
         child_parts: list[str] = []
-        rendered = 0
-        for k, v in value.items():
+        for index, (child_key, child) in enumerate(children):
             if _state[0] >= max_nodes:
-                remaining = count - rendered
                 child_parts.append(
-                    f'<div class="json-leaf"><span class="json-meta">'
-                    f"… {remaining} more items</span></div>"
+                    '<div class="json-leaf"><span class="json-meta">'
+                    f"… {count - index} more items</span></div>"
                 )
                 break
             child_parts.append(
                 _render_json_tree_html(
-                    v,
-                    str(k),
+                    child,
+                    child_key,
                     depth + 1,
                     max_depth=max_depth,
                     max_nodes=max_nodes,
                     _state=_state,
                 )
-            )
-            rendered += 1
-        return (
-            f'<details class="json-node"{open_attr}>'
-            f'<summary>{label_html}<span class="json-meta">Object ({count})</span></summary>'
-            f'<div class="json-children">{"".join(child_parts)}</div>'
-            "</details>"
-        )
-    if isinstance(value, list):
-        count = len(value)
-        if depth >= max_depth:
-            return (
-                f'<div class="json-leaf">{label_html}'
-                f'<span class="json-meta">Array ({count}) — max depth reached</span></div>'
             )
         open_attr = " open" if depth < 2 else ""
-        child_parts = []
-        rendered = 0
-        for idx, item in enumerate(value):
-            if _state[0] >= max_nodes:
-                remaining = count - rendered
-                child_parts.append(
-                    f'<div class="json-leaf"><span class="json-meta">'
-                    f"… {remaining} more items</span></div>"
-                )
-                break
-            child_parts.append(
-                _render_json_tree_html(
-                    item,
-                    f"[{idx}]",
-                    depth + 1,
-                    max_depth=max_depth,
-                    max_nodes=max_nodes,
-                    _state=_state,
-                )
-            )
-            rendered += 1
         return (
             f'<details class="json-node"{open_attr}>'
-            f'<summary>{label_html}<span class="json-meta">Array ({count})</span></summary>'
+            f'<summary>{label_html}<span class="json-meta">{kind} ({count})</span></summary>'
             f'<div class="json-children">{"".join(child_parts)}</div>'
             "</details>"
         )
@@ -1737,116 +1480,63 @@ def _highlight_code(
     lexer_name: str,
     pygments_style: str,
     *,
-    with_line_anchors: bool = True,
     changed_lines: set[int] | None = None,
 ) -> str:
     try:
         lexer = get_lexer_by_name(lexer_name)
     except Exception:
         lexer = get_lexer_by_name("text")
-    if with_line_anchors:
-        formatter: HtmlFormatter = _SourceCodeHtmlFormatter(
-            lang_str=f"language-{lexer_name}",
-            changed_lines=changed_lines,
-            cssclass="highlight",
-            style=pygments_style,
-        )
-    else:
-        formatter = CustomHtmlFormatter(
-            lang_str=f"language-{lexer_name}",
-            cssclass="highlight",
-            style=pygments_style,
-        )
+    formatter = _SourceCodeHtmlFormatter(
+        lang_str=f"language-{lexer_name}",
+        changed_lines=changed_lines,
+        cssclass="highlight",
+        style=pygments_style,
+    )
     return pygments_highlight(text, lexer, formatter)
 
 
-def _render_code_document(
-    text: str,
-    file_path: str | None,
-    pygments_style: str,
-    changed_lines: set[int] | None = None,
-) -> str:
-    lexer_name = _resolve_source_lexer(file_path)
-    return _highlight_code(
-        text,
-        lexer_name,
-        pygments_style,
-        with_line_anchors=True,
-        changed_lines=changed_lines,
-    )
-
-
-def _render_json_document(
+def _render_structured_document(
     text: str,
     kind: str,
     pygments_style: str,
     changed_lines: set[int] | None = None,
 ) -> str:
-    label = "JSONC" if kind == "jsonc" else "JSON"
-    payload = _strip_jsonc_comments_and_trailing_commas(text) if kind == "jsonc" else text
+    label = kind.upper()
+    lexer = "json" if kind == "jsonc" else kind
     tree_html = ""
+    valid_message = f"Valid {label}"
+    error = None
     try:
-        parsed = json.loads(payload)
-        badge = f'<div class="file-status-badge validation-badge status-valid valid">Valid {label}</div>'
-        tree_html = (
-            '<details class="structured-tree json-tree" open>'
-            "<summary>Structured Tree</summary>"
-            f'<div class="json-tree-root">{_render_json_tree_html(parsed)}</div>'
-            "</details>"
-        )
+        if lexer == "json":
+            payload = _strip_jsonc_comments_and_trailing_commas(text) if kind == "jsonc" else text
+            parsed = json.loads(payload)
+            tree_html = (
+                '<details class="structured-tree json-tree" open>'
+                "<summary>Structured Tree</summary>"
+                f'<div class="json-tree-root">{_render_json_tree_html(parsed)}</div>'
+                "</details>"
+            )
+        elif kind == "yaml":
+            docs = list(yaml.safe_load_all(text))
+            valid_message += f" ({len(docs)} doc)"
+        elif kind == "toml":
+            tomllib.loads(text)
     except json.JSONDecodeError as exc:
-        err_msg = html.escape(f"{exc.msg} (line {exc.lineno}, col {exc.colno})")
-        badge = (
-            f'<div class="file-status-badge validation-badge status-invalid invalid">'
-            f"Invalid {label}: {err_msg}</div>"
-        )
+        error = f"{exc.msg} (line {exc.lineno}, col {exc.colno})"
+    except (yaml.YAMLError, tomllib.TOMLDecodeError) as exc:
+        error = str(exc)
 
-    code_html = _highlight_code(
-        text, "json", pygments_style, with_line_anchors=True, changed_lines=changed_lines
-    )
-    return f"{badge}\n{tree_html}\n{code_html}"
-
-
-def _render_yaml_document(
-    text: str,
-    pygments_style: str,
-    changed_lines: set[int] | None = None,
-) -> str:
-    try:
-        docs = list(yaml.safe_load_all(text))
-        badge = (
-            '<div class="file-status-badge validation-badge status-valid valid">'
-            f"Valid YAML ({len(docs)} doc)</div>"
-        )
-    except yaml.YAMLError as exc:
-        err_msg = html.escape(str(exc))
+    if error is None:
+        badge = f'<div class="file-status-badge validation-badge status-valid valid">{valid_message}</div>'
+    else:
         badge = (
             '<div class="file-status-badge validation-badge status-invalid invalid">'
-            f"Invalid YAML: {err_msg}</div>"
+            f"Invalid {label}: {html.escape(error)}</div>"
         )
-    code_html = _highlight_code(
-        text, "yaml", pygments_style, with_line_anchors=True, changed_lines=changed_lines
-    )
-    return f"{badge}\n{code_html}"
 
-
-def _render_toml_document(
-    text: str,
-    pygments_style: str,
-    changed_lines: set[int] | None = None,
-) -> str:
-    try:
-        tomllib.loads(text)
-        badge = '<div class="file-status-badge validation-badge status-valid valid">Valid TOML</div>'
-    except tomllib.TOMLDecodeError as exc:
-        err_msg = html.escape(str(exc))
-        badge = (
-            '<div class="file-status-badge validation-badge status-invalid invalid">'
-            f"Invalid TOML: {err_msg}</div>"
-        )
-    code_html = _highlight_code(
-        text, "toml", pygments_style, with_line_anchors=True, changed_lines=changed_lines
-    )
+    code_html = _highlight_code(text, lexer, pygments_style, changed_lines=changed_lines)
+    if lexer == "json":
+        return f"{badge}\n{tree_html}\n{code_html}"
     return f"{badge}\n{code_html}"
 
 
@@ -2204,13 +1894,13 @@ def render_document(
     agentic_meta: dict | None = None,
 ) -> RenderResult:
     """Render Markdown or technical file content into a CSP-hardened HTML5 document."""
-    resolved_theme, resolved_dark = _resolve_theme_and_dark(theme, dark)
-    pygments_style = _get_pygments_style(resolved_theme, resolved_dark)
-    bg_hex = _get_bg_hex(resolved_theme, resolved_dark)
-    doc_css = _get_document_css(resolved_theme, resolved_dark)
-    client_js = _get_client_js(
-        resolved_theme,
-        resolved_dark,
+    resolved_theme = resolve_theme_id(theme, system_dark=bool(dark))
+    resolved_dark = is_dark_theme(resolved_theme) if dark is None else dark
+    pygments_style = get_pygments_style(resolved_theme)
+    bg_hex = get_bg_hex(resolved_theme)
+    doc_css = get_document_css(resolved_theme)
+    client_js = get_client_js(
+        theme_id=resolved_theme,
         vim_enabled=vim_enabled,
         initial_scroll_ratio=initial_scroll_ratio,
         initial_section=initial_section,
@@ -2293,20 +1983,16 @@ def render_document(
                 )
 
         body_markup = f"{fm_html}{sanitized_html}"
-    elif kind in ("json", "jsonc"):
-        body_markup = _render_json_document(text, kind, pygments_style, changed_lines=changed_lines)
-    elif kind == "yaml":
-        body_markup = _render_yaml_document(text, pygments_style, changed_lines=changed_lines)
-    elif kind == "toml":
-        body_markup = _render_toml_document(text, pygments_style, changed_lines=changed_lines)
+    elif kind in ("json", "jsonc", "yaml", "toml"):
+        body_markup = _render_structured_document(text, kind, pygments_style, changed_lines)
     elif kind == "diff":
         body_markup = _render_diff_document(text)
     elif kind == "mermaid":
         changed = bool(changed_lines)
         body_markup = _make_mermaid_container(text, changed=changed)
     elif kind == "code":
-        body_markup = _render_code_document(
-            text, file_path, pygments_style, changed_lines=changed_lines
+        body_markup = _highlight_code(
+            text, _resolve_source_lexer(file_path), pygments_style, changed_lines=changed_lines
         )
     else:
         body_markup = _render_text_document(text, changed_lines)

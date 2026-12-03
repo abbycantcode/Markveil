@@ -222,7 +222,6 @@ class DocumentSidebar(Gtk.Box):
         self._comments_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self._comments_list.set_activate_on_single_click(True)
         self._comments_list.connect("row-activated", self._handle_comment_row_activated)
-        self._comments_box = self._comments_list  # Backward-compatible attribute alias
 
         self._comments_empty_lbl = Gtk.Label(
             label='Click "+ Add" (Ctrl+Shift+M) or select text in Preview to attach review feedback.'
@@ -337,6 +336,15 @@ class DocumentSidebar(Gtk.Box):
     # ------------------------------------------------------------------
     # Context Inspector Updates
     # ------------------------------------------------------------------
+    def _add_context_card(self, title: str, spacing: int = 6) -> Gtk.Box:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+        card.get_style_context().add_class("context-metric-card")
+        heading = Gtk.Label(label=title, xalign=0.0)
+        heading.get_style_context().add_class("sidebar-section-title")
+        card.pack_start(heading, False, False, 0)
+        self._context_box.pack_start(card, False, False, 0)
+        return card
+
     def update_context(self, report: DocumentContextReport | None) -> None:
         if report is not None and report is self._shown_report:
             return
@@ -355,15 +363,7 @@ class DocumentSidebar(Gtk.Box):
             self._context_box.show_all()
             return
 
-        # Primary metrics card
-        metrics_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        metrics_card.get_style_context().add_class("context-metric-card")
-
-        title = Gtk.Label(label="Document metrics")
-        title.get_style_context().add_class("sidebar-section-title")
-        title.set_xalign(0.0)
-        metrics_card.pack_start(title, False, False, 0)
-
+        metrics_card = self._add_context_card("Document metrics")
         grid = Gtk.Grid(column_spacing=12, row_spacing=4)
         rows_data = [
             ("Words", f"{report.words:,}"),
@@ -385,17 +385,8 @@ class DocumentSidebar(Gtk.Box):
             grid.attach(kl, 0, idx, 1, 1)
             grid.attach(vl, 1, idx, 1, 1)
         metrics_card.pack_start(grid, False, False, 0)
-        self._context_box.pack_start(metrics_card, False, False, 0)
 
-        # Heuristic token budget card
-        token_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        token_card.get_style_context().add_class("context-metric-card")
-
-        tok_title = Gtk.Label(label="Estimated tokens")
-        tok_title.get_style_context().add_class("sidebar-section-title")
-        tok_title.set_xalign(0.0)
-        token_card.pack_start(tok_title, False, False, 0)
-
+        token_card = self._add_context_card("Estimated tokens")
         tok_total = Gtk.Label(label=f"~{report.est_tokens:,} est. tokens")
         tok_total.set_xalign(0.0)
         token_card.pack_start(tok_total, False, False, 0)
@@ -416,135 +407,63 @@ class DocumentSidebar(Gtk.Box):
             code_bar.set_tooltip_text("Prose share of estimated tokens")
             token_card.pack_start(code_bar, False, False, 0)
 
-        self._context_box.pack_start(token_card, False, False, 0)
-
-        # Agentic Artifact / Metadata card
-        art = getattr(report, "agentic_artifact", None)
+        art = report.agentic_artifact
         if art is not None or report.is_skill_doc:
-            meta_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            meta_card.get_style_context().add_class("context-metric-card")
+            meta_card = self._add_context_card("Agentic artifact" if art is not None else "Agent metadata")
             self._agentic_context_card = meta_card
 
             if art is not None:
-                m_title = Gtk.Label(label="Agentic artifact")
-                m_title.get_style_context().add_class("sidebar-section-title")
-                m_title.set_xalign(0.0)
-                meta_card.pack_start(m_title, False, False, 0)
-
                 badges = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-                env_source = str(getattr(art, "env_source", "") or "").strip()
-                art_kind = str(getattr(art, "kind", "") or "").strip()
-                art_scope = str(getattr(art, "scope", "") or "").strip()
-                always_apply = bool(getattr(art, "always_apply", False))
-
-                if env_source:
-                    eb = Gtk.Label(label=env_source)
-                    eb.get_style_context().add_class("env-badge-accent")
-                    badges.pack_start(eb, False, False, 0)
-                if art_kind:
-                    kb = Gtk.Label(label=art_kind)
-                    kb.get_style_context().add_class("env-badge")
-                    badges.pack_start(kb, False, False, 0)
-                if art_scope and art_scope.lower() != env_source.lower():
-                    sb = Gtk.Label(label=art_scope)
-                    sb.get_style_context().add_class("env-badge")
-                    badges.pack_start(sb, False, False, 0)
-                if always_apply:
-                    ab = Gtk.Label(label="Always Apply")
-                    ab.get_style_context().add_class("env-badge-accent")
-                    badges.pack_start(ab, False, False, 0)
+                env_source = art.env_source.strip()
+                art_scope = art.scope.strip()
+                for text, style in (
+                    (env_source, "env-badge-accent"),
+                    (art.kind.strip(), "env-badge"),
+                    (art_scope if art_scope.lower() != env_source.lower() else "", "env-badge"),
+                    ("Always Apply" if art.always_apply else "", "env-badge-accent"),
+                ):
+                    if text:
+                        badge = Gtk.Label(label=text)
+                        badge.get_style_context().add_class(style)
+                        badges.pack_start(badge, False, False, 0)
                 if badges.get_children():
                     meta_card.pack_start(badges, False, False, 0)
 
-                art_name = str(getattr(art, "name", "") or "").strip()
+                art_name = art.name.strip()
                 if art_name:
-                    nl = Gtk.Label(label=art_name)
-                    nl.set_xalign(0.0)
-                    nl.set_ellipsize(Pango.EllipsizeMode.END)
-                    meta_card.pack_start(nl, False, False, 0)
+                    name_label = Gtk.Label(label=art_name, xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
+                    meta_card.pack_start(name_label, False, False, 0)
 
                 meta_grid = Gtk.Grid(column_spacing=8, row_spacing=4)
                 meta_row = 0
-                if art_scope:
-                    sk = Gtk.Label(label="Scope")
-                    sk.get_style_context().add_class("muted-label")
-                    sk.set_xalign(0.0)
-                    sv = Gtk.Label(label=art_scope)
-                    sv.set_xalign(0.0)
-                    sv.set_hexpand(True)
-                    meta_grid.attach(sk, 0, meta_row, 1, 1)
-                    meta_grid.attach(sv, 1, meta_row, 1, 1)
+                for name, value in (
+                    ("Scope", art_scope),
+                    ("Triggers", ", ".join(filter(None, (trigger.strip() for trigger in art.triggers)))),
+                    ("Globs", ", ".join(filter(None, (glob.strip() for glob in art.globs)))),
+                    ("Front-matter", ", ".join(report.front_matter_keys)),
+                ):
+                    if not value:
+                        continue
+                    key_label = Gtk.Label(label=name, xalign=0.0)
+                    key_label.get_style_context().add_class("muted-label")
+                    value_label = Gtk.Label(label=value, xalign=0.0, hexpand=True)
+                    if name != "Scope":
+                        key_label.set_valign(Gtk.Align.START)
+                        value_label.set_line_wrap(True)
+                        value_label.set_max_width_chars(24)
+                    if name == "Front-matter":
+                        value_label.get_style_context().add_class("muted-label")
+                    meta_grid.attach(key_label, 0, meta_row, 1, 1)
+                    meta_grid.attach(value_label, 1, meta_row, 1, 1)
                     meta_row += 1
-
-                triggers = [
-                    str(t).strip()
-                    for t in (getattr(art, "triggers", ()) or ())
-                    if str(t).strip()
-                ]
-                if triggers:
-                    tk = Gtk.Label(label="Triggers")
-                    tk.get_style_context().add_class("muted-label")
-                    tk.set_xalign(0.0)
-                    tk.set_valign(Gtk.Align.START)
-                    tv = Gtk.Label(label=", ".join(triggers))
-                    tv.set_xalign(0.0)
-                    tv.set_line_wrap(True)
-                    tv.set_max_width_chars(24)
-                    tv.set_hexpand(True)
-                    meta_grid.attach(tk, 0, meta_row, 1, 1)
-                    meta_grid.attach(tv, 1, meta_row, 1, 1)
-                    meta_row += 1
-
-                globs = [
-                    str(g).strip()
-                    for g in (getattr(art, "globs", ()) or ())
-                    if str(g).strip()
-                ]
-                if globs:
-                    gk = Gtk.Label(label="Globs")
-                    gk.get_style_context().add_class("muted-label")
-                    gk.set_xalign(0.0)
-                    gk.set_valign(Gtk.Align.START)
-                    gv = Gtk.Label(label=", ".join(globs))
-                    gv.set_xalign(0.0)
-                    gv.set_line_wrap(True)
-                    gv.set_max_width_chars(24)
-                    gv.set_hexpand(True)
-                    meta_grid.attach(gk, 0, meta_row, 1, 1)
-                    meta_grid.attach(gv, 1, meta_row, 1, 1)
-                    meta_row += 1
-
-                if report.front_matter_keys:
-                    fk = Gtk.Label(label="Front-matter")
-                    fk.get_style_context().add_class("muted-label")
-                    fk.set_xalign(0.0)
-                    fk.set_valign(Gtk.Align.START)
-                    fv = Gtk.Label(label=", ".join(report.front_matter_keys))
-                    fv.get_style_context().add_class("muted-label")
-                    fv.set_xalign(0.0)
-                    fv.set_line_wrap(True)
-                    fv.set_max_width_chars(24)
-                    fv.set_hexpand(True)
-                    meta_grid.attach(fk, 0, meta_row, 1, 1)
-                    meta_grid.attach(fv, 1, meta_row, 1, 1)
-                    meta_row += 1
-
-                if meta_row > 0:
+                if meta_row:
                     meta_card.pack_start(meta_grid, False, False, 0)
 
-                raw_links = list(getattr(art, "sibling_links", ()) or ())
-                normalized_links: list[tuple[str, str]] = []
-                for item in raw_links:
-                    if isinstance(item, (tuple, list)) and len(item) >= 2:
-                        lbl_text, target = str(item[0]).strip(), str(item[1]).strip()
-                    elif isinstance(item, dict):
-                        lbl_text = str(item.get("label") or "").strip()
-                        target = str(item.get("path") or "").strip()
-                    else:
-                        continue
-                    if lbl_text and target:
-                        normalized_links.append((lbl_text, target))
-
+                normalized_links = [
+                    (label.strip(), target.strip())
+                    for label, target in art.sibling_links
+                    if label.strip() and target.strip()
+                ]
                 if normalized_links:
                     links_hdr = Gtk.Label(label="Related files")
                     links_hdr.get_style_context().add_class("muted-label")
@@ -567,11 +486,6 @@ class DocumentSidebar(Gtk.Box):
                         self._context_sibling_buttons.append(link_btn)
                         meta_card.pack_start(link_btn, False, False, 0)
             else:
-                m_title = Gtk.Label(label="Agent metadata")
-                m_title.get_style_context().add_class("sidebar-section-title")
-                m_title.set_xalign(0.0)
-                meta_card.pack_start(m_title, False, False, 0)
-
                 fm_info = (
                     "Front-matter keys: " + ", ".join(report.front_matter_keys)
                     if report.front_matter_keys
@@ -583,25 +497,16 @@ class DocumentSidebar(Gtk.Box):
                 skill_lbl.set_line_wrap(True)
                 meta_card.pack_start(skill_lbl, False, False, 0)
 
-            self._context_box.pack_start(meta_card, False, False, 0)
-
-        # Warnings card (SKILL.md / oversized section checks)
         if report.warnings:
-            warn_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            warn_card.get_style_context().add_class("context-metric-card")
-            w_hdr = Gtk.Label(label=f"Checks and warnings ({len(report.warnings)})")
-            w_hdr.get_style_context().add_class("sidebar-section-title")
-            w_hdr.set_xalign(0.0)
-            warn_card.pack_start(w_hdr, False, False, 0)
-
+            warn_card = self._add_context_card(
+                f"Checks and warnings ({len(report.warnings)})", spacing=4
+            )
             for warning in report.warnings:
                 wl = Gtk.Label(label=f"• {warning}")
                 wl.set_xalign(0.0)
                 wl.set_line_wrap(True)
                 wl.set_max_width_chars(30)
                 warn_card.pack_start(wl, False, False, 0)
-
-            self._context_box.pack_start(warn_card, False, False, 0)
 
         # Per-section breakdown
         if report.sections:

@@ -113,6 +113,9 @@ _PROJECT_ROOT_MARKERS: tuple[str, ...] = (
 
 _HEADING_RE = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
 _FRONTMATTER_CLOSE_RE = re.compile(r"\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)")
+_LIVE_FRONT_MATTER_RE = re.compile(
+    r"\A---\s*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)", re.DOTALL
+)
 
 _CATALOG_CACHE: dict[tuple[str | None, bool], tuple[float, AgenticCatalog]] = {}
 _HEAD_META_CACHE: dict[tuple[int, int, int], tuple[str, str, tuple[str, ...], tuple[str, ...], bool]] = {}
@@ -306,6 +309,43 @@ def _coerce_bool(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in ("true", "yes", "1", "on")
     return False
+
+
+def sync_live_metadata(
+    base_meta: dict[str, Any], text: str, est_tokens: int
+) -> dict[str, Any]:
+    """Update an artifact banner from the text currently in the editor."""
+    meta = dict(base_meta)
+    meta["token_estimate"] = max(0, int(est_tokens))
+    if str(meta.get("kind") or "").lower() == "config":
+        return meta
+
+    match = _LIVE_FRONT_MATTER_RE.match(text or "")
+    if match is None:
+        meta.update(triggers=[], globs=[], always_apply=False)
+        return meta
+    if yaml is None:
+        return meta
+
+    try:
+        fm_data = yaml.safe_load(match.group(1))
+    except Exception:
+        return meta
+    if not isinstance(fm_data, dict):
+        return meta
+
+    name = fm_data.get("name") or fm_data.get("title")
+    if isinstance(name, str) and name.strip():
+        meta["name"] = name.strip()
+
+    if "description" in fm_data or "summary" in fm_data:
+        description = fm_data.get("description") or fm_data.get("summary")
+        meta["description"] = " ".join(description.split())[:240] if isinstance(description, str) else ""
+
+    meta["triggers"] = list(_coerce_str_tuple(fm_data.get("triggers", fm_data.get("trigger"))))
+    meta["globs"] = list(_coerce_str_tuple(fm_data.get("globs", fm_data.get("paths"))))
+    meta["always_apply"] = _coerce_bool(fm_data.get("alwaysApply", fm_data.get("always_apply")))
+    return meta
 
 
 def _strip_yaml_quotes(value: str) -> str:
@@ -564,31 +604,18 @@ def _build_artifact(
         except OSError:
             return None
 
-    # Never read bodies of config files (extra secret-safety guarantee).
+    sibling_links: tuple[tuple[str, str], ...] = ()
+    # Config entries carry filesystem metadata only.
     if kind == "config":
         name = _default_artifact_name(file_path, kind)
-        return AgenticArtifact(
-            path=str(file_path),
-            rel_path=rel_path,
-            env_source=env_source,
-            scope=scope,
-            kind=kind,
-            name=name,
-            description=f"{env_source} configuration ({file_path.name})",
-            triggers=(),
-            globs=(),
-            always_apply=False,
-            size_bytes=st.st_size,
-            mtime=st.st_mtime,
-            sibling_links=(),
-        )
-
-    fm_name, description, triggers, globs, always_apply = _parse_head_metadata(file_path, st=st)
-    name = fm_name or _default_artifact_name(file_path, kind)
-
-    sibling_links: tuple[tuple[str, str], ...] = ()
-    if file_path.name.upper() in ("SKILL.MD", "AGENT.MD"):
-        sibling_links = _collect_sibling_links(file_path)
+        description = f"{env_source} configuration ({file_path.name})"
+        triggers = globs = ()
+        always_apply = False
+    else:
+        fm_name, description, triggers, globs, always_apply = _parse_head_metadata(file_path, st=st)
+        name = fm_name or _default_artifact_name(file_path, kind)
+        if file_path.name.upper() in ("SKILL.MD", "AGENT.MD"):
+            sibling_links = _collect_sibling_links(file_path)
 
     return AgenticArtifact(
         path=str(file_path),
@@ -875,131 +902,51 @@ def discover_agentic_catalog(
     artifacts: list[AgenticArtifact] = []
     seen_paths: set[str] = set()
 
-    # 1. Project-local allowlisted roots
+    def add_file(path: Path, rel_path: str, env_source: str, scope: str, kind: str | None = None) -> None:
+        if not path.is_file() or is_sensitive_filename(path.name):
+            return
+        abs_path = os.path.abspath(path)
+        if abs_path in seen_paths:
+            return
+        kind = kind or _infer_kind(path.name, tuple(rel_path.split("/")))
+        if kind is None:
+            return
+        artifact = _build_artifact(Path(abs_path), rel_path, env_source, scope, kind)
+        if artifact is not None:
+            seen_paths.add(abs_path)
+            artifacts.append(artifact)
+
+    def scan_roots(
+        specs: list[tuple[Path, str, tuple[str, ...], tuple[str, ...]]],
+        scope: str,
+        relative_name: Callable[[Path], str],
+    ) -> None:
+        for root_dir, env_source, direct_files, subdirs in specs:
+            if not root_dir.is_dir():
+                continue
+            for filename in direct_files:
+                path = root_dir / filename
+                add_file(path, relative_name(path), env_source, scope)
+            for subdir in subdirs:
+                path = root_dir / subdir
+                _scan_dir_bounded(
+                    path, relative_name(path), env_source, scope, artifacts, seen_paths
+                )
+
     if resolved_project is not None:
-        for file_path, env_source, kind in _project_direct_files(resolved_project):
-            if not file_path.is_file() or is_sensitive_filename(file_path.name):
-                continue
-            abs_p = os.path.abspath(str(file_path))
-            if abs_p in seen_paths:
-                continue
-            art = _build_artifact(
-                Path(abs_p),
-                rel_path=file_path.name,
-                env_source=env_source,
-                scope="project",
-                kind=kind,
-            )
-            if art is not None:
-                seen_paths.add(abs_p)
-                artifacts.append(art)
+        for path, env_source, kind in _project_direct_files(resolved_project):
+            add_file(path, path.name, env_source, "project", kind)
+        scan_roots(
+            _project_root_specs(resolved_project),
+            "project",
+            lambda path: path.relative_to(resolved_project).as_posix(),
+        )
 
-        for root_dir, env_source, direct_files, subdirs in _project_root_specs(resolved_project):
-            if not root_dir.is_dir():
-                continue
-            for fname in direct_files:
-                fpath = root_dir / fname
-                if not fpath.is_file() or is_sensitive_filename(fname):
-                    continue
-                abs_p = os.path.abspath(str(fpath))
-                if abs_p in seen_paths:
-                    continue
-                try:
-                    rel_display = fpath.relative_to(resolved_project).as_posix()
-                except ValueError:
-                    rel_display = fname
-                kind = _infer_kind(fname, tuple(rel_display.split("/")))
-                if kind is None:
-                    continue
-                art = _build_artifact(
-                    Path(abs_p),
-                    rel_path=rel_display,
-                    env_source=env_source,
-                    scope="project",
-                    kind=kind,
-                )
-                if art is not None:
-                    seen_paths.add(abs_p)
-                    artifacts.append(art)
-
-            for sub in subdirs:
-                sub_dir = root_dir / sub
-                if not sub_dir.is_dir():
-                    continue
-                try:
-                    rel_prefix = sub_dir.relative_to(resolved_project).as_posix()
-                except ValueError:
-                    rel_prefix = sub
-                _scan_dir_bounded(
-                    sub_dir,
-                    rel_prefix=rel_prefix,
-                    env_source=env_source,
-                    scope="project",
-                    artifacts=artifacts,
-                    seen_paths=seen_paths,
-                    max_depth=MAX_SCAN_DEPTH,
-                )
-
-    # 2. Global allowlisted roots
     if include_global:
-        home = Path(os.path.abspath(str(Path.home())))
-
-        for fpath, env_source, rel_display in _standalone_global_files(home):
-            if not fpath.is_file() or is_sensitive_filename(fpath.name):
-                continue
-            abs_p = os.path.abspath(str(fpath))
-            if abs_p in seen_paths:
-                continue
-            art = _build_artifact(
-                Path(abs_p),
-                rel_path=rel_display,
-                env_source=env_source,
-                scope="global",
-                kind="rule",
-            )
-            if art is not None:
-                seen_paths.add(abs_p)
-                artifacts.append(art)
-
-        for root_dir, env_source, direct_files, subdirs in _global_root_specs(home):
-            if not root_dir.is_dir():
-                continue
-            for fname in direct_files:
-                fpath = root_dir / fname
-                if not fpath.is_file() or is_sensitive_filename(fname):
-                    continue
-                abs_p = os.path.abspath(str(fpath))
-                if abs_p in seen_paths:
-                    continue
-                rel_display = _format_global_rel(fpath, home)
-                kind = _infer_kind(fname, tuple(rel_display.split("/")))
-                if kind is None:
-                    continue
-                art = _build_artifact(
-                    Path(abs_p),
-                    rel_path=rel_display,
-                    env_source=env_source,
-                    scope="global",
-                    kind=kind,
-                )
-                if art is not None:
-                    seen_paths.add(abs_p)
-                    artifacts.append(art)
-
-            for sub in subdirs:
-                sub_dir = root_dir / sub
-                if not sub_dir.is_dir():
-                    continue
-                rel_prefix = _format_global_rel(sub_dir, home)
-                _scan_dir_bounded(
-                    sub_dir,
-                    rel_prefix=rel_prefix,
-                    env_source=env_source,
-                    scope="global",
-                    artifacts=artifacts,
-                    seen_paths=seen_paths,
-                    max_depth=MAX_SCAN_DEPTH,
-                )
+        home = Path(os.path.abspath(Path.home()))
+        for path, env_source, rel_path in _standalone_global_files(home):
+            add_file(path, rel_path, env_source, "global", "rule")
+        scan_roots(_global_root_specs(home), "global", lambda path: _format_global_rel(path, home))
 
     # Sort deterministically: project first, then by env_source, kind, name
     scope_rank = {"project": 0, "global": 1}

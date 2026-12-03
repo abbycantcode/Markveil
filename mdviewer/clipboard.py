@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -124,10 +125,19 @@ def get_clipboard_history() -> ClipboardHistory:
     return _CLIPBOARD_HISTORY
 
 
+def record_clipboard_history(text: str, *, was_html: bool) -> None:
+    try:
+        get_clipboard_history().record(text, was_html=was_html)
+    except Exception as exc:
+        print(f"[markveil] Failed to record clipboard history: {exc}", file=sys.stderr)
+
+
 class _HtmlToMarkdownParser(HTMLParser):
     """Streaming HTMLParser converting rich HTML fragments into clean Markdown."""
 
     _SKIP_TAGS = frozenset({"script", "style", "head", "meta", "title", "noscript"})
+    _INLINE_MARKERS = {"strong": "**", "b": "**", "em": "*", "i": "*", "del": "~~", "s": "~~"}
+    _LANGUAGE_CLASS_RE = re.compile(r"language-([A-Za-z0-9_+-]+)")
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -145,7 +155,10 @@ class _HtmlToMarkdownParser(HTMLParser):
         self._table_rows: list[list[str]] = []
         self._current_row: list[str] | None = None
         self._current_cell: list[str] | None = None
-        self._heading_level = 0
+
+    def _code_language(self, attrs: dict[str, str]) -> str:
+        match = self._LANGUAGE_CLASS_RE.search(attrs.get("class", ""))
+        return match.group(1) if match else ""
 
     def _emit(self, text: str) -> None:
         if self._current_cell is not None:
@@ -187,40 +200,25 @@ class _HtmlToMarkdownParser(HTMLParser):
 
         if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
             self._ensure_blank_line()
-            self._heading_level = int(tag[1])
-            self._emit("#" * self._heading_level + " ")
-        elif tag == "p":
-            if self._list_stack:
-                pass
-            else:
-                self._ensure_blank_line()
+            self._emit("#" * int(tag[1]) + " ")
+        elif tag == "p" and not self._list_stack:
+            self._ensure_blank_line()
         elif tag == "br":
             self._emit("\n")
         elif tag == "hr":
             self._ensure_blank_line()
             self._emit("---\n\n")
-        elif tag in ("strong", "b"):
-            self._emit("**")
-        elif tag in ("em", "i"):
-            self._emit("*")
-        elif tag in ("del", "s"):
-            self._emit("~~")
+        elif tag in self._INLINE_MARKERS:
+            self._emit(self._INLINE_MARKERS[tag])
         elif tag == "pre":
             self._ensure_blank_line()
             self._in_pre = True
-            self._pre_lang = ""
-            cls = attr_map.get("class", "")
-            m = re.search(r"language-([A-Za-z0-9_+-]+)", cls)
-            if m:
-                self._pre_lang = m.group(1)
+            self._pre_lang = self._code_language(attr_map)
             self._pre_chunks = []
         elif tag == "code":
             if self._in_pre:
-                cls = attr_map.get("class", "")
                 if not self._pre_lang:
-                    m = re.search(r"language-([A-Za-z0-9_+-]+)", cls)
-                    if m:
-                        self._pre_lang = m.group(1)
+                    self._pre_lang = self._code_language(attr_map)
             else:
                 self._inline_code_depth += 1
                 if self._inline_code_depth == 1:
@@ -228,18 +226,12 @@ class _HtmlToMarkdownParser(HTMLParser):
         elif tag == "a":
             href = attr_map.get("href", "").strip()
             self._link_stack.append((href, []))
-        elif tag == "ul":
+        elif tag in ("ul", "ol"):
             if not self._list_stack:
                 self._ensure_blank_line()
             else:
                 self._ensure_newline()
-            self._list_stack.append(("ul", 0))
-        elif tag == "ol":
-            if not self._list_stack:
-                self._ensure_blank_line()
-            else:
-                self._ensure_newline()
-            self._list_stack.append(("ol", 0))
+            self._list_stack.append((tag, 0))
         elif tag == "li":
             self._ensure_newline()
             indent = "  " * max(0, len(self._list_stack) - 1)
@@ -274,19 +266,14 @@ class _HtmlToMarkdownParser(HTMLParser):
             return
 
         if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
-            self._heading_level = 0
             self._ensure_blank_line()
         elif tag == "p":
             if self._list_stack:
                 self._ensure_newline()
             else:
                 self._ensure_blank_line()
-        elif tag in ("strong", "b"):
-            self._emit("**")
-        elif tag in ("em", "i"):
-            self._emit("*")
-        elif tag in ("del", "s"):
-            self._emit("~~")
+        elif tag in self._INLINE_MARKERS:
+            self._emit(self._INLINE_MARKERS[tag])
         elif tag == "code" and not self._in_pre:
             if self._inline_code_depth > 0:
                 self._inline_code_depth -= 1
