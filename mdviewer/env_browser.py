@@ -68,7 +68,7 @@ def _label(text: str = "", style: str = "", *, ellipsize=Pango.EllipsizeMode.END
 
 
 class AgenticEnvBrowser(Gtk.Box):
-    """Show only environment cards until the user opens one."""
+    """List agent environments and let the user browse the files in each."""
 
     def __init__(
         self,
@@ -109,7 +109,7 @@ class AgenticEnvBrowser(Gtk.Box):
         heading.pack_start(self._refresh, False, False, 0)
         self.pack_start(heading, False, False, 0)
 
-        self._search = Gtk.SearchEntry(placeholder_text="Search agent files", width_chars=12)
+        self._search = Gtk.SearchEntry(placeholder_text="Search files", width_chars=12)
         self._search.get_accessible().set_name("Search agent files")
 
         self._scope = Gtk.ComboBoxText()
@@ -122,6 +122,8 @@ class AgenticEnvBrowser(Gtk.Box):
             self._kind.append(value, label)
 
         filters = Gtk.Box(spacing=6, homogeneous=compact)
+        if not compact:
+            filters.pack_start(self._search, True, True, 0)
         for combo, label in ((self._scope, "Filter by scope"), (self._kind, "Filter by file type")):
             combo.set_active_id("all")
             combo.set_tooltip_text(label)
@@ -131,15 +133,12 @@ class AgenticEnvBrowser(Gtk.Box):
 
         if compact:
             self.pack_start(self._search, False, False, 0)
-        else:
-            filters.pack_start(self._search, True, True, 0)
         self.pack_start(filters, False, False, 0)
         self._search.connect("search-changed", self._render)
 
         self._scrolled = Gtk.ScrolledWindow()
         self._scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         if not compact:
-            self._scrolled.set_max_content_height(260)
             self._scrolled.set_propagate_natural_height(True)
         self._list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self._list.get_style_context().add_class("env-results")
@@ -209,6 +208,8 @@ class AgenticEnvBrowser(Gtk.Box):
             row.destroy()
         self._refresh.set_sensitive(not self._loading)
         self._back.set_visible(self._environment is not None)
+        if self._scrolled.get_propagate_natural_height():
+            self._scrolled.set_max_content_height(260 if self._environment else -1)
         self._title.set_text(
             _environment_name(self._environment) if self._environment else "Agent environments"
         )
@@ -238,8 +239,8 @@ class AgenticEnvBrowser(Gtk.Box):
         else:
             filtered = []
 
-        self._count.set_text(f"{len(filtered):,}" if filtered else "")
-        self._count.get_accessible().set_name(f"{len(filtered):,} files")
+        count = len(filtered)
+        self._count.set_text(f"{count:,} {'file' if count == 1 else 'files'}" if count else "")
         if self._loading:
             self._empty.set_text("Scanning agent environments…")
         elif self._scan_error:
@@ -262,9 +263,9 @@ class AgenticEnvBrowser(Gtk.Box):
             for art in filtered:
                 groups.setdefault(art.env_source, Counter())[art.scope] += 1
             for source in sorted(groups, key=_environment_name):
-                self._append_card(source, groups[source], scope)
+                self._append_environment(source, groups[source], scope)
 
-    def _append_card(self, source: str, counts: Counter[str], scope: str) -> None:
+    def _append_environment(self, source: str, counts: Counter[str], scope: str) -> None:
         name = _environment_name(source)
         total = sum(counts.values())
         if len(counts) == 1:
@@ -272,7 +273,7 @@ class AgenticEnvBrowser(Gtk.Box):
         else:
             subtitle = " · ".join(f"{counts[key]:,} {key}" for key in ("project", "global") if counts[key])
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        text.pack_start(_label(name, "env-card-title"), False, False, 0)
+        text.pack_start(_label(name, "env-name"), False, False, 0)
         if scope == "all" and subtitle:
             text.pack_start(_label(subtitle, "env-meta"), False, False, 0)
 
@@ -282,7 +283,7 @@ class AgenticEnvBrowser(Gtk.Box):
         content.pack_start(
             Gtk.Image.new_from_icon_name("go-next-symbolic", Gtk.IconSize.MENU), False, False, 0
         )
-        self._add_row(content, "env-card", f"{name}, {total:,} files", environment=source)
+        self._add_row(content, "env-group", f"{name}, {total:,} files", environment=source)
 
     def _append_files(self) -> None:
         for art in self._files[self._shown_files : self._shown_files + _PAGE_SIZE]:
@@ -292,7 +293,7 @@ class AgenticEnvBrowser(Gtk.Box):
             kind = _KIND_NAMES.get(art.kind, art.kind.title())
             detail = f"{kind} · {art.scope.title()}"
             content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            content.pack_start(_label(name, "env-file-title"), False, False, 0)
+            content.pack_start(_label(name), False, False, 0)
             content.pack_start(_label(detail, "env-meta"), False, False, 0)
             if repeated:
                 content.pack_start(

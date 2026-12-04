@@ -207,6 +207,11 @@ def render_diff_html(
 
     is_split = mode == "split"
     table_cls = "diff-table diff-split" if is_split else "diff-table"
+    gutter = '<col class="diff-gutter">'
+    columns = (
+        f"{gutter}<col>{gutter}<col>" if is_split
+        else f'{gutter}{gutter}<col class="diff-sign"><col>'
+    )
     colspan = 4
     rows: list[str] = []
 
@@ -267,7 +272,8 @@ def render_diff_html(
     full_html = (
         '<div class="diff-container">'
         f"{header_html}"
-        f'<table class="{table_cls}"><tbody>{"".join(rows)}</tbody></table>'
+        f'<table class="{table_cls}"><colgroup>{columns}</colgroup>'
+        f'<tbody>{"".join(rows)}</tbody></table>'
         "</div>"
     )
     return full_html, additions, deletions, hunks_count

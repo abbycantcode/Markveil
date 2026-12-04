@@ -9,11 +9,10 @@ from urllib.parse import urlparse
 import gi
 
 gi.require_version("Gdk", "3.0")
-gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
 
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, WebKit2  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango, WebKit2  # noqa: E402
 
 from mdviewer.agent_cli import (  # noqa: E402
     PROMPT_PRESETS,
@@ -139,7 +138,7 @@ def prompt_discard_changes(
 # WelcomeView (empty / home state)
 # ---------------------------------------------------------------------------
 class WelcomeView(Gtk.ScrolledWindow):
-    """Clean editorial home view shown when no documents are open."""
+    """Open a document or resume work from the welcome view."""
 
     def __init__(
         self,
@@ -157,64 +156,32 @@ class WelcomeView(Gtk.ScrolledWindow):
         self.get_style_context().add_class("preview-scrolled")
 
         self._on_open_recent = on_open_recent
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         outer.set_halign(Gtk.Align.CENTER)
         outer.set_valign(Gtk.Align.START)
-        outer.set_margin_top(36)
-        outer.set_margin_bottom(36)
-        outer.set_margin_start(32)
-        outer.set_margin_end(32)
-        outer.set_size_request(520, -1)
+        outer.set_margin_top(32)
+        outer.set_margin_bottom(24)
+        outer.set_margin_start(18)
+        outer.set_margin_end(18)
 
-        # Header with Markveil logo
-        header_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
-        icon_path = Path(__file__).resolve().parent.parent / "assets" / "icons" / "markveil-128.png"
-        if not icon_path.is_file():
-            icon_path = Path(__file__).resolve().parent.parent / "assets" / "icons" / "markveil.svg"
-        if icon_path.is_file():
-            try:
-                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
-                    str(icon_path), 56, 56, True
-                )
-                logo_img = Gtk.Image.new_from_pixbuf(pixbuf)
-                header_row.pack_start(logo_img, False, False, 0)
-            except Exception:
-                pass
-
-        title_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        title = Gtk.Label()
-        title.set_text("Open a document")
+        title = Gtk.Label(label="No document open", xalign=0)
         title.get_style_context().add_class("welcome-title")
-        title.set_xalign(0.0)
-        title_col.pack_start(title, False, False, 0)
+        outer.pack_start(title, False, False, 0)
 
-        subtitle = Gtk.Label(
-            label="Choose a file, start a draft, open your clipboard, or browse agentic environments."
-        )
-        subtitle.get_style_context().add_class("muted-label")
-        subtitle.set_xalign(0.0)
-        subtitle.set_line_wrap(True)
-        title_col.pack_start(subtitle, False, False, 0)
-
-        header_row.pack_start(title_col, True, True, 0)
-        header_row.set_margin_bottom(20)
-        outer.pack_start(header_row, False, False, 0)
-
-        # Action row
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        open_btn = Gtk.Button(label="Open File…")
+        actions = Gtk.Box(spacing=6)
+        actions.get_style_context().add_class("welcome-actions")
+        open_btn = Gtk.Button(label="Open file…", tooltip_text="Open file (Ctrl+O)")
         open_btn.get_style_context().add_class("suggested-action")
         if on_open_file:
             open_btn.connect("clicked", lambda _b: on_open_file())
         actions.pack_start(open_btn, False, False, 0)
 
-        new_btn = Gtk.Button(label="New Document")
+        new_btn = Gtk.Button(label="New document", tooltip_text="New document (Ctrl+N)")
         if on_new_document:
             new_btn.connect("clicked", lambda _b: on_new_document())
         actions.pack_start(new_btn, False, False, 0)
 
-        clip_btn = Gtk.Button(label="Open Clipboard")
-        clip_btn.set_tooltip_text("Open Clipboard Studio (Ctrl+Shift+V)")
+        clip_btn = Gtk.Button(label="Open clipboard", tooltip_text="Open clipboard (Ctrl+Shift+V)")
         if on_open_clipboard:
             clip_btn.connect("clicked", lambda _b: on_open_clipboard())
         actions.pack_start(clip_btn, False, False, 0)
@@ -224,25 +191,27 @@ class WelcomeView(Gtk.ScrolledWindow):
         )
         actions.pack_start(self._clip_history_btn, False, False, 0)
 
-        actions.set_margin_bottom(22)
+        actions.set_margin_bottom(8)
         outer.pack_start(actions, False, False, 0)
 
-        # Recent files
+        self._recent_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self._recent_section.get_style_context().add_class("welcome-recent")
         recent_title = Gtk.Label(label="Recent files")
         recent_title.get_style_context().add_class("sidebar-section-title")
         recent_title.set_xalign(0.0)
-        recent_title.set_margin_bottom(6)
-        outer.pack_start(recent_title, False, False, 0)
+        self._recent_section.pack_start(recent_title, False, False, 0)
 
         self._recent_list = Gtk.ListBox()
         self._recent_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self._recent_list.set_activate_on_single_click(True)
         self._recent_list.connect("row-activated", self._handle_recent_activated)
-        self._recent_list.get_style_context().add_class("context-metric-card")
-        self._recent_list.set_margin_bottom(20)
-        outer.pack_start(self._recent_list, False, False, 0)
+        self._recent_section.pack_start(self._recent_list, False, False, 0)
+        self._recent_section.show_all()
+        self._recent_section.set_no_show_all(True)
+        outer.pack_start(self._recent_section, False, False, 0)
 
         self.env_browser = AgenticEnvBrowser(on_open_recent, project_root=project_root)
+        self.env_browser.get_style_context().add_class("welcome-env")
         outer.pack_start(self.env_browser, False, False, 0)
 
         self.add(outer)
@@ -253,43 +222,27 @@ class WelcomeView(Gtk.ScrolledWindow):
             self._recent_list.remove(child)
 
         existing = [p for p in paths if Path(p).is_file()]
-        if not existing:
+        for file_path in existing[:8]:
+            path = Path(file_path)
             row = Gtk.ListBoxRow()
-            row.set_activatable(False)
-            lbl = Gtk.Label(label="No recent files yet. Open a Markdown file or drag one here.")
-            lbl.get_style_context().add_class("muted-label")
-            lbl.set_xalign(0.0)
-            lbl.set_margin_top(6)
-            lbl.set_margin_bottom(6)
-            lbl.set_margin_start(6)
-            row.add(lbl)
+            row.file_path = file_path  # type: ignore[attr-defined]
+            row.set_tooltip_text(file_path)
+
+            labels = Gtk.Box(spacing=12)
+            name = Gtk.Label(label=path.name, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
+            name.set_max_width_chars(28)
+            labels.pack_start(name, False, True, 0)
+
+            parent = Gtk.Label(label=str(path.parent), xalign=1, ellipsize=Pango.EllipsizeMode.START)
+            parent.get_style_context().add_class("muted-label")
+            parent.set_max_width_chars(32)
+            labels.pack_end(parent, True, True, 0)
+
+            row.add(labels)
             self._recent_list.add(row)
-        else:
-            for file_path in existing[:8]:
-                p = Path(file_path)
-                row = Gtk.ListBoxRow()
-                row.file_path = file_path  # type: ignore[attr-defined]
-
-                hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-                hbox.set_margin_top(4)
-                hbox.set_margin_bottom(4)
-                hbox.set_margin_start(6)
-                hbox.set_margin_end(6)
-
-                name_lbl = Gtk.Label(label=p.name)
-                name_lbl.set_xalign(0.0)
-                hbox.pack_start(name_lbl, False, False, 0)
-
-                parent_lbl = Gtk.Label(label=str(p.parent))
-                parent_lbl.get_style_context().add_class("muted-label")
-                parent_lbl.set_xalign(1.0)
-                parent_lbl.set_ellipsize(Pango.EllipsizeMode.START)
-                hbox.pack_end(parent_lbl, True, True, 0)
-
-                row.add(hbox)
-                self._recent_list.add(row)
 
         self._recent_list.show_all()
+        self._recent_section.set_visible(bool(existing))
 
     def _handle_recent_activated(
         self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None

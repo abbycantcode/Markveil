@@ -271,60 +271,25 @@ def parse_front_matter(text: str) -> tuple[dict | None, str]:
 
 
 def render_front_matter_html(meta: dict | None) -> str:
-    """Format parsed front-matter metadata into a collapsible escaped card."""
+    """Render escaped front matter behind a single disclosure."""
     if not meta:
         return ""
 
-    title = meta.get("title")
-    tags = meta.get("tags") or meta.get("categories") or []
-    if isinstance(tags, str):
-        tags = [t.strip() for t in tags.strip("[]").split(",") if t.strip()]
-    elif not isinstance(tags, list):
-        tags = [tags]
-
     rows: list[str] = []
     for k, v in meta.items():
-        if k in ("title", "tags", "categories"):
-            continue
         if isinstance(v, list):
             val_str = ", ".join(html.escape(str(item), quote=True) for item in v)
+        elif v is None:
+            val_str = ""
         else:
             val_str = html.escape(str(v), quote=True)
         k_str = html.escape(str(k), quote=True)
-        rows.append(f"<tr><th>{k_str}</th><td>{val_str}</td></tr>")
-
-    tag_pills = "".join(
-        f'<span class="front-matter-tag">{html.escape(str(t), quote=True)}</span>'
-        for t in tags
-    )
-    tag_html = f'<div class="front-matter-tags">{tag_pills}</div>' if tag_pills else ""
-    title_html = (
-        f'<span class="front-matter-doc-title">{html.escape(str(title), quote=True)}</span>'
-        if title is not None
-        else ""
-    )
-    table_html = (
-        f'<table class="front-matter-table"><tbody>{"".join(rows)}</tbody></table>'
-        if rows
-        else ""
-    )
+        rows.append(f'<tr><th scope="row">{k_str}</th><td>{val_str}</td></tr>')
 
     return (
         '<details class="front-matter-card">\n'
-        '  <summary class="front-matter-summary">\n'
-        '    <span class="front-matter-badge">\n'
-        '      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-        'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n'
-        '        <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"></path>\n'
-        "      </svg>\n"
-        "      Metadata\n"
-        "    </span>\n"
-        f"    {title_html}\n"
-        "  </summary>\n"
-        '  <div class="front-matter-content">\n'
-        f"    {tag_html}\n"
-        f"    {table_html}\n"
-        "  </div>\n"
+        '  <summary class="front-matter-summary">Front matter</summary>\n'
+        f'  <table class="front-matter-table"><tbody>{"".join(rows)}</tbody></table>\n'
         "</details>\n"
     )
 
@@ -774,18 +739,7 @@ def _make_mermaid_container(code: str, changed: bool = False) -> str:
     changed_attr = ' data-changed="true"' if changed else ""
     return (
         f'<div class="mermaid-container"{changed_attr}>\n'
-        '  <div class="mermaid-header">\n'
-        '    <span class="mermaid-badge">\n'
-        '      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-        'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n'
-        '        <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>\n'
-        '        <polyline points="2 17 12 22 22 17"></polyline>\n'
-        '        <polyline points="2 12 12 17 22 12"></polyline>\n'
-        "      </svg>\n"
-        "      Diagram\n"
-        "    </span>\n"
-        '    <span class="mermaid-type">Mermaid</span>\n'
-        "  </div>\n"
+        '  <div class="mermaid-header"><span>Mermaid diagram</span></div>\n'
         '  <div class="mermaid-viewport">\n'
         f'    <div class="mermaid" data-source="{escaped}">{escaped}</div>\n'
         "  </div>\n"
