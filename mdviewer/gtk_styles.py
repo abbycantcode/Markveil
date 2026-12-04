@@ -46,6 +46,13 @@ def build_gtk_css(theme_id: str, zoom_level: float = 1.0) -> str:
     clamped_zoom = max(0.5, min(3.0, float(zoom_level)))
     editor_pt = max(8, min(28, int(round(11 * clamped_zoom))))
 
+    if t.id == "folio":
+        bar_bg, bar_fg, bar_hover = "#263D33", "#F0F4E9", "#395347"
+        mode_bg, mode_fg = "#DDE9CA", "#22382B"
+    else:
+        bar_bg, bar_fg, bar_hover = t.surface, t.heading, t.surface_alt
+        mode_bg, mode_fg = t.accent, t.accent_contrast
+
     return f"""
 @define-color placeholder_text_color {t.muted};
 
@@ -442,57 +449,126 @@ popover.markveil-popover modelbutton:disabled label {{
     opacity: 1.0;
 }}
 
-/* Window chrome */
+/* A compact title bar and directly selectable reading modes. */
 window.markveil-window headerbar.main-headerbar {{
     background-image: none;
-    background-color: {t.bg};
-    color: {t.text};
+    background-color: {bar_bg};
+    color: {bar_fg};
     border: none;
     border-bottom: 1px solid {t.border};
-    border-radius: 0;
     box-shadow: none;
-    padding: 3px 8px;
-    min-height: 38px;
+    padding: 4px 9px;
+    min-height: 39px;
 }}
 window.markveil-window headerbar.main-headerbar .location {{
-    color: {t.heading};
-    font-weight: 700;
-}}
-window.markveil-window .welcome-title {{
-    font-size: 1.45em;
-    font-weight: 700;
-    color: {t.heading};
-}}
-window.markveil-window .welcome-actions button {{
-    padding: 3px 9px;
+    color: {bar_fg};
+    font-weight: 600;
 }}
 window.markveil-window headerbar.main-headerbar button {{
     background-image: none;
     background-color: transparent;
-    color: {t.text};
+    color: {bar_fg};
     border: 1px solid transparent;
-    border-radius: 3px;
+    border-radius: 6px;
     box-shadow: none;
     min-height: 24px;
-    min-width: 16px;
-    padding: 2px 6px;
+    min-width: 18px;
+    padding: 2px 5px;
 }}
-window.markveil-window headerbar.main-headerbar button:hover {{
+window.markveil-window headerbar.main-headerbar > button image,
+window.markveil-window headerbar.main-headerbar > button label,
+window.markveil-window headerbar.main-headerbar button.titlebutton image,
+window.markveil-window headerbar.main-headerbar .mode-selector button image,
+window.markveil-window headerbar.main-headerbar .mode-selector button label {{
+    color: {bar_fg};
+}}
+window.markveil-window headerbar.main-headerbar button:hover,
+window.markveil-window headerbar.main-headerbar > button:checked {{
+    background-color: {bar_hover};
+}}
+window.markveil-window headerbar.main-headerbar > button:checked {{
+    border-color: alpha({bar_fg}, 0.35);
+}}
+window.markveil-window headerbar.main-headerbar .mode-selector {{
+    background-color: alpha({bar_fg}, 0.07);
+    border: 1px solid alpha({bar_fg}, 0.18);
+    border-radius: 8px;
+    padding: 2px;
+}}
+window.markveil-window headerbar.main-headerbar .mode-selector button {{
+    font-size: 0.92em;
+    padding: 1px 6px;
+}}
+window.markveil-window headerbar.main-headerbar .mode-selector button:checked,
+window.markveil-window headerbar.main-headerbar button.suggested-action {{
+    background-color: {mode_bg};
+    color: {mode_fg};
+}}
+window.markveil-window headerbar.main-headerbar .mode-selector button:checked image,
+window.markveil-window headerbar.main-headerbar .mode-selector button:checked label,
+window.markveil-window headerbar.main-headerbar button.suggested-action image {{
+    color: {mode_fg};
+}}
+window.markveil-window headerbar.main-headerbar > button:focus,
+window.markveil-window headerbar.main-headerbar .mode-selector button:focus {{
+    outline-color: {bar_fg};
+}}
+window.markveil-window headerbar.main-headerbar .mode-selector button:checked:focus,
+window.markveil-window headerbar.main-headerbar button.suggested-action:focus {{
+    outline-color: {mode_fg};
+}}
+
+/* Document launch commands and the local library. */
+window.markveil-window .welcome-title {{
+    color: {t.heading};
+    font-family: "Bitstream Charter", Georgia, serif;
+    font-size: 36px;
+    font-weight: normal;
+    margin-bottom: 16px;
+}}
+window.markveil-window .welcome-actions {{
+    padding: 3px;
+    margin-bottom: 24px;
+    background-color: {t.surface};
+    border: 1px solid {t.border};
+    border-radius: 10px;
+}}
+window.markveil-window .launch-row + .launch-row {{
+    border-top: 1px solid {t.border};
+}}
+window.markveil-window .launch-row button,
+window.markveil-window .library-tabs button {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 4px 9px;
+    min-height: 24px;
+    box-shadow: none;
+}}
+window.markveil-window .launch-row button {{
+    padding: 7px 12px;
+    min-height: 30px;
+}}
+window.markveil-window .launch-row button image {{
+    color: {t.accent};
+}}
+window.markveil-window .launch-row button label.shortcut-hint {{
+    font-size: 0.85em;
+    color: {t.muted};
+}}
+window.markveil-window .launch-row button:hover,
+window.markveil-window .library-tabs button:hover {{
     background-color: {t.surface_alt};
 }}
-window.markveil-window headerbar.main-headerbar button:checked {{
-    background-color: {t.selection_bg};
-    border-color: {t.accent};
+window.markveil-window .library-tabs {{
+    margin-bottom: 8px;
 }}
-window.markveil-window headerbar.main-headerbar button.suggested-action {{
-    background-color: {t.accent};
+window.markveil-window .library-tabs button:checked {{
+    background-color: {t.accent_soft};
 }}
-window.markveil-window headerbar.main-headerbar button.suggested-action:hover {{
-    background-color: {t.accent_hover};
-}}
-window.markveil-window headerbar.main-headerbar .mode-selector button.combo {{
-    padding: 2px 6px;
-    border-color: {t.border_strong};
+window.markveil-window .library-tabs button:checked label {{
+    color: {t.heading};
+    font-weight: 600;
 }}
 
 /* Sidebar, StatusBar, Search/Tool Bars */
@@ -536,9 +612,23 @@ window.markveil-window .mdv-sidebar list row.outline-row-active {{
     background-color: {t.selection_bg};
     color: {t.selection_text};
 }}
-window.markveil-window .mdv-sidebar list row:selected,
 window.markveil-window .mdv-sidebar list row.outline-row-active {{
+    background-color: transparent;
     box-shadow: inset 2px 0 {t.accent};
+}}
+window.markveil-window .mdv-sidebar .open-documents row:selected {{
+    background-color: {t.accent};
+}}
+window.markveil-window .mdv-sidebar .open-documents row:selected label,
+window.markveil-window .mdv-sidebar .open-documents row:selected image,
+window.markveil-window .mdv-sidebar .open-documents row:selected .document-close image {{
+    color: {t.accent_contrast};
+}}
+window.markveil-window .mdv-sidebar .open-documents row:selected .document-close:hover {{
+    background-color: alpha({t.accent_contrast}, 0.14);
+}}
+window.markveil-window .mdv-sidebar .open-documents row:selected:focus {{
+    outline-color: {t.accent_contrast};
 }}
 window.markveil-window .open-documents row:selected {{
     font-weight: bold;
@@ -686,19 +776,21 @@ window.markveil-window .mdv-sidebar button.sidebar-primary-btn:disabled label {{
 
 /* Sidebar tabs, current section, and row actions */
 window.markveil-window .sidebar-tabs {{
-    margin: 8px 4px 4px;
-    border-bottom: 1px solid {t.border};
+    margin: 16px 8px 8px;
+    padding: 2px;
+    background-color: {t.surface_alt};
+    border-radius: 7px;
 }}
 window.markveil-window .mdv-sidebar .sidebar-tabs button {{
     min-width: 0;
-    padding: 3px 1px;
-    border-radius: 0;
+    padding: 2px 1px;
+    border-radius: 5px;
     font-size: 0.9em;
 }}
 window.markveil-window .mdv-sidebar .sidebar-tabs button:checked {{
-    background-color: transparent;
-    border-color: transparent;
-    box-shadow: inset 0 -2px {t.accent};
+    background-color: {t.bg};
+    border-color: {t.border};
+    box-shadow: 0 1px 2px alpha({t.heading}, 0.10);
 }}
 window.markveil-window .mdv-sidebar .document-close,
 window.markveil-window .mdv-sidebar .anchor-copy {{
@@ -714,10 +806,15 @@ window.markveil-window .mdv-sidebar row:focus .anchor-copy,
 window.markveil-window .mdv-sidebar .anchor-copy:focus {{
     opacity: 1;
 }}
+window.markveil-window .rail-heading {{
+    padding: 10px 12px 5px 17px;
+}}
+window.markveil-window .mdv-sidebar .outline-title label {{
+    font-weight: 600;
+}}
 window.markveil-window .rail-title {{
-    padding: 10px 16px 4px;
-    font-size: 0.92em;
-    font-weight: 700;
+    font-size: 0.96em;
+    font-weight: 600;
     color: {t.heading};
 }}
 
@@ -763,12 +860,24 @@ window.markveil-window .env-browser .env-results row:hover,
 window.markveil-window .welcome-recent row:hover {{
     background-color: {t.surface_alt};
 }}
-window.markveil-window .welcome-recent list {{
+window.markveil-window list.welcome-recent {{
     background-color: transparent;
 }}
+window.markveil-window .empty-library {{
+    color: {t.muted};
+    border: 1px dashed {t.border_strong};
+    border-radius: 8px;
+    padding: 24px 12px;
+}}
 window.markveil-window .env-browser.welcome-env {{
-    padding: 8px 0 0;
+    padding: 10px 2px 0;
     border-top: 1px solid {t.border};
+}}
+window.markveil-window .env-browser.welcome-env .env-results row,
+window.markveil-window list.welcome-recent row {{
+    padding: 8px 10px;
+    border-bottom: 1px solid {t.border_subtle};
+    border-radius: 4px;
 }}
 
 /* Tool bars, notebook, and editor */
@@ -793,8 +902,8 @@ window.markveil-window .mdv-statusbar {{
     background-image: none;
     background-color: {t.bg};
     border-top: 1px solid {t.border};
-    padding: 1px 12px;
-    font-size: 0.85em;
+    padding: 3px 12px;
+    font-size: 0.9em;
     color: {t.muted};
 }}
 window.markveil-window .mdv-statusbar label {{

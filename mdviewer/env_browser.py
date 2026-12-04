@@ -79,6 +79,7 @@ class AgenticEnvBrowser(Gtk.Box):
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         self.get_style_context().add_class("env-browser")
+        self._compact = compact
         self._on_open_file = on_open_file
         self._project_root = Path(project_root) if project_root is not None else None
         self._catalog: AgenticCatalog | None = None
@@ -91,6 +92,9 @@ class AgenticEnvBrowser(Gtk.Box):
         self._shown_files = 0
         self._file_names: Counter[str] = Counter()
 
+        self._search = Gtk.SearchEntry(placeholder_text="Search files", width_chars=10)
+        self._search.get_accessible().set_name("Search agent files")
+
         heading = Gtk.Box(spacing=6)
         self._back = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.MENU)
         self._back.set_tooltip_text("All agent environments")
@@ -99,7 +103,10 @@ class AgenticEnvBrowser(Gtk.Box):
         self._back.connect("clicked", self._go_back)
         heading.pack_start(self._back, False, False, 0)
         self._title = _label("Agent environments", "sidebar-section-title")
-        heading.pack_start(self._title, True, True, 0)
+        self._title.set_no_show_all(not compact)
+        heading.pack_start(self._title, compact, compact, 0)
+        if not compact:
+            heading.pack_start(self._search, True, True, 0)
         self._count = _label(style="env-count")
         heading.pack_start(self._count, False, False, 0)
         self._refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU)
@@ -108,9 +115,6 @@ class AgenticEnvBrowser(Gtk.Box):
         self._refresh.connect("clicked", lambda _button: self.refresh(force=True))
         heading.pack_start(self._refresh, False, False, 0)
         self.pack_start(heading, False, False, 0)
-
-        self._search = Gtk.SearchEntry(placeholder_text="Search files", width_chars=12)
-        self._search.get_accessible().set_name("Search agent files")
 
         self._scope = Gtk.ComboBoxText()
         for value, label in (("all", "All scopes"), ("project", "Project"), ("global", "Global")):
@@ -122,14 +126,12 @@ class AgenticEnvBrowser(Gtk.Box):
             self._kind.append(value, label)
 
         filters = Gtk.Box(spacing=6, homogeneous=compact)
-        if not compact:
-            filters.pack_start(self._search, True, True, 0)
         for combo, label in ((self._scope, "Filter by scope"), (self._kind, "Filter by file type")):
             combo.set_active_id("all")
             combo.set_tooltip_text(label)
             combo.get_accessible().set_name(label)
             combo.connect("changed", self._render)
-            filters.pack_start(combo, True, True, 0)
+            filters.pack_start(combo, compact, compact, 0)
 
         if compact:
             self.pack_start(self._search, False, False, 0)
@@ -208,6 +210,7 @@ class AgenticEnvBrowser(Gtk.Box):
             row.destroy()
         self._refresh.set_sensitive(not self._loading)
         self._back.set_visible(self._environment is not None)
+        self._title.set_visible(self._compact or self._environment is not None)
         if self._scrolled.get_propagate_natural_height():
             self._scrolled.set_max_content_height(260 if self._environment else -1)
         self._title.set_text(

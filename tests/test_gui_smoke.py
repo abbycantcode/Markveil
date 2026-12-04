@@ -728,10 +728,18 @@ def test_agentic_env_sidebar_filtering_and_empty_clipboard(
         ))
     catalog = AgenticCatalog((rule, *agents), str(tmp_path), 0)
     app = MarkdownViewerApp(LaunchOptions(files=[]))
+    app.config.window_width = 400
 
     def _verify(a: MarkdownViewerApp) -> None:
         welcome = a.welcome_view.env_browser
+        library = welcome.get_parent()
+        assert a.window.get_size()[0] <= 400
+        assert library.get_visible_child_name() == "recent"
+        assert not pending
+        library.set_visible_child(welcome)
+        _pump_events(0.05)
         assert pending
+        assert a.window.get_size()[0] <= 400
         welcome.set_catalog(catalog)
         assert len(welcome._list.get_children()) == 2
 

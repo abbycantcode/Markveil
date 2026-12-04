@@ -37,6 +37,7 @@ class DocumentSidebar(Gtk.Box):
     def __init__(
         self,
         *,
+        on_new_document: Callable[[], None] | None = None,
         on_heading_clicked: Callable[[HeadingItem], None] | None = None,
         on_section_clicked: Callable[[SectionStats], None] | None = None,
         on_add_comment: Callable[[], None] | None = None,
@@ -75,9 +76,18 @@ class DocumentSidebar(Gtk.Box):
         self._context_sibling_buttons: list[Gtk.Button] = []
         self._agentic_context_card: Gtk.Box | None = None
 
+        heading = Gtk.Box(spacing=6)
+        heading.get_style_context().add_class("rail-heading")
         section = Gtk.Label(label="Open documents", xalign=0)
         section.get_style_context().add_class("rail-title")
-        self.pack_start(section, False, False, 0)
+        heading.pack_start(section, True, True, 0)
+        if on_new_document:
+            new = Gtk.Button.new_from_icon_name("list-add-symbolic", Gtk.IconSize.MENU)
+            new.set_tooltip_text("New document (Ctrl+N)")
+            new.get_accessible().set_name("New document")
+            new.connect("clicked", lambda _button: on_new_document())
+            heading.pack_end(new, False, False, 0)
+        self.pack_start(heading, False, False, 0)
         self.documents = Gtk.ListBox()
         self.documents.get_style_context().add_class("open-documents")
         self.documents.set_selection_mode(Gtk.SelectionMode.SINGLE)
@@ -239,7 +249,9 @@ class DocumentSidebar(Gtk.Box):
             row.heading_item = heading  # type: ignore[attr-defined]
 
             hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            indent = max(0, (heading.level - 1) * 12)
+            if heading.level == 1:
+                row.get_style_context().add_class("outline-title")
+            indent = max(0, (heading.level - 1) * 10)
             hbox.set_margin_start(indent)
 
             lbl = Gtk.Label(label=heading.text)

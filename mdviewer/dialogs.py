@@ -137,6 +137,14 @@ def prompt_discard_changes(
 # ---------------------------------------------------------------------------
 # WelcomeView (empty / home state)
 # ---------------------------------------------------------------------------
+class _WelcomeColumn(Gtk.Box):
+    """Center the launch controls at a readable width and shrink with the window."""
+
+    def do_get_preferred_width(self) -> tuple[int, int]:
+        minimum, natural = Gtk.Box.do_get_preferred_width(self)
+        return minimum, max(680, natural)
+
+
 class WelcomeView(Gtk.ScrolledWindow):
     """Open a document or resume work from the welcome view."""
 
@@ -156,63 +164,80 @@ class WelcomeView(Gtk.ScrolledWindow):
         self.get_style_context().add_class("preview-scrolled")
 
         self._on_open_recent = on_open_recent
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        outer = _WelcomeColumn(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         outer.set_halign(Gtk.Align.CENTER)
         outer.set_valign(Gtk.Align.START)
+        outer.set_margin_start(16)
+        outer.set_margin_end(16)
         outer.set_margin_top(32)
         outer.set_margin_bottom(24)
-        outer.set_margin_start(18)
-        outer.set_margin_end(18)
 
-        title = Gtk.Label(label="No document open", xalign=0)
+        title = Gtk.Label(label="Documents", xalign=0)
         title.get_style_context().add_class("welcome-title")
         outer.pack_start(title, False, False, 0)
 
-        actions = Gtk.Box(spacing=6)
+        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         actions.get_style_context().add_class("welcome-actions")
-        open_btn = Gtk.Button(label="Open file…", tooltip_text="Open file (Ctrl+O)")
-        open_btn.get_style_context().add_class("suggested-action")
-        if on_open_file:
-            open_btn.connect("clicked", lambda _b: on_open_file())
-        actions.pack_start(open_btn, False, False, 0)
+        outer.pack_start(actions, False, False, 0)
+        def launch_row(
+            title: str, icon: str, shortcut: str, callback: Callable[[], None] | None
+        ) -> Gtk.Box:
+            row = Gtk.Box(spacing=0)
+            row.get_style_context().add_class("launch-row")
+            button = Gtk.Button()
+            button.get_accessible().set_name(title)
+            button.set_tooltip_text(f"{title} ({shortcut})")
+            content = Gtk.Box(spacing=12)
+            content.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), False, False, 0)
+            content.pack_start(Gtk.Label(label=title, xalign=0), True, True, 0)
+            hint = Gtk.Label(label=shortcut)
+            hint.get_style_context().add_class("shortcut-hint")
+            content.pack_end(hint, False, False, 0)
+            button.add(content)
+            if callback:
+                button.connect("clicked", lambda _b: callback())
+            row.pack_start(button, True, True, 0)
+            actions.pack_start(row, False, False, 0)
+            return row
 
-        new_btn = Gtk.Button(label="New document", tooltip_text="New document (Ctrl+N)")
-        if on_new_document:
-            new_btn.connect("clicked", lambda _b: on_new_document())
-        actions.pack_start(new_btn, False, False, 0)
-
-        clip_btn = Gtk.Button(label="Open clipboard", tooltip_text="Open clipboard (Ctrl+Shift+V)")
-        if on_open_clipboard:
-            clip_btn.connect("clicked", lambda _b: on_open_clipboard())
-        actions.pack_start(clip_btn, False, False, 0)
-
+        launch_row("Open file…", "document-open-symbolic", "Ctrl+O", on_open_file)
+        launch_row("New document", "document-new-symbolic", "Ctrl+N", on_new_document)
+        clipboard_row = launch_row("Open clipboard", "edit-paste-symbolic", "Ctrl+Shift+V", on_open_clipboard)
         self._clip_history_btn = clipboard_history_button(
             "Recent clipboard captures", on_open_clipboard_entry, label_limit=48
         )
-        actions.pack_start(self._clip_history_btn, False, False, 0)
+        self._clip_history_btn.set_label("")
+        self._clip_history_btn.set_image(
+            Gtk.Image.new_from_icon_name("document-open-recent-symbolic", Gtk.IconSize.MENU)
+        )
+        self._clip_history_btn.set_always_show_image(True)
+        self._clip_history_btn.get_accessible().set_name("Clipboard history")
+        clipboard_row.pack_end(self._clip_history_btn, False, False, 0)
 
-        actions.set_margin_bottom(8)
-        outer.pack_start(actions, False, False, 0)
-
-        self._recent_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self._recent_section.get_style_context().add_class("welcome-recent")
-        recent_title = Gtk.Label(label="Recent files")
-        recent_title.get_style_context().add_class("sidebar-section-title")
-        recent_title.set_xalign(0.0)
-        self._recent_section.pack_start(recent_title, False, False, 0)
+        library = Gtk.Stack()
+        library.set_vhomogeneous(False)
+        library.set_hhomogeneous(False)
+        switcher = Gtk.StackSwitcher(stack=library)
+        switcher.set_halign(Gtk.Align.START)
+        switcher.get_style_context().add_class("library-tabs")
+        outer.pack_start(switcher, False, False, 0)
+        outer.pack_start(library, False, False, 0)
 
         self._recent_list = Gtk.ListBox()
+        self._recent_list.get_style_context().add_class("welcome-recent")
         self._recent_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self._recent_list.set_activate_on_single_click(True)
         self._recent_list.connect("row-activated", self._handle_recent_activated)
-        self._recent_section.pack_start(self._recent_list, False, False, 0)
-        self._recent_section.show_all()
-        self._recent_section.set_no_show_all(True)
-        outer.pack_start(self._recent_section, False, False, 0)
+        empty = Gtk.Label(label="Drop a file here to open it.")
+        empty.get_style_context().add_class("empty-library")
+        self._recent_list.set_placeholder(empty)
+        empty.show()
+        library.add_titled(self._recent_list, "recent", "Recent files")
 
         self.env_browser = AgenticEnvBrowser(on_open_recent, project_root=project_root)
         self.env_browser.get_style_context().add_class("welcome-env")
-        outer.pack_start(self.env_browser, False, False, 0)
+        library.add_titled(self.env_browser, "agents", "Agent environments")
+        library.show_all()
 
         self.add(outer)
         self.set_recent_files(recent_files or [])
@@ -228,12 +253,19 @@ class WelcomeView(Gtk.ScrolledWindow):
             row.file_path = file_path  # type: ignore[attr-defined]
             row.set_tooltip_text(file_path)
 
-            labels = Gtk.Box(spacing=12)
+            labels = Gtk.Box(spacing=10)
+            labels.pack_start(
+                Gtk.Image.new_from_icon_name("text-x-generic-symbolic", Gtk.IconSize.MENU),
+                False, False, 0,
+            )
             name = Gtk.Label(label=path.name, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
             name.set_max_width_chars(28)
             labels.pack_start(name, False, True, 0)
 
-            parent = Gtk.Label(label=str(path.parent), xalign=1, ellipsize=Pango.EllipsizeMode.START)
+            parent_path = path.parent
+            if parent_path.is_relative_to(Path.home()):
+                parent_path = Path("~") / parent_path.relative_to(Path.home())
+            parent = Gtk.Label(label=str(parent_path), xalign=1, ellipsize=Pango.EllipsizeMode.START)
             parent.get_style_context().add_class("muted-label")
             parent.set_max_width_chars(32)
             labels.pack_end(parent, True, True, 0)
@@ -242,7 +274,6 @@ class WelcomeView(Gtk.ScrolledWindow):
             self._recent_list.add(row)
 
         self._recent_list.show_all()
-        self._recent_section.set_visible(bool(existing))
 
     def _handle_recent_activated(
         self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None
@@ -828,7 +859,7 @@ class ShortcutsDialog(Gtk.Dialog):
                 ("Ctrl+P", "Print / Export PDF"),
                 ("Ctrl+Shift+C", "Copy current file path"),
                 ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"),
-                ("Ctrl+Q", "Quit Markveil"),
+                ("Ctrl+Q", "Quit"),
             ],
         ),
         (
