@@ -12,7 +12,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/folio-studio.png" alt="Markveil’s Folio workspace with an open-document list, 4-tab sidebar switcher, heading outline, and rendered revision-flow diagram" width="100%" />
+  <img src="docs/screenshots/folio-studio.png" alt="Markveil in Folio with three open files, labeled sidebar views, and a rendered revision flow diagram" width="100%" />
 </p>
 
 ## Why Markveil
@@ -44,28 +44,28 @@ New documents start in **Edit**. Existing files open in **Preview**. Choose **Sp
 ## Live demo: Watch mode & `*.review.md` round-trip
 
 <p align="center">
-  <img src="docs/demo/markveil-watch-review.gif" alt="20-second demo showing a coding agent editing PLAN.md while mdv -w highlights changed blocks live, exporting PLAN.review.md, and applying feedback back into PLAN.md" width="100%" />
+  <img src="docs/demo/markveil-watch-review.gif" alt="Markveil highlights an edit to PLAN.md, exports an anchored comment to PLAN.review.md, and displays the revision that applies the feedback" width="100%" />
 </p>
 
-<p align="center"><sub>20-second loop: coding agent edits <code>PLAN.md</code> on the left while <code>mdv -w</code> highlights changed blocks in place on the right, exports an anchored <code>PLAN.review.md</code> sidecar, and applies the review back live (<a href="docs/demo/markveil-watch-review.mp4">HD MP4</a>).</sub></p>
+<p align="center"><sub>In this 20-second loop, Watch reloads an edit to <code>PLAN.md</code>. The reviewer exports an anchored comment to <code>PLAN.review.md</code>, then Markveil highlights the revision that applies it. <a href="docs/demo/markveil-watch-review.mp4">Watch the HD recording</a>.</sub></p>
 
 ## Screenshots
 
 <table>
   <tr>
     <td colspan="2" valign="top">
-      <img src="docs/screenshots/agentic-env-folio.png" alt="Folio workspace displaying skills/markveil/SKILL.md with the editorial classification strip and the Agentic Env sidebar tab" width="100%" />
-      <p align="center"><strong>Agentic environment browser &amp; classification strip (Folio).</strong> Auto-discover global and project skills, agents, rules, and configs in the 4th sidebar tab, with an inline classification header at the top of each artifact.</p>
+      <img src="docs/screenshots/agentic-env-folio.png" alt="The Agents view lists environments beside skills/markveil/SKILL.md with its file classification and related link" width="100%" />
+      <p align="center"><strong>Agent files (Folio).</strong> Browse global and project skills, agents, rules, and configs in the <strong>Agents</strong> view. Each classified file shows its type, scope, and related files above the document.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/sepia-review-comments.png" alt="Sepia reading theme with anchored Review Comments sidebar and + Add, Copy, and Export controls" width="100%" />
-      <p align="center"><strong>Portable review comments (Sepia).</strong> Add feedback with <code>+ Add</code> or <code>Ctrl+Shift+M</code>, capture selections from Preview or Edit, and round-trip <code>*.review.md</code> sidecars.</p>
+      <img src="docs/screenshots/sepia-review-comments.png" alt="The Sepia Comments view shows two anchored comments beside the release plan" width="100%" />
+      <p align="center"><strong>Portable review comments (Sepia).</strong> Use <strong>Add</strong> or <code>Ctrl+Shift+M</code> to attach feedback to a selection in Preview or Edit. Export the review as a <code>*.review.md</code> sidecar.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/split-paper-editor.png" alt="Split live preview and editor in Paper theme with Outline sidebar" width="100%" />
-      <p align="center"><strong>Split view (Paper).</strong> <code>GtkSourceView</code> with debounced live preview, proportional scroll sync, open-document navigation, and a collapsible heading outline.</p>
+      <p align="center"><strong>Split view (Paper).</strong> Edit Markdown beside its live preview with synchronized scrolling and a heading outline.</p>
     </td>
   </tr>
   <tr>
@@ -74,7 +74,7 @@ New documents start in **Edit**. Existing files open in **Preview**. Choose **Sp
       <p align="center"><strong>Visual diff review (Obsidian).</strong> Compare against previous watched revisions, <code>git HEAD</code>, or another file with heading context and word-level highlights.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/hero-obsidian-studio.png" alt="Watch mode with the Context inspector in Obsidian" width="100%" />
+      <img src="docs/screenshots/hero-obsidian-studio.png" alt="Obsidian Watch view highlights a changed rollback paragraph while Context shows token estimates" width="100%" />
       <p align="center"><strong>Watch mode &amp; Context inspector (Obsidian).</strong> Follow revisions on disk and inspect per-section token estimates.</p>
     </td>
   </tr>
@@ -86,8 +86,8 @@ New documents start in **Edit**. Existing files open in **Preview**. Choose **Sp
 Markveil discovers and classifies coding-agent files offline across both global user directories (`~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.cursor`, `~/.config/opencode`, `~/.grok`, plus standalone `~/.config/CLAUDE.md`, `~/.config/GEMINI.md`, and `~/.antigravity/GEMINI.md`) and project-local roots (repository-level `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `MEMORY.md`, and local `.claude/`, `.codex/`, `.agents/`, `.gemini/`, `.cursor/`, `.opencode/`, `skills/`, `agents/`, `rules/`, `references/`, and `prompts/` folders).
 
 - **Taxonomy.** Artifacts are tagged by environment (`claude`, `codex`, `gemini`, `agents`, `cursor`, `opencode`, `grok`, `project`), scope (`global` or `project`), and kind (`skill`, `agent`, `rule`, `command`, `reference`, `prompt`, `memory`, `config`).
-- **Agent environments.** Open an environment card in the sidebar or on the Welcome screen to browse its files. Search by name or path, or narrow the results by scope and file type. Scans run asynchronously off the GTK main thread.
-- **Inline classification strip & Context card.** Opening a classified artifact renders an editorial `.mdv-agentic-strip` header above the document body showing badges, relative path, estimated tokens, triggers/globs, and clickable sibling `references/` and `scripts/` links. The **Context** tab displays the same metadata in an **Agentic artifact** card with clickable related-file links.
+- **Agent environments.** Open an environment in the **Agents** sidebar view or on the Welcome screen to browse its files. Search by name or path, or narrow the results by scope and file type. Scans run asynchronously off the GTK main thread.
+- **File classification.** A classified file shows its type, scope, relative path, estimated tokens, triggers, globs, and related-file links above the document. **Context** also shows file metadata and links to nearby references and scripts.
 
 ### Watch mode
 Open a file with `mdv -w PLAN.md` or press `Ctrl+Shift+W`. When an external tool or coding agent writes to the file on disk, Markveil reloads it through `Gio.FileMonitor` and highlights changed blocks in place (`[data-changed="true"]`). Use **Pause** to hold updates or **Follow** to scroll to changes as they arrive.
