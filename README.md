@@ -37,24 +37,28 @@ Tradeoffs: Markveil targets Linux desktops with GTK3 and WebKit2GTK 4.1. It has 
 
 ## The Folio workspace
 
-Folio opens new installations with an ivory reading surface and a light sidebar. Select a file under **Open documents**. Use **Outline** to jump to headings, **Context** for document metrics, **Comments** for review feedback, and **Agents** to browse agent files. Collapse the sidebar with `Ctrl+B` to give the document more room. When multiple files are open and the sidebar is hidden, their tabs move above the document.
+The [document launcher](docs/screenshots/documents.png) opens files, recent documents, and clipboard text. Folio uses an ivory reading surface and a light sidebar. Select a file under **Open documents**. Use **Outline** to jump to headings, **Context** for document metrics, **Comments** for review feedback, and **Agents** to browse agent files. Collapse the sidebar with `Ctrl+B` to give the document more room. When multiple files are open and the sidebar is hidden, their tabs move above the document.
 
 New documents start in **Edit**. Existing files open in **Preview**. Choose **Split** from the toolbar’s view selector to edit alongside the rendered document. The application menu includes **Recent Files**, **Review & Agent**, and **View** submenus.
 
 ## Live demo: Watch mode & `*.review.md` round-trip
 
 <p align="center">
-  <img src="docs/demo/markveil-watch-review.gif" alt="Markveil highlights an edit to PLAN.md, exports an anchored comment to PLAN.review.md, and displays the revision that applies the feedback" width="100%" />
+  <img src="docs/demo/markveil-watch-review.gif" alt="A reviewer selects the rollback condition in PLAN.md, adds a comment, opens the exported review file, and watches the revised plan reload" width="100%" />
 </p>
 
-<p align="center"><sub>In this 20-second loop, Watch reloads an edit to <code>PLAN.md</code>. The reviewer exports an anchored comment to <code>PLAN.review.md</code>, then Markveil highlights the revision that applies it. <a href="docs/demo/markveil-watch-review.mp4">Watch the HD recording</a>.</sub></p>
+<p align="center"><sub>The reviewer asks for a measurable rollback threshold and exports the comment to <code>PLAN.review.md</code>. Watch highlights the updated threshold in the plan. <a href="docs/demo/markveil-watch-review.mp4">Watch the 20-second HD recording</a>.</sub></p>
 
 ## Screenshots
 
 <table>
   <tr>
-    <td colspan="2" valign="top">
-      <img src="docs/screenshots/agentic-env-folio.png" alt="The Agents view lists environments beside skills/markveil/SKILL.md with its file classification and related link" width="100%" />
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/documents.png" alt="The document launcher shows file, new document, and clipboard actions above the recent files list" width="100%" />
+      <p align="center"><strong>Document launcher.</strong> Open a recent file, start a draft, or paste from the clipboard. Each action shows its keyboard shortcut.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/agentic-env-folio.png" alt="The Agents view lists environments beside a release-review skill with its file classification and related checklist" width="100%" />
       <p align="center"><strong>Agent files (Folio).</strong> Browse global and project skills, agents, rules, and configs in the <strong>Agents</strong> view. Each classified file shows its type, scope, and related files above the document.</p>
     </td>
   </tr>

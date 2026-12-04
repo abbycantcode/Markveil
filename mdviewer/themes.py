@@ -347,10 +347,10 @@ THEMES: dict[str, ThemeSpec] = {
 # Keep the existing light palette's semantic warning and diff colors.
 THEMES["folio"] = replace(
     THEMES["paper"], id="folio", name="Folio",
-    bg="#FAFAF2", surface="#EDF0E3", surface_alt="#E2E9CE",
-    text="#304736", heading="#23392D", muted="#526454",
-    border="#CDD3C1", border_subtle="#E1E5D7", border_strong="#91A185",
-    accent="#395B40", accent_hover="#203F2B", accent_soft="#DFE8D6",
+    bg="#FAFAF2", surface="#F0F1E8", surface_alt="#E5E8DC",
+    text="#38453C", heading="#21382E", muted="#56645A",
+    border="#D2D7C9", border_subtle="#E3E6DB", border_strong="#A2AE9A",
+    accent="#355845", accent_hover="#203F2B", accent_soft="#DFE8D8",
     accent_border="#869A78", selection_bg="#D6DEC8", selection_text="#23392D",
     code_inline_bg="#E9EDDF", code_bg="#EFF2E8",
     kbd_bg="#EDF0E3", kbd_border="#CCD3C1",
@@ -579,9 +579,9 @@ body {{
 
 /* Reading measure */
 .markdown-container {{
-    max-width: 76ch;
+    max-width: 49rem;
     margin: 0 auto;
-    padding: clamp(1rem, 3vw, 2rem) clamp(1rem, 3vw, 2rem) 3rem;
+    padding: clamp(1.25rem, 5vw, 3.5rem) clamp(1rem, 4vw, 2.75rem) 4rem;
 }}
 
 .markdown-container:has(.diff-container),
@@ -615,12 +615,16 @@ h1, h2 {{
 }}
 
 h1 {{
-    font-size: clamp(1.7rem, 4vw, 2.05rem);
-    margin: 0 0 0.65rem;
+    font-size: clamp(2.1rem, 5.6vw, 3.1rem);
+    line-height: 1.08;
+    letter-spacing: -0.035em;
+    margin: 1.5rem 0 0.85rem;
 }}
 
 h2 {{
-    font-size: clamp(1.35rem, 3vw, 1.55rem);
+    font-size: clamp(1.45rem, 3.5vw, 1.82rem);
+    letter-spacing: -0.018em;
+    margin-top: 1.35em;
 }}
 
 h3 {{
@@ -692,6 +696,22 @@ h6:hover .heading-anchor,
     border-color: var(--valid-border);
 }}
 
+@media screen and (min-width: 650px) {{
+    .heading-anchor {{
+        position: absolute;
+        right: 100%;
+        top: 50%;
+        transform: translateY(-50%);
+        margin: 0 0.2rem 0 0;
+        font-size: 0.9rem;
+        letter-spacing: normal;
+    }}
+    .markdown-container > h1:first-of-type + p {{
+        font-size: 1.1rem;
+        line-height: 1.55;
+    }}
+}}
+
 /* Prose */
 p {{
     margin-top: 0;
@@ -749,7 +769,8 @@ code {{
     background-color: var(--inline-code-bg);
     color: var(--text-color);
     border: none;
-    padding: 0.08em 0.25em;
+    padding: 0.10em 0.32em;
+    border-radius: 4px;
 }}
 
 .markdown-container pre {{
@@ -777,7 +798,8 @@ code {{
 /* Pygments highlight wrapper — beats Pygments default background */
 .markdown-container .highlight {{
     margin: 1.4rem 0;
-    border: none;
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
     background-color: var(--pre-bg);
     color: var(--text-color);
     overflow: hidden;
@@ -796,7 +818,8 @@ code {{
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.3rem 0.75rem;
+    padding: 0.4rem 0.8rem;
+    background-color: var(--surface-bg);
     border-bottom: 1px solid var(--border-color);
     font-size: 0.8rem;
     font-weight: 600;
@@ -807,9 +830,9 @@ code {{
 .code-copy-btn {{
     display: inline-flex;
     align-items: center;
-    padding: 0.18rem 0.52rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 3px;
+    padding: 0.24rem 0.55rem;
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
     background-color: transparent;
     color: var(--text-color);
     font-family: var(--font-sans);
@@ -840,7 +863,8 @@ code {{
     width: 100%;
     overflow-x: auto;
     margin: 1.45rem 0;
-    border-block: 1px solid var(--border-color);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
 }}
 
 table {{
@@ -853,7 +877,7 @@ table {{
 }}
 
 th, td {{
-    padding: 0.45rem 0.65rem;
+    padding: 0.55rem 0.8rem;
     border-bottom: 1px solid var(--border-color);
     vertical-align: top;
 }}
@@ -872,8 +896,8 @@ tr:last-child td {{
 /* Blockquotes */
 blockquote {{
     margin: 1.35rem 0;
-    padding-left: 0.85rem;
-    border-left: 3px solid var(--border-strong);
+    padding: 0.35rem 0 0.35rem 1.1rem;
+    border-left: 2px solid var(--accent-color);
     color: var(--text-color);
 }}
 
@@ -1165,6 +1189,9 @@ summary.front-matter-summary:focus-visible {{
 /* Mermaid diagrams */
 .mermaid-container {{
     margin: 1.35rem 0;
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
+    overflow: hidden;
 }}
 
 .mermaid-header {{
@@ -1173,7 +1200,8 @@ summary.front-matter-summary:focus-visible {{
     align-items: center;
     justify-content: space-between;
     gap: 0.35rem 0.75rem;
-    padding: 0.35rem 0;
+    padding: 0.45rem 0.8rem;
+    background-color: var(--surface-bg);
     font-size: 0.8rem;
     color: var(--muted-color);
     border-bottom: 1px solid var(--border-color);
@@ -1217,7 +1245,9 @@ summary.front-matter-summary:focus-visible {{
 }}
 
 .mermaid-viewport {{
-    padding: 0.85rem 0;
+    padding: 1.45rem 0.75rem;
+    background-image: radial-gradient(var(--border-color) 0.75px, transparent 0.75px);
+    background-size: 12px 12px;
     overflow: auto;
 }}
 
@@ -1301,7 +1331,8 @@ summary.front-matter-summary:focus-visible {{
 /* Diff View (diff_engine.py unified & split tables) */
 .diff-container {{
     margin: 0 0 1.5rem;
-    border-block: 1px solid var(--border-color);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
     overflow-x: auto;
 }}
 
