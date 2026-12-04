@@ -341,7 +341,7 @@ window.markveil-window radiobutton radio,
 dialog.markveil-window radiobutton radio {{
     background-image: none;
     background-color: {t.bg};
-    border: 1px solid {t.border_strong};
+    border: 1px solid {t.muted};
     color: {t.accent_contrast};
     box-shadow: none;
 }}
@@ -442,92 +442,61 @@ popover.markveil-popover modelbutton:disabled label {{
     opacity: 1.0;
 }}
 
-/* HeaderBar (Folio botanical green editorial chrome) */
+/* Window chrome */
 window.markveil-window headerbar.main-headerbar {{
     background-image: none;
-    background-color: #253f32;
-    color: #f5f6e6;
+    background-color: {t.bg};
+    color: {t.text};
     border: none;
+    border-bottom: 1px solid {t.border};
+    border-radius: 0;
     box-shadow: none;
-    padding: 5px 12px;
-    min-height: 42px;
-}}
-window.markveil-window headerbar.main-headerbar label {{
-    color: #f5f6e6;
-}}
-window.markveil-window headerbar .wordmark,
-window.markveil-window .welcome-title {{
-    font-family: "Bitstream Charter", Georgia, serif;
-    font-size: 23px;
-    font-weight: bold;
-}}
-window.markveil-window .welcome-title {{
-    font-size: 36px;
-    font-weight: normal;
-    color: {t.heading};
+    padding: 3px 8px;
+    min-height: 38px;
 }}
 window.markveil-window headerbar.main-headerbar .location {{
-    color: #dce6d5;
-    font-size: 0.92em;
+    color: {t.heading};
+    font-weight: 700;
+}}
+window.markveil-window .welcome-title {{
+    font-size: 1.45em;
+    font-weight: 700;
+    color: {t.heading};
+}}
+window.markveil-window .welcome-actions button {{
+    padding: 3px 9px;
 }}
 window.markveil-window headerbar.main-headerbar button {{
     background-image: none;
     background-color: transparent;
-    color: #f5f6e6;
-    border: none;
+    color: {t.text};
+    border: 1px solid transparent;
+    border-radius: 3px;
     box-shadow: none;
-    text-shadow: none;
-    border-radius: 4px;
     min-height: 24px;
-    min-width: 18px;
-    padding: 3px 6px;
+    min-width: 16px;
+    padding: 2px 6px;
 }}
-window.markveil-window headerbar.main-headerbar button label,
-window.markveil-window headerbar.main-headerbar button image {{
-    color: #f5f6e6;
+window.markveil-window headerbar.main-headerbar button:hover {{
+    background-color: {t.surface_alt};
 }}
-window.markveil-window headerbar.main-headerbar button:disabled,
-window.markveil-window headerbar.main-headerbar button:disabled label,
-window.markveil-window headerbar.main-headerbar button:disabled image {{
-    color: #9aae9d;
-    opacity: 1.0;
-}}
-window.markveil-window headerbar.main-headerbar button:hover,
 window.markveil-window headerbar.main-headerbar button:checked {{
-    background-image: none;
-    background-color: #3a5544;
-    color: #f5f6e6;
+    background-color: {t.selection_bg};
+    border-color: {t.accent};
 }}
 window.markveil-window headerbar.main-headerbar button.suggested-action {{
-    background-image: none;
-    background-color: #dae5bd;
-    color: #253f32;
-    border: none;
+    background-color: {t.accent};
 }}
-window.markveil-window headerbar.main-headerbar button.suggested-action label,
-window.markveil-window headerbar.main-headerbar button.suggested-action image {{
-    color: #253f32;
+window.markveil-window headerbar.main-headerbar button.suggested-action:hover {{
+    background-color: {t.accent_hover};
 }}
-window.markveil-window headerbar.main-headerbar .mode-switcher {{
-    background-color: #395343;
-    padding: 3px;
-    border-radius: 6px;
-}}
-window.markveil-window headerbar.main-headerbar .mode-switcher button {{
-    padding: 2px 10px;
-}}
-window.markveil-window headerbar.main-headerbar .mode-switcher button:checked {{
-    background-image: none;
-    background-color: #f5f6e6;
-    color: #253f32;
-}}
-window.markveil-window headerbar.main-headerbar .mode-switcher button:checked label {{
-    color: #253f32;
+window.markveil-window headerbar.main-headerbar .mode-selector button.combo {{
+    padding: 2px 6px;
+    border-color: {t.border_strong};
 }}
 
 /* Sidebar, StatusBar, Search/Tool Bars */
 window.markveil-window .mdv-sidebar,
-window.markveil-window .mdv-statusbar,
 window.markveil-window .search-bar {{
     background-image: none;
     background-color: {t.surface};
@@ -535,7 +504,6 @@ window.markveil-window .search-bar {{
 }}
 window.markveil-window .mdv-sidebar list,
 window.markveil-window .mdv-sidebar viewport,
-window.markveil-window .context-metric-card,
 window.markveil-window .preview-scrolled viewport {{
     background-image: none;
     background-color: transparent;
@@ -567,6 +535,10 @@ window.markveil-window .mdv-sidebar list row.outline-row-active {{
     background-image: none;
     background-color: {t.selection_bg};
     color: {t.selection_text};
+}}
+window.markveil-window .mdv-sidebar list row:selected,
+window.markveil-window .mdv-sidebar list row.outline-row-active {{
+    box-shadow: inset 2px 0 {t.accent};
 }}
 window.markveil-window .open-documents row:selected {{
     font-weight: bold;
@@ -613,7 +585,6 @@ window.markveil-window .search-bar button:hover {{
     color: {t.heading};
 }}
 window.markveil-window .mdv-sidebar button:checked,
-window.markveil-window .sidebar-header stackswitcher button:checked,
 window.markveil-window .search-bar button:checked {{
     background-image: none;
     background-color: {t.selection_bg};
@@ -622,8 +593,6 @@ window.markveil-window .search-bar button:checked {{
 }}
 window.markveil-window .mdv-sidebar button:checked label,
 window.markveil-window .mdv-sidebar button:checked image,
-window.markveil-window .sidebar-header stackswitcher button:checked label,
-window.markveil-window .sidebar-header stackswitcher button:checked image,
 window.markveil-window .search-bar button:checked label {{
     color: {t.selection_text};
 }}
@@ -646,7 +615,7 @@ window.markveil-window .search-bar button:disabled image {{
     opacity: 1.0;
 }}
 
-/* Refined editorial bordered pill buttons for sidebar actions (+ Add, Export…, Copy) */
+/* Comment and related-file actions */
 window.markveil-window .mdv-sidebar button.sidebar-action-btn {{
     background-image: none;
     background-color: {t.bg};
@@ -715,80 +684,43 @@ window.markveil-window .mdv-sidebar button.sidebar-primary-btn:disabled label {{
     opacity: 1.0;
 }}
 
-/* Sidebar header StackSwitcher */
-window.markveil-window .sidebar-header {{
-    margin: 14px 12px 0;
-    padding: 10px 0 0;
-    border-top: 1px solid {t.border};
+/* Sidebar tabs, current section, and row actions */
+window.markveil-window .sidebar-tabs {{
+    margin: 8px 4px 4px;
+    border-bottom: 1px solid {t.border};
 }}
-window.markveil-window .sidebar-header stackswitcher {{
-    background-image: none;
+window.markveil-window .mdv-sidebar .sidebar-tabs button {{
+    min-width: 0;
+    padding: 3px 1px;
+    border-radius: 0;
+    font-size: 0.9em;
+}}
+window.markveil-window .mdv-sidebar .sidebar-tabs button:checked {{
     background-color: transparent;
-    box-shadow: none;
+    border-color: transparent;
+    box-shadow: inset 0 -2px {t.accent};
 }}
-window.markveil-window .sidebar-header stackswitcher button {{
-    padding: 4px 9px;
-    background-image: none;
-    background-color: transparent;
-    color: {t.text};
-    border: 1px solid transparent;
-    border-radius: 5px;
-}}
-window.markveil-window .sidebar-header stackswitcher button:hover {{
-    background-color: {t.surface_alt};
-}}
-window.markveil-window .sidebar-header stackswitcher button:checked {{
-    background-image: none;
-    background-color: {t.selection_bg};
-    color: {t.selection_text};
-    border-color: {t.border};
-}}
-
 window.markveil-window .mdv-sidebar .document-close,
 window.markveil-window .mdv-sidebar .anchor-copy {{
-    padding: 1px 3px;
+    padding: 0 3px;
     min-width: 16px;
-    min-height: 19px;
+    min-height: 22px;
+}}
+window.markveil-window .mdv-sidebar .anchor-copy {{
     opacity: 0;
 }}
-window.markveil-window .mdv-sidebar row:hover button,
-window.markveil-window .mdv-sidebar row:focus button,
-window.markveil-window .mdv-sidebar button:focus {{
+window.markveil-window .mdv-sidebar row:hover .anchor-copy,
+window.markveil-window .mdv-sidebar row:focus .anchor-copy,
+window.markveil-window .mdv-sidebar .anchor-copy:focus {{
     opacity: 1;
 }}
-
 window.markveil-window .rail-title {{
-    padding: 15px 18px 8px;
-    font-size: 0.9em;
-    font-weight: bold;
-    color: {t.muted};
-}}
-window.markveil-window .workspace-location {{
-    color: {t.muted};
-    border-top: 1px solid {t.border};
-    padding: 10px 16px;
-    font-size: 0.9em;
+    padding: 10px 16px 4px;
+    font-size: 0.92em;
+    font-weight: 700;
+    color: {t.heading};
 }}
 
-/* Agent environment badges in the Context tab */
-window.markveil-window .env-badge {{
-    background-color: {t.surface_alt};
-    color: {t.text};
-    border: 1px solid {t.border};
-    border-radius: 3px;
-    padding: 0px 5px;
-    font-family: "IBM Plex Mono", "Ubuntu Mono", monospace;
-    font-size: 0.76em;
-}}
-window.markveil-window .env-badge-accent {{
-    background-color: {t.accent_soft};
-    color: {t.accent};
-    border: 1px solid {t.accent_border};
-    border-radius: 3px;
-    padding: 0px 5px;
-    font-family: "IBM Plex Mono", "Ubuntu Mono", monospace;
-    font-size: 0.76em;
-}}
 window.markveil-window .env-browser {{
     padding: 10px 12px 6px;
 }}
@@ -814,34 +746,32 @@ window.markveil-window .env-browser .env-meta,
 window.markveil-window .env-browser .env-count {{
     font-size: 0.85em;
 }}
-window.markveil-window .env-browser .env-results row.env-card {{
-    background-color: {t.bg};
-    border: 1px solid {t.border};
-    border-radius: 6px;
-    padding: 7px 9px;
-    margin-bottom: 5px;
+window.markveil-window .env-browser .env-results row,
+window.markveil-window .welcome-recent row {{
+    background-image: none;
+    background-color: transparent;
+    padding: 4px 6px;
+    min-height: 24px;
 }}
-window.markveil-window .env-browser .env-card-title {{
-    font-weight: 700;
-}}
-window.markveil-window .env-browser .env-results row.env-file {{
-    padding: 6px 8px;
-    border-bottom: 1px solid {t.border};
-    border-radius: 0;
+window.markveil-window .env-browser .env-name {{
+    font-weight: 600;
 }}
 window.markveil-window .env-browser .env-results row.env-more label {{
     color: {t.accent};
-    font-weight: 700;
 }}
 window.markveil-window .env-browser .env-results row:hover,
-window.markveil-window .env-browser .env-results row:focus {{
+window.markveil-window .welcome-recent row:hover {{
     background-color: {t.surface_alt};
 }}
-window.markveil-window .env-browser .env-results row.env-card:hover {{
-    border-color: {t.border_strong};
+window.markveil-window .welcome-recent list {{
+    background-color: transparent;
+}}
+window.markveil-window .env-browser.welcome-env {{
+    padding: 8px 0 0;
+    border-top: 1px solid {t.border};
 }}
 
-/* Cards, Search Bar, StatusBar, Notebook, Editor, Progress */
+/* Tool bars, notebook, and editor */
 window.markveil-window .review-comment-card,
 window.markveil-window .context-metric-card {{
     padding: 8px 6px;
@@ -849,10 +779,19 @@ window.markveil-window .context-metric-card {{
     border-bottom: 1px solid {t.border};
 }}
 window.markveil-window .search-bar {{
-    padding: 5px 10px;
+    padding: 4px 8px;
     border-bottom: 1px solid {t.border};
 }}
+window.markveil-window .search-bar button {{
+    padding: 2px 4px;
+}}
+window.markveil-window .search-bar .diff-layout radiobutton {{
+    min-height: 24px;
+    padding: 2px 6px;
+}}
 window.markveil-window .mdv-statusbar {{
+    background-image: none;
+    background-color: {t.bg};
     border-top: 1px solid {t.border};
     padding: 1px 12px;
     font-size: 0.85em;
@@ -864,16 +803,6 @@ window.markveil-window .mdv-statusbar label {{
 window.markveil-window .mdv-statusbar button {{
     min-height: 19px;
     padding: 1px 5px;
-}}
-window.markveil-window .watch-badge.active {{
-    color: {t.accent};
-    font-weight: bold;
-}}
-window.markveil-window .readonly-badge {{
-    color: {t.warning_fg};
-    background-color: {t.warning_bg};
-    padding: 0 5px;
-    border-radius: 3px;
 }}
 window.markveil-window paned > separator {{
     min-width: 1px;
@@ -965,13 +894,16 @@ popover.markveil-popover.app-menu checkbutton:focus {{
 }}
 
 window.markveil-window button:focus,
-window.markveil-window row:focus {{
+window.markveil-window row:focus,
+window.markveil-window checkbutton:focus,
+window.markveil-window radiobutton:focus {{
     outline-style: solid;
     outline-width: 1px;
     outline-offset: -2px;
     outline-color: {t.accent};
 }}
-window.markveil-window headerbar.main-headerbar button:focus {{
-    outline-color: #a5ba8f;
+window.markveil-window button.suggested-action:focus,
+window.markveil-window .mdv-sidebar button.sidebar-primary-btn:focus {{
+    outline-color: {t.accent_contrast};
 }}
 """

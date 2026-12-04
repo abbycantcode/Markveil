@@ -216,7 +216,7 @@ def test_gui_studio_full_lifecycle(
 
         # View mode switching: preview -> split -> edit -> preview
         for mode in ("split", "edit", "preview"):
-            tab.set_view_mode(mode)
+            a._mode_selector.set_active_id(mode)
             _pump_events(0.06)
             assert tab.view_mode == mode
 
@@ -262,9 +262,30 @@ def test_gui_studio_full_lifecycle(
         tab.show_last_revision_diff(mode="unified")
         _pump_events(0.06)
         assert tab.diff_active is True
+        assert not a._mode_selector.get_visible()
+        tab._diff_split_btn.set_active(True)
+        assert tab._diff_mode == "split"
+        render_count = tab.render_count
         tab.hide_diff_overlay()
         _pump_events(0.06)
         assert tab.diff_active is False
+        assert tab.render_count == render_count + 1
+        assert a._mode_selector.get_visible()
+
+        # Resuming with a queued disk change must surface a conflict if the editor is dirty.
+        tab._watch_pause_btn.clicked()
+        assert tab.watch_paused
+        tab.source_buffer.insert_at_cursor("Unsaved draft")
+        draft = tab.get_text()
+        doc.write_text(updated_text + "\nAnother disk update.\n", encoding="utf-8")
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and not tab.pending_updates:
+            _pump_events(0.08)
+        assert tab.pending_updates > 0
+        tab._watch_pause_btn.clicked()
+        assert not tab.watch_paused
+        assert tab._conflict_infobar.get_visible()
+        assert tab.dirty and tab.get_text() == draft
 
     _run_app_scenario(app, _verify)
 
@@ -297,6 +318,7 @@ def test_gui_multi_tab_and_readonly_quick_mode(
         tab_a = a.get_active_tab()
         assert tab_a is not None
         assert tab_a.readonly is True
+        assert a._location.get_text() == "a.md (read-only)"
         assert tab_a.render_count == 1
         tab_a.set_view_mode("edit")
         assert tab_a.view_mode == "preview"
@@ -354,7 +376,7 @@ def test_folio_document_navigation(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         rail.emit("row-activated", rail.get_row_at_index(0))
         assert a.get_active_tab() is first
         assert rail.get_selected_row().document is first
-        assert a.sidebar._folder.get_visible()
+        assert a._location.get_tooltip_text() == str(source)
         a.action_toggle_sidebar()
         assert a.notebook.get_show_tabs()
         a.notebook.reorder_child(draft, 0)
@@ -364,11 +386,67 @@ def test_folio_document_navigation(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
         a.close_tab(first, force=True)
         assert rail.get_selected_row().document is draft
-        assert not a.sidebar._folder.get_visible()
+        assert a._location.get_tooltip_text() is None
         a.close_tab(draft, force=True)
         assert a._content_stack.get_visible_child_name() == "welcome"
         assert not a.sidebar.get_visible()
         assert not a._statusbar.get_visible()
+
+    _run_app_scenario(app, verify)
+
+
+def test_watch_and_search_fit_in_a_narrow_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    source = tmp_path / ("long-review-document-name-" * 3 + ".md")
+    source.write_text("# Review\n\nRelease checklist.", encoding="utf-8")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(source)], watch=True))
+    app.config.window_width = 540
+    app.config.window_height = 640
+
+    def verify(a: MarkdownViewerApp) -> None:
+        tab = a.get_active_tab()
+        assert a.sidebar.get_visible()
+        assert a.window.get_size()[0] <= 540
+
+        tab.open_search()
+        source.write_text("# Review\n\nNew search target.", encoding="utf-8")
+        tab.reload_from_disk()
+        tab._search_entry.set_text("search target")
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and tab._search_match_label.get_text() != "1":
+            _pump_events(0.08)
+        assert tab._search_match_label.get_text() == "1"
+        assert tab._search_match_label.get_tooltip_text() == "1 match"
+        assert a.window.get_size()[0] <= 540
+        assert tab._search_entry.get_allocated_width() >= 100
+        assert tab._preview_scrolled.get_allocated_width() >= 240
+
+    _run_app_scenario(app, verify)
+
+
+def test_action_feedback_is_visible_without_the_status_bar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    app = MarkdownViewerApp(LaunchOptions(files=[]))
+    app.config.status_bar_visible = False
+
+    def verify(a: MarkdownViewerApp) -> None:
+        a.open_file(str(tmp_path / "missing.md"))
+        assert a._toast_lbl.get_mapped()
+        assert "File not found" in a._toast_lbl.get_text()
+        assert not a._zoom_reset_btn.get_mapped()
+        GLib.source_remove(a._status_toast_timer)
+        a._clear_status_toast()
+        assert not a._statusbar.get_mapped()
 
     _run_app_scenario(app, verify)
 
@@ -498,13 +576,13 @@ def test_dark_user_css_override_contrast_all_themes(
             export_btn.set_sensitive(False)
             copy_btn.set_sensitive(False)
 
-            # Primary "+ Add" button contrast on accent background
+            # Primary Add button contrast on accent background
             add_lbl = add_btn.get_child()
             assert add_lbl is not None
             add_fg = add_lbl.get_style_context().get_color(Gtk.StateFlags.NORMAL)
             add_ratio = _contrast_ratio(_blend_rgba(add_fg, accent_rgb), accent_rgb)
             assert add_ratio >= 4.5, (
-                f"{theme_id} '+ Add' button contrast {add_ratio:.2f} < 4.5"
+                f"{theme_id} Add button contrast {add_ratio:.2f} < 4.5"
             )
 
     try:
@@ -666,7 +744,7 @@ def test_agentic_env_sidebar_filtering_and_empty_clipboard(
         for callback in pending:
             callback(AgenticCatalog((), None, 0))
         _pump_events(0.08)
-        assert welcome._count.get_text() == browser._count.get_text() == "37"
+        assert welcome._count.get_text() == browser._count.get_text() == "37 files"
 
         cards = browser._list.get_children()
         assert {row.environment for row in cards} == {"agents", "project"}
@@ -689,12 +767,12 @@ def test_agentic_env_sidebar_filtering_and_empty_clipboard(
 
         browser._back.clicked()
         browser._scope.set_active_id("project")
-        assert browser._count.get_text() == "1"
+        assert browser._count.get_text() == "1 file"
         assert browser._list.get_row_at_index(0).environment == "project"
         browser._scope.set_active_id("all")
         browser._search.set_text("skill-12")
         _pump_events(0.24)
-        assert browser._count.get_text() == "1"
+        assert browser._count.get_text() == "1 file"
         assert browser._list.get_row_at_index(0).environment == "agents"
 
         a.action_open_clipboard()
@@ -934,7 +1012,8 @@ def test_context_inspector_agentic_card_sibling_links_and_live_meta_sync(
         joined_card = " | ".join(card_texts)
         assert "project" in joined_card
         assert "skill" in joined_card
-        assert "Always Apply" in joined_card
+        assert "Always apply" in card_texts
+        assert "Yes" in card_texts
         assert "deploy, audit" in joined_card
         assert "**/*.py" in joined_card
 

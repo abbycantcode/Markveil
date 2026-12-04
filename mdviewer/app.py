@@ -247,6 +247,7 @@ class MarkdownViewerApp(Gtk.Application):
         self.sidebar.hide()
 
         self._content_stack = Gtk.Stack()
+        self._content_stack.set_hhomogeneous(False)
         self._content_stack.set_transition_type(Gtk.StackTransitionType.NONE)
 
         self.welcome_view = WelcomeView(
@@ -279,72 +280,45 @@ class MarkdownViewerApp(Gtk.Application):
         win.add(root)
 
     def _build_headerbar(self, win: Gtk.ApplicationWindow) -> None:
-        hb = Gtk.HeaderBar()
+        hb = Gtk.HeaderBar(spacing=4)
         hb.set_show_close_button(True)
         hb.get_style_context().add_class("main-headerbar")
-        hb.set_title("Markveil")
-        hb.set_subtitle("")
-        self._headerbar = hb
 
-        # The window manager still receives the full title; the bar uses one line.
         hb.set_has_subtitle(False)
-        self._location = Gtk.Label()
+        self._location = Gtk.Label(label="Markveil")
         self._location.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        self._location.set_max_width_chars(24)
+        self._location.set_max_width_chars(36)
         self._location.get_style_context().add_class("location")
         hb.set_custom_title(self._location)
-        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-        mark_path = Path(__file__).resolve().parent.parent / "assets" / "icons" / "folio-mark.svg"
-        symbol = Gtk.Image.new_from_file(str(mark_path))
-        brand.pack_start(symbol, False, False, 0)
-        wordmark = Gtk.Label(label="Markveil")
-        wordmark.get_style_context().add_class("wordmark")
-        brand.pack_start(wordmark, False, False, 0)
-        hb.pack_start(brand)
 
-        # --- Start controls ---
         self._sidebar_btn = Gtk.ToggleButton()
         self._sidebar_btn.set_image(
-            Gtk.Image.new_from_icon_name("view-dual-symbolic", Gtk.IconSize.BUTTON)
+            Gtk.Image.new_from_icon_name("sidebar-show-symbolic", Gtk.IconSize.BUTTON)
         )
-        self._sidebar_btn.set_tooltip_text("Toggle Sidebar (Ctrl+B / F9)")
+        self._sidebar_btn.set_tooltip_text("Toggle sidebar (Ctrl+B / F9)")
+        self._sidebar_btn.get_accessible().set_name("Toggle sidebar")
         self._sidebar_btn.set_active(self.config.sidebar_visible and not self.quick_mode)
         self._sidebar_btn.connect("toggled", self._on_sidebar_btn_toggled)
-        self._sidebar_btn.show_all()
-        self._sidebar_btn.set_no_show_all(True)
         hb.pack_start(self._sidebar_btn)
 
-        self._open_btn = Gtk.Button.new_from_icon_name(
-            "document-open-symbolic", Gtk.IconSize.BUTTON
-        )
-        self._open_btn.set_tooltip_text("Open File (Ctrl+O)")
+        self._open_btn = Gtk.Button(label="Open…")
+        self._open_btn.set_tooltip_text("Open file (Ctrl+O)")
         self._open_btn.connect("clicked", lambda _b: self.action_open_file())
         hb.pack_start(self._open_btn)
 
-        self._save_btn = Gtk.Button.new_from_icon_name(
-            "document-save-symbolic", Gtk.IconSize.BUTTON
-        )
+        self._save_btn = Gtk.Button(label="Save")
         self._save_btn.set_tooltip_text("Save (Ctrl+S)")
         self._save_btn.connect("clicked", lambda _b: self.action_save())
-        self._save_btn.show_all()
-        self._save_btn.set_no_show_all(True)
         hb.pack_start(self._save_btn)
 
-        # Hidden dummy stack powering styled Gtk.StackSwitcher.mode-switcher
-        self._mode_dummy_stack = Gtk.Stack()
+        self._mode_selector = Gtk.ComboBoxText()
         for key, label in (("preview", "Preview"), ("split", "Split"), ("edit", "Edit")):
-            child = Gtk.Box()
-            child.show()
-            self._mode_dummy_stack.add_titled(child, key, label)
-        self._mode_dummy_stack.connect(
-            "notify::visible-child-name", self._on_mode_switcher_changed
-        )
-
-        self._mode_switcher = Gtk.StackSwitcher()
-        self._mode_switcher.set_stack(self._mode_dummy_stack)
-        self._mode_switcher.get_style_context().add_class("mode-switcher")
-        self._mode_switcher.show_all()
-        self._mode_switcher.set_no_show_all(True)
+            self._mode_selector.append(key, label)
+        self._mode_selector.set_active_id("preview")
+        self._mode_selector.get_style_context().add_class("mode-selector")
+        self._mode_selector.set_tooltip_text("Change view mode (Ctrl+E)")
+        self._mode_selector.get_accessible().set_name("View mode")
+        self._mode_selector.connect("changed", self._on_mode_changed)
 
         # --- End controls (packed right-to-left) ---
         self._menu_btn = Gtk.MenuButton()
@@ -357,19 +331,18 @@ class MarkdownViewerApp(Gtk.Application):
         self._menu_btn.set_popover(self._menu_popover)
         hb.pack_end(self._menu_btn)
 
-        hb.pack_end(self._mode_switcher)
+        hb.pack_end(self._mode_selector)
 
         self._watch_btn = Gtk.ToggleButton(label="Watch")
-        self._watch_btn.set_tooltip_text("Toggle Agent Watch Mode (Ctrl+Shift+W)")
+        self._watch_btn.set_tooltip_text("Watch for file changes (Ctrl+Shift+W)")
         self._watch_btn.connect("toggled", self._on_watch_btn_toggled)
-        self._watch_btn.show_all()
-        self._watch_btn.set_no_show_all(True)
         hb.pack_end(self._watch_btn)
 
         self._search_btn = Gtk.Button.new_from_icon_name(
             "edit-find-symbolic", Gtk.IconSize.BUTTON
         )
         self._search_btn.set_tooltip_text("Find (Ctrl+F)")
+        self._search_btn.get_accessible().set_name("Find")
         self._search_btn.connect("clicked", lambda _b: self.action_open_search(False))
         hb.pack_start(self._search_btn)
 
@@ -531,20 +504,15 @@ class MarkdownViewerApp(Gtk.Application):
         self._cursor_lbl = Gtk.Label(label="")
         bar.pack_start(self._cursor_lbl, False, False, 0)
 
-        self._stats_lbl = Gtk.Label(label="")
-        self._stats_lbl.get_style_context().add_class("doc-stats-label")
-        bar.pack_start(self._stats_lbl, False, False, 0)
+        self._toast_lbl = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        bar.pack_start(self._toast_lbl, True, True, 0)
 
-        self._toast_lbl = Gtk.Label(label="")
-        bar.pack_start(self._toast_lbl, True, True, 4)
-
-        # Right side badges & zoom
         zoom_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        zoom_box.get_style_context().add_class("linked")
-        zoom_box.get_style_context().add_class("zoom-controls")
+        self._zoom_controls = zoom_box
 
-        z_out = Gtk.Button(label="-")
+        z_out = Gtk.Button(label="−")
         z_out.set_tooltip_text("Zoom Out (Ctrl+-)")
+        z_out.get_accessible().set_name("Zoom out")
         z_out.connect("clicked", lambda _b: self.adjust_zoom(-0.1))
         zoom_box.pack_start(z_out, False, False, 0)
 
@@ -552,28 +520,18 @@ class MarkdownViewerApp(Gtk.Application):
             label=f"{int(round(self.config.zoom_level * 100))}%"
         )
         self._zoom_reset_btn.set_tooltip_text("Reset Zoom (Ctrl+0)")
+        self._zoom_reset_btn.get_accessible().set_description("Reset zoom")
         self._zoom_reset_btn.connect("clicked", lambda _b: self.set_zoom(1.0))
         zoom_box.pack_start(self._zoom_reset_btn, False, False, 0)
 
         z_in = Gtk.Button(label="+")
         z_in.set_tooltip_text("Zoom In (Ctrl++)")
+        z_in.get_accessible().set_name("Zoom in")
         z_in.connect("clicked", lambda _b: self.adjust_zoom(0.1))
         zoom_box.pack_start(z_in, False, False, 0)
         bar.pack_end(zoom_box, False, False, 0)
 
-        self._readonly_badge = Gtk.Label(label="Read only")
-        self._readonly_badge.get_style_context().add_class("readonly-badge")
-        bar.pack_end(self._readonly_badge, False, False, 0)
-
-        self._watch_badge = Gtk.Label(label="● WATCH")
-        self._watch_badge.get_style_context().add_class("watch-badge")
-        bar.pack_end(self._watch_badge, False, False, 0)
-
         bar.show_all()
-        self._readonly_badge.set_no_show_all(True)
-        self._readonly_badge.hide()
-        self._watch_badge.set_no_show_all(True)
-        self._watch_badge.hide()
         bar.set_no_show_all(True)
 
         root.pack_end(bar, False, False, 0)
@@ -731,11 +689,8 @@ class MarkdownViewerApp(Gtk.Application):
     def _activate_document(self, _list: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
         self.notebook.set_current_page(self.notebook.page_num(row.document))
 
-    def _document_label(self, tab: DocumentTab, *, in_sidebar: bool) -> Gtk.Box:
+    def _document_label(self, tab: DocumentTab) -> Gtk.Box:
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        if in_sidebar:
-            icon = Gtk.Image.new_from_icon_name("text-x-generic-symbolic", Gtk.IconSize.MENU)
-            box.pack_start(icon, False, False, 0)
         title = Gtk.Label(xalign=0)
         title.set_ellipsize(Pango.EllipsizeMode.END)
         title.set_max_width_chars(26)
@@ -748,6 +703,7 @@ class MarkdownViewerApp(Gtk.Application):
         close.get_style_context().add_class("document-close")
         close.set_relief(Gtk.ReliefStyle.NONE)
         close.set_tooltip_text("Close document (Ctrl+W)")
+        close.get_accessible().set_name("Close document")
         close.set_focus_on_click(False)
         close.connect("clicked", lambda _button: self.close_tab(tab))
         box.pack_end(close, False, False, 0)
@@ -757,11 +713,11 @@ class MarkdownViewerApp(Gtk.Application):
 
     def _add_tab(self, tab: DocumentTab) -> DocumentTab:
         assert self.notebook is not None and self.sidebar is not None
-        label_box = self._document_label(tab, in_sidebar=False)
+        label_box = self._document_label(tab)
         page_idx = self.notebook.append_page(tab, label_box)
         row = Gtk.ListBoxRow()
         row.document = tab
-        row.add(self._document_label(tab, in_sidebar=True))
+        row.add(self._document_label(tab))
         self._document_rows[tab] = row
         self.sidebar.documents.add(row)
         row.show_all()
@@ -783,10 +739,17 @@ class MarkdownViewerApp(Gtk.Application):
             self.notebook.set_show_tabs(use_strip and self.notebook.get_n_pages() > 1)
 
     def _update_tab_label(self, tab: DocumentTab) -> None:
-        for title, dot in self._tab_labels.get(tab, ()):
-            title.set_text(tab.display_name)
-            title.set_tooltip_text(tab.current_file or tab.display_name)
+        for label, dot in self._tab_labels.get(tab, ()):
+            label.set_text(tab.display_name)
+            label.set_tooltip_text(tab.current_file or tab.display_name)
             dot.set_visible(tab.dirty)
+        row = self._document_rows.get(tab)
+        if row is not None:
+            row.get_accessible().set_name(tab.display_name)
+            description = [tab.current_file] if tab.current_file else []
+            if tab.dirty:
+                description.append("Unsaved changes")
+            row.get_accessible().set_description("\n".join(description))
 
     def open_file(
         self,
@@ -863,7 +826,6 @@ class MarkdownViewerApp(Gtk.Application):
             on_cursor_changed=self._on_tab_cursor_changed,
             on_open_file_request=self._on_tab_open_file_request,
             on_always_allow_remote=self._on_always_allow_remote,
-            on_save_as_request=self._on_tab_save_as_request,
             on_comment_added=self._on_tab_comment_added,
             on_status_message=self.show_status_toast,
             on_confirm_leave=self._confirm_leave_tab,
@@ -1005,8 +967,15 @@ class MarkdownViewerApp(Gtk.Application):
     def _sync_chrome_visibility(self) -> None:
         tab = self.get_active_tab()
         has_tab = tab is not None
+        editing_controls = has_tab and not self.quick_mode and not tab.readonly
+        show_sidebar = has_tab and not self.quick_mode and self.config.sidebar_visible
         self._update_notebook_tab_bar()
-        self._search_btn.set_sensitive(has_tab)
+        self._open_btn.set_visible(has_tab)
+        self._search_btn.set_visible(has_tab)
+        self._sidebar_btn.set_visible(has_tab and not self.quick_mode)
+        self._save_btn.set_visible(editing_controls)
+        self._mode_selector.set_visible(editing_controls and not tab.diff_active)
+        self._watch_btn.set_visible(has_tab and not self.quick_mode and bool(tab.current_file))
         self._agent_btn.set_sensitive(has_tab and not self.quick_mode)
         self._menu_save_as.set_sensitive(has_tab and not tab.readonly)
         self._menu_print.set_sensitive(has_tab)
@@ -1014,68 +983,36 @@ class MarkdownViewerApp(Gtk.Application):
         self._menu_add_comment.set_sensitive(has_tab and not tab.diff_active)
         self._menu_export_reviews.set_sensitive(has_tab and len(tab.review_session) > 0)
         self._menu_status_bar_btn.set_sensitive(not self.quick_mode)
-
-        if self.quick_mode:
-            self._sidebar_btn.hide()
-            self._save_btn.hide()
-            self._mode_switcher.hide()
-            self._watch_btn.hide()
-            self._statusbar.hide()
-            if self.sidebar is not None:
-                self.sidebar.hide()
-            return
-
-        self._sidebar_btn.show_all()
-        self._sidebar_btn.show()
-        self._sidebar_btn.set_sensitive(has_tab)
-
-        if has_tab:
-            self._watch_btn.show_all()
-            self._watch_btn.show()
-            if tab.readonly:
-                self._save_btn.hide()
-                self._mode_switcher.hide()
-            else:
-                self._save_btn.show_all()
-                self._save_btn.show()
-                self._mode_switcher.show_all()
-                self._mode_switcher.show()
-        else:
-            self._save_btn.hide()
-            self._mode_switcher.hide()
-            self._watch_btn.hide()
-
         if self.sidebar is not None:
-            if has_tab and self.config.sidebar_visible:
-                self.sidebar.show_all()
-                self.sidebar.show()
-            else:
-                self.sidebar.hide()
+            self.sidebar.set_visible(show_sidebar)
+        self._sync_statusbar_visibility()
 
-        if has_tab and self.config.status_bar_visible:
-            self._statusbar.show_all()
-            self._statusbar.show()
-        else:
-            self._statusbar.hide()
+    def _sync_statusbar_visibility(self) -> None:
+        show_controls = (
+            not self.quick_mode and self.config.status_bar_visible
+            and self.get_active_tab() is not None
+        )
+        self._zoom_controls.set_visible(show_controls)
+        self._cursor_lbl.set_visible(show_controls and bool(self._cursor_lbl.get_text()))
+        self._statusbar.set_visible(show_controls or bool(self._toast_lbl.get_text()))
 
     def _sync_cursor_label(self, tab: DocumentTab | None) -> None:
         if tab is not None and tab.view_mode in ("edit", "split") and not tab.diff_active:
             self._cursor_lbl.set_text(f"Ln {tab.cursor_line}, Col {tab.cursor_col}")
-            self._cursor_lbl.show()
         else:
             self._cursor_lbl.set_text("")
+        self._sync_statusbar_visibility()
 
     def _sync_ui_for_active_tab(self) -> None:
         tab = self.get_active_tab()
         self._suppress_ui_signals = True
         try:
             if tab is None:
-                self._headerbar.set_title("Markveil")
-                self._location.set_text("")
-                self._cursor_lbl.set_text("")
-                self._stats_lbl.set_text("")
-                self._watch_badge.hide()
-                self._readonly_badge.hide()
+                self.window.set_title("Markveil")
+                self._location.set_text("Markveil")
+                self._location.set_tooltip_text(None)
+                self._location.get_accessible().set_description("")
+                self._sync_cursor_label(None)
                 self._save_btn.get_style_context().remove_class("suggested-action")
                 self._watch_btn.set_active(False)
                 if self.sidebar is not None:
@@ -1086,68 +1023,30 @@ class MarkdownViewerApp(Gtk.Application):
                     )
                 return
 
-            # HeaderBar title & subtitle
-            dirty_prefix = "• " if tab.dirty else ""
-            self._headerbar.set_title(f"{dirty_prefix}{tab.display_name}")
-
-            location = tab.display_name
-            if tab.diff_active:
-                location = f"Diff  /  {location}"
-            elif tab.current_file:
-                parent = Path(tab.current_file).parent.name
-                if parent:
-                    location = f"{parent}  /  {location}"
-            self._location.set_text(location)
-            self._location.set_tooltip_text(tab.current_file or tab.display_name)
+            title = f"{tab.display_name} (read-only)" if tab.readonly else tab.display_name
+            window_title = f"{title} (unsaved)" if tab.dirty else title
+            self.window.set_title(f"{window_title} — Markveil")
+            self._location.set_text(title)
+            self._location.set_tooltip_text(tab.current_file)
+            self._location.get_accessible().set_description("Unsaved changes" if tab.dirty else "")
             row = self._document_rows.get(tab)
             if row is not None:
                 self.sidebar.documents.select_row(row)
 
             # Save button emphasis
             save_ctx = self._save_btn.get_style_context()
+            self._save_btn.set_tooltip_text(
+                "Save unsaved changes (Ctrl+S)" if tab.dirty else "Save (Ctrl+S)"
+            )
             if tab.dirty and not tab.readonly:
                 save_ctx.add_class("suggested-action")
             else:
                 save_ctx.remove_class("suggested-action")
 
-            # Mode switcher
-            if self._mode_dummy_stack.get_visible_child_name() != tab.view_mode:
-                self._mode_dummy_stack.set_visible_child_name(tab.view_mode)
+            self._mode_selector.set_active_id(tab.view_mode)
 
-            # Watch button
-            watch_label = "Watch"
-            if tab.watch_enabled:
-                watch_label = "Paused" if tab.watch_paused else "● Watching"
-            self._watch_btn.set_label(watch_label)
             self._watch_btn.set_active(tab.watch_enabled)
-            self._watch_btn.set_sensitive(bool(tab.current_file))
-
-            # StatusBar metrics
             self._sync_cursor_label(tab)
-
-            report = tab.context_report
-            if report is not None:
-                mins = f"{report.reading_minutes} min" if report.reading_minutes else "<1 min"
-                self._stats_lbl.set_text(
-                    f"{report.words:,} words · ~{report.est_tokens:,} est. tokens · {mins}"
-                )
-            else:
-                self._stats_lbl.set_text("")
-
-            if tab.watch_enabled:
-                self._watch_badge.set_text(f"Revision {max(1, tab.revision_count)}")
-                if tab.watch_paused:
-                    self._watch_badge.get_style_context().remove_class("active")
-                else:
-                    self._watch_badge.get_style_context().add_class("active")
-                self._watch_badge.show()
-            else:
-                self._watch_badge.hide()
-
-            if tab.readonly:
-                self._readonly_badge.show()
-            else:
-                self._readonly_badge.hide()
 
             # Sidebar updates
             if self.sidebar is not None:
@@ -1167,6 +1066,8 @@ class MarkdownViewerApp(Gtk.Application):
         if not hasattr(self, "_toast_lbl"):
             return
         self._toast_lbl.set_text(message)
+        self._toast_lbl.set_tooltip_text(message)
+        self._sync_statusbar_visibility()
         if self._status_toast_timer:
             GLib.source_remove(self._status_toast_timer)
         self._status_toast_timer = GLib.timeout_add(3000, self._clear_status_toast)
@@ -1175,6 +1076,8 @@ class MarkdownViewerApp(Gtk.Application):
         self._status_toast_timer = 0
         if hasattr(self, "_toast_lbl"):
             self._toast_lbl.set_text("")
+            self._toast_lbl.set_tooltip_text(None)
+            self._sync_statusbar_visibility()
         return False
 
     # ------------------------------------------------------------------
@@ -1531,14 +1434,12 @@ class MarkdownViewerApp(Gtk.Application):
         self._sync_chrome_visibility()
         self._schedule_config_save()
 
-    def _on_mode_switcher_changed(self, stack: Gtk.Stack, _pspec: object) -> None:
+    def _on_mode_changed(self, selector: Gtk.ComboBoxText) -> None:
         if self._suppress_ui_signals:
             return
-        mode = stack.get_visible_child_name()
+        mode = selector.get_active_id()
         tab = self.get_active_tab()
-        if tab is not None and mode in ("preview", "split", "edit"):
-            if tab.diff_active:
-                tab.hide_diff_overlay()
+        if tab is not None and mode is not None:
             tab.set_view_mode(mode)
 
     def _on_watch_btn_toggled(self, btn: Gtk.ToggleButton) -> None:
@@ -1582,9 +1483,6 @@ class MarkdownViewerApp(Gtk.Application):
     def _on_always_allow_remote(self) -> None:
         self.config.allow_remote_images = True
         self._schedule_config_save()
-
-    def _on_tab_save_as_request(self, tab: DocumentTab) -> None:
-        self._save_tab_as(tab)
 
     def _on_tab_comment_added(self, _tab: DocumentTab) -> None:
         if not self.quick_mode and self.sidebar is not None:

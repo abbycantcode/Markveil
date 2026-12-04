@@ -25,7 +25,7 @@ for _gtksource_ver in ("300", "3.0", "4"):
 else:
     gi.require_version("GtkSource", "3.0")
 
-from gi.repository import Gdk, Gio, GLib, Gtk, GtkSource, WebKit2  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, GtkSource, Pango, WebKit2  # noqa: E402
 
 from mdviewer.agentic_env import classify_agentic_file, sync_live_metadata  # noqa: E402
 from mdviewer.clipboard import (  # noqa: E402
@@ -61,6 +61,7 @@ from mdviewer.review_comments import (  # noqa: E402
 _MAX_REVISIONS = 25
 _WATCH_DEBOUNCE_MS = 150
 _SPLIT_DEBOUNCE_MS = 180
+_PREVIEW_MATCH_LIMIT = 1000
 
 _LINE_ANCHOR_RE = re.compile(r"^L(\d+)(?:-L?(\d+))?$", re.IGNORECASE)
 
@@ -130,7 +131,6 @@ class DocumentTab(Gtk.Box):
         on_cursor_changed: Callable[[DocumentTab], None] | None = None,
         on_open_file_request: Callable[[str, bool, str | None], None] | None = None,
         on_always_allow_remote: Callable[[], None] | None = None,
-        on_save_as_request: Callable[[DocumentTab], None] | None = None,
         on_comment_added: Callable[[DocumentTab], None] | None = None,
         on_status_message: Callable[[str], None] | None = None,
         on_confirm_leave: Callable[[DocumentTab], bool] | None = None,
@@ -211,7 +211,6 @@ class DocumentTab(Gtk.Box):
         self._on_cursor_changed = on_cursor_changed
         self._on_open_file_request = on_open_file_request
         self._on_always_allow_remote = on_always_allow_remote
-        self._on_save_as_request = on_save_as_request
         self._on_comment_added = on_comment_added
         self._on_status_message = on_status_message
         self._on_confirm_leave = on_confirm_leave
@@ -270,17 +269,16 @@ class DocumentTab(Gtk.Box):
         # 1. Conflict InfoBar (dirty + file changed externally)
         self._conflict_infobar = Gtk.InfoBar()
         self._conflict_infobar.set_message_type(Gtk.MessageType.WARNING)
-        self._conflict_label = Gtk.Label(
-            label="This file changed on disk while you have unsaved edits."
-        )
+        self._conflict_label = Gtk.Label(label="The file changed on disk while you were editing.")
         self._conflict_label.set_xalign(0.0)
         self._conflict_label.set_line_wrap(True)
+        self._conflict_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self._conflict_infobar.get_content_area().pack_start(
             self._conflict_label, True, True, 0
         )
-        self._conflict_infobar.add_button("Reload from Disk", 1)
-        self._conflict_infobar.add_button("View Diff", 2)
-        self._conflict_infobar.add_button("Keep My Edits", 3)
+        self._conflict_infobar.add_button("Reload", 1).set_tooltip_text("Reload from disk")
+        self._conflict_infobar.add_button("Diff", 2).set_tooltip_text("Compare with the file on disk")
+        self._conflict_infobar.add_button("Keep edits", 3)
         self._conflict_infobar.connect("response", self._on_conflict_response)
         self._conflict_infobar.show_all()
         self._conflict_infobar.set_no_show_all(True)
@@ -293,11 +291,13 @@ class DocumentTab(Gtk.Box):
         self._remote_img_infobar.set_show_close_button(True)
         self._remote_img_label = Gtk.Label(label="Remote images blocked for privacy.")
         self._remote_img_label.set_xalign(0.0)
+        self._remote_img_label.set_line_wrap(True)
+        self._remote_img_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self._remote_img_infobar.get_content_area().pack_start(
             self._remote_img_label, True, True, 0
         )
-        self._remote_img_infobar.add_button("Load Remote Images", 1)
-        self._remote_img_infobar.add_button("Always Allow", 2)
+        self._remote_img_infobar.add_button("Load images", 1)
+        self._remote_img_infobar.add_button("Always allow", 2)
         self._remote_img_infobar.connect("response", self._on_remote_img_response)
         self._remote_img_infobar.show_all()
         self._remote_img_infobar.set_no_show_all(True)
@@ -311,6 +311,7 @@ class DocumentTab(Gtk.Box):
         self._notice_label = Gtk.Label(label="")
         self._notice_label.set_xalign(0.0)
         self._notice_label.set_line_wrap(True)
+        self._notice_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self._notice_infobar.get_content_area().pack_start(
             self._notice_label, True, True, 0
         )
@@ -325,24 +326,17 @@ class DocumentTab(Gtk.Box):
         self._clipboard_bar.get_style_context().add_class("search-bar")
 
         self._clipboard_status_lbl = Gtk.Label(
-            label="Clipboard Studio · Converted from HTML"
-            if was_html
-            else "Clipboard Studio · Plain text"
+            label="From HTML" if was_html else "Plain text",
+            xalign=0, ellipsize=Pango.EllipsizeMode.END,
         )
-        self._clipboard_status_lbl.set_xalign(0.0)
         self._clipboard_status_lbl.get_style_context().add_class("muted-label")
         self._clipboard_bar.pack_start(self._clipboard_status_lbl, True, True, 0)
 
-        refresh_btn = Gtk.Button(label="Refresh")
-        refresh_btn.set_tooltip_text("Read current system clipboard")
-        refresh_btn.connect("clicked", lambda _b: self.paste_from_clipboard(True))
-        self._clipboard_bar.pack_start(refresh_btn, False, False, 0)
+        paste_btn = Gtk.Button(label="Paste", tooltip_text="Paste and convert HTML to Markdown if available")
+        paste_btn.connect("clicked", lambda _b: self.paste_from_clipboard(True))
+        self._clipboard_bar.pack_start(paste_btn, False, False, 0)
 
-        paste_html_btn = Gtk.Button(label="Paste HTML→MD")
-        paste_html_btn.connect("clicked", lambda _b: self.paste_from_clipboard(True))
-        self._clipboard_bar.pack_start(paste_html_btn, False, False, 0)
-
-        paste_plain_btn = Gtk.Button(label="Paste Plain")
+        paste_plain_btn = Gtk.Button(label="Paste text", tooltip_text="Paste as plain text")
         paste_plain_btn.connect("clicked", lambda _b: self.paste_from_clipboard(False))
         self._clipboard_bar.pack_start(paste_plain_btn, False, False, 0)
 
@@ -354,14 +348,9 @@ class DocumentTab(Gtk.Box):
         )
         self._clipboard_bar.pack_start(self._clip_history_btn, False, False, 0)
 
-        copy_md_btn = Gtk.Button(label="Copy Markdown")
+        copy_md_btn = Gtk.Button(label="Copy", tooltip_text="Copy Markdown")
         copy_md_btn.connect("clicked", self._on_copy_markdown_clicked)
         self._clipboard_bar.pack_start(copy_md_btn, False, False, 0)
-
-        save_as_btn = Gtk.Button(label="Save As…")
-        save_as_btn.get_style_context().add_class("suggested-action")
-        save_as_btn.connect("clicked", self._on_clipboard_save_as)
-        self._clipboard_bar.pack_start(save_as_btn, False, False, 0)
 
         self._clipboard_bar.show_all()
         self._clipboard_bar.set_no_show_all(True)
@@ -370,26 +359,25 @@ class DocumentTab(Gtk.Box):
         self.pack_start(self._clipboard_bar, False, False, 0)
 
     def _build_watch_bar(self) -> None:
-        self._watch_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._watch_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._watch_bar.get_style_context().add_class("search-bar")
 
-        self._watch_info_lbl = Gtk.Label(label="● Watching · Rev 1")
-        self._watch_info_lbl.get_style_context().add_class("watch-badge")
-        self._watch_info_lbl.get_style_context().add_class("active")
-        self._watch_bar.pack_start(self._watch_info_lbl, False, False, 0)
+        self._watch_info_lbl = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self._watch_bar.pack_start(self._watch_info_lbl, True, True, 0)
 
-        self._watch_pause_btn = Gtk.ToggleButton(label="Pause")
-        self._watch_pause_btn.connect("toggled", self._on_watch_pause_toggled)
+        self._watch_pause_btn = Gtk.Button(label="Pause")
+        self._watch_pause_btn.connect("clicked", self._on_watch_pause_clicked)
         self._watch_bar.pack_start(self._watch_pause_btn, False, False, 0)
 
-        self._watch_follow_btn = Gtk.ToggleButton(label="Follow changes")
+        self._watch_follow_btn = Gtk.CheckButton(label="Follow")
         self._watch_follow_btn.set_tooltip_text(
             "Automatically scroll to newly changed blocks on reload"
         )
         self._watch_follow_btn.connect("toggled", self._on_watch_follow_toggled)
         self._watch_bar.pack_start(self._watch_follow_btn, False, False, 0)
 
-        self._watch_diff_btn = Gtk.Button(label="Diff Last Revision")
+        self._watch_diff_btn = Gtk.Button(label="Last diff")
+        self._watch_diff_btn.set_tooltip_text("Compare with the previous revision")
         self._watch_diff_btn.set_sensitive(False)
         self._watch_diff_btn.connect("clicked", lambda _b: self.show_last_revision_diff())
         self._watch_bar.pack_end(self._watch_diff_btn, False, False, 0)
@@ -403,28 +391,21 @@ class DocumentTab(Gtk.Box):
         self._diff_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._diff_bar.get_style_context().add_class("search-bar")
 
-        self._diff_summary_lbl = Gtk.Label(label="Diff View")
-        self._diff_summary_lbl.set_xalign(0.0)
-        self._diff_bar.pack_start(self._diff_summary_lbl, True, True, 0)
-
-        mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        mode_box.get_style_context().add_class("linked")
+        self._diff_layout = Gtk.Box(spacing=4)
+        self._diff_layout.get_style_context().add_class("diff-layout")
 
         self._diff_unified_btn = Gtk.RadioButton.new_with_label(None, "Unified")
-        self._diff_unified_btn.set_mode(False)
         self._diff_unified_btn.connect("toggled", self._on_diff_layout_toggled, "unified")
-        mode_box.pack_start(self._diff_unified_btn, False, False, 0)
+        self._diff_layout.pack_start(self._diff_unified_btn, False, False, 0)
 
         self._diff_split_btn = Gtk.RadioButton.new_with_label_from_widget(
-            self._diff_unified_btn, "Side-by-Side"
+            self._diff_unified_btn, "Side by side"
         )
-        self._diff_split_btn.set_mode(False)
         self._diff_split_btn.connect("toggled", self._on_diff_layout_toggled, "split")
-        mode_box.pack_start(self._diff_split_btn, False, False, 0)
-        self._diff_bar.pack_start(mode_box, False, False, 0)
+        self._diff_layout.pack_start(self._diff_split_btn, False, False, 0)
+        self._diff_bar.pack_start(self._diff_layout, False, False, 0)
 
-        back_btn = Gtk.Button(label="Back to Document")
-        back_btn.get_style_context().add_class("suggested-action")
+        back_btn = Gtk.Button(label="Close diff")
         back_btn.connect("clicked", lambda _b: self.hide_diff_overlay())
         self._diff_bar.pack_end(back_btn, False, False, 0)
 
@@ -435,41 +416,49 @@ class DocumentTab(Gtk.Box):
 
     def _build_search_bar(self) -> None:
         self._search_revealer = Gtk.Revealer()
-        self._search_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self._search_revealer.set_transition_type(Gtk.RevealerTransitionType.NONE)
         self._search_revealer.set_reveal_child(False)
 
         container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         container.get_style_context().add_class("search-bar")
 
         # Row 1: Find
-        find_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        find_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._search_entry = Gtk.Entry()
-        self._search_entry.set_placeholder_text("Find in document…")
-        self._search_entry.set_width_chars(28)
+        self._search_entry.set_placeholder_text("Find…")
+        self._search_entry.set_width_chars(8)
+        self._search_entry.set_size_request(100, -1)
+        self._search_entry.get_accessible().set_name("Find in document")
         self._search_entry.connect("changed", self._on_search_changed)
         self._search_entry.connect("activate", lambda _e: self.search_next())
         self._search_entry.connect("key-press-event", self._on_search_key_press)
         find_row.pack_start(self._search_entry, True, True, 0)
 
-        self._search_match_label = Gtk.Label(label="")
+        self._search_match_label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END)
         self._search_match_label.get_style_context().add_class("search-match-label")
         find_row.pack_start(self._search_match_label, False, False, 0)
 
-        prev_btn = Gtk.Button(label="Prev")
+        prev_btn = Gtk.Button.new_from_icon_name("go-up-symbolic", Gtk.IconSize.MENU)
+        prev_btn.set_tooltip_text("Previous match")
+        prev_btn.get_accessible().set_name("Previous match")
         prev_btn.connect("clicked", lambda _b: self.search_prev())
         find_row.pack_start(prev_btn, False, False, 0)
 
-        next_btn = Gtk.Button(label="Next")
+        next_btn = Gtk.Button.new_from_icon_name("go-down-symbolic", Gtk.IconSize.MENU)
+        next_btn.set_tooltip_text("Next match")
+        next_btn.get_accessible().set_name("Next match")
         next_btn.connect("clicked", lambda _b: self.search_next())
         find_row.pack_start(next_btn, False, False, 0)
 
         self._case_btn = Gtk.ToggleButton(label="Aa")
         self._case_btn.set_tooltip_text("Case-sensitive search")
+        self._case_btn.get_accessible().set_name("Match case")
         self._case_btn.connect("toggled", self._on_search_changed)
         find_row.pack_start(self._case_btn, False, False, 0)
 
-        close_btn = Gtk.Button(label="×")
+        close_btn = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
         close_btn.set_tooltip_text("Close search (Esc)")
+        close_btn.get_accessible().set_name("Close search")
         close_btn.connect("clicked", lambda _b: self.close_search())
         find_row.pack_end(close_btn, False, False, 0)
 
@@ -480,7 +469,8 @@ class DocumentTab(Gtk.Box):
 
         self._replace_entry = Gtk.Entry()
         self._replace_entry.set_placeholder_text("Replace with…")
-        self._replace_entry.set_width_chars(28)
+        self._replace_entry.set_width_chars(8)
+        self._replace_entry.get_accessible().set_name("Replace with")
         self._replace_entry.connect("activate", lambda _e: self.replace_current())
         self._replace_entry.connect("key-press-event", self._on_search_key_press)
         self._replace_row.pack_start(self._replace_entry, True, True, 0)
@@ -566,12 +556,10 @@ class DocumentTab(Gtk.Box):
 
         self.webview.connect("decide-policy", self._on_decide_policy)
         self.webview.connect("context-menu", self._on_webview_context_menu)
+        self.webview.connect("load-changed", self._on_preview_load_changed)
 
         self._find_controller = self.webview.get_find_controller()
         self._find_controller.connect("counted-matches", self._on_webkit_counted_matches)
-        self._find_controller.connect(
-            "failed-to-find-text", self._on_webkit_failed_to_find
-        )
 
         self._preview_scrolled = Gtk.ScrolledWindow()
         self._preview_scrolled.get_style_context().add_class("preview-scrolled")
@@ -1162,6 +1150,8 @@ class DocumentTab(Gtk.Box):
         msg_type = payload.get("type")
 
         if msg_type == "scroll-update":
+            if self.diff_active:
+                return
             try:
                 self.scroll_ratio = max(0.0, min(1.0, float(payload.get("ratio", 0.0))))
             except (TypeError, ValueError):
@@ -1616,11 +1606,9 @@ class DocumentTab(Gtk.Box):
         if self.watch_enabled:
             self.watch_paused = False
             self.pending_updates = 0
-            self._watch_pause_btn.set_active(False)
             self._restart_file_monitor()
             self._update_watch_bar()
-            self._watch_bar.show_all()
-            self._watch_bar.show()
+            self._watch_bar.set_visible(self.watch_enabled)
         else:
             self._stop_file_monitor()
             self.pending_updates = 0
@@ -1708,25 +1696,25 @@ class DocumentTab(Gtk.Box):
     def _update_watch_bar(self) -> None:
         rev_num = max(1, self.revision_count)
         if self.watch_paused:
-            suffix = f" ({self.pending_updates} pending)" if self.pending_updates else ""
-            self._watch_info_lbl.set_text(f"⏸ Paused · Rev {rev_num}{suffix}")
-            self._watch_info_lbl.get_style_context().remove_class("active")
-            self._watch_pause_btn.set_label(
-                f"Resume ({self.pending_updates})" if self.pending_updates else "Resume"
-            )
+            status = f"{self.pending_updates} pending" if self.pending_updates else "Paused"
+            detail = f"Paused at revision {rev_num}"
+            self._watch_pause_btn.set_label("Resume")
         else:
-            self._watch_info_lbl.set_text(f"● Watching · Rev {rev_num}")
-            self._watch_info_lbl.get_style_context().add_class("active")
+            status = f"Revision {rev_num}"
+            detail = f"Watching revision {rev_num}"
             self._watch_pause_btn.set_label("Pause")
+        self._watch_info_lbl.set_text(status)
+        self._watch_info_lbl.set_tooltip_text(detail)
         self._watch_diff_btn.set_sensitive(len(self.revisions) >= 2)
 
-    def _on_watch_pause_toggled(self, btn: Gtk.ToggleButton) -> None:
-        self.watch_paused = btn.get_active()
+    def _on_watch_pause_clicked(self, _btn: Gtk.Button) -> None:
+        self.watch_paused = not self.watch_paused
         if not self.watch_paused and self.pending_updates > 0:
-            self.reload_from_disk(highlight_changes=True)
-        else:
-            self._update_watch_bar()
-            self._notify_state_changed()
+            self.pending_updates = 0
+            if not self._watch_debounce_id:
+                self._handle_watch_debounced()
+        self._update_watch_bar()
+        self._notify_state_changed()
 
     def _on_watch_follow_toggled(self, btn: Gtk.ToggleButton) -> None:
         self.follow_new_content = btn.get_active()
@@ -1751,17 +1739,12 @@ class DocumentTab(Gtk.Box):
         self._diff_mode = mode if mode in ("unified", "split") else "unified"
         self._diff_regen_fn = regenerate_fn
 
-        self._diff_summary_lbl.set_text(
-            f"{report.old_label} → {report.new_label}   (+{report.additions} / -{report.deletions})"
-        )
         if self._diff_mode == "split":
             self._diff_split_btn.set_active(True)
         else:
             self._diff_unified_btn.set_active(True)
-        self._diff_unified_btn.set_sensitive(regenerate_fn is not None)
-        self._diff_split_btn.set_sensitive(regenerate_fn is not None)
-
         self._diff_bar.show_all()
+        self._diff_layout.set_visible(regenerate_fn is not None)
         self._diff_bar.show()
         self._source_scrolled.hide()
         self._preview_scrolled.show_all()
@@ -1776,8 +1759,9 @@ class DocumentTab(Gtk.Box):
             body_html_override=report.html,
             vim_enabled=self.vim_enabled,
         )
-        self._expected_base_uri = "about:blank"
-        self.webview.load_html(result.html, "about:blank")
+        base = self._base_uri()
+        self._expected_base_uri = base
+        self.webview.load_html(result.html, base)
         self._notify_state_changed()
 
     def show_last_revision_diff(self, mode: str = "unified") -> None:
@@ -1808,7 +1792,8 @@ class DocumentTab(Gtk.Box):
         self.diff_active = False
         self._diff_regen_fn = None
         self._diff_bar.hide()
-        self.set_view_mode(self.view_mode, rerender=True)
+        self.set_view_mode(self.view_mode, rerender=False, notify=False)
+        self.render_preview(initial_scroll_ratio=self.scroll_ratio)
 
     def _on_diff_layout_toggled(self, btn: Gtk.ToggleButton, mode: str) -> None:
         if not btn.get_active() or not self.diff_active:
@@ -1841,9 +1826,9 @@ class DocumentTab(Gtk.Box):
         """Focus the editor when the clipboard is empty."""
         if not self.readonly and self.view_mode == "preview":
             self.set_view_mode("edit", rerender=False)
-        self._clipboard_status_lbl.set_text("Clipboard Studio · Empty")
+        self._clipboard_status_lbl.set_text("")
         self.show_notice(
-            "Clipboard is empty — paste here or copy text and click Refresh.",
+            "Clipboard is empty. Copy something, then choose Paste.",
             Gtk.MessageType.INFO,
         )
 
@@ -1865,11 +1850,7 @@ class DocumentTab(Gtk.Box):
         self._set_buffer_text(text, mark_clean=not mark_dirty)
         self.dirty = bool(mark_dirty)
         self._record_revision(text)
-        self._clipboard_status_lbl.set_text(
-            "Clipboard Studio · Converted from HTML"
-            if was_html
-            else "Clipboard Studio · Plain text"
-        )
+        self._clipboard_status_lbl.set_text("From HTML" if was_html else "Plain text")
         self.render_preview(initial_scroll_ratio=0.0)
         self._notify_state_changed()
 
@@ -1930,10 +1911,6 @@ class DocumentTab(Gtk.Box):
                 else "Failed to copy Markdown to clipboard"
             )
 
-    def _on_clipboard_save_as(self, _btn: Gtk.Button) -> None:
-        if self._on_save_as_request:
-            self._on_save_as_request(self)
-
     # ------------------------------------------------------------------
     # Inline Search & Replace
     # ------------------------------------------------------------------
@@ -1952,6 +1929,8 @@ class DocumentTab(Gtk.Box):
     def close_search(self) -> None:
         self._search_revealer.set_reveal_child(False)
         self._search_match_label.set_text("")
+        self._search_match_label.set_tooltip_text(None)
+        self._search_match_label.get_accessible().set_name("")
         self._find_controller.search_finish()
         self._search_settings.set_search_text(None)
         if self.view_mode == "edit":
@@ -1975,22 +1954,36 @@ class DocumentTab(Gtk.Box):
         query = self._search_entry.get_text()
         case_sensitive = self._case_btn.get_active()
 
+        self._search_match_label.set_text("")
+        self._search_match_label.set_tooltip_text(None)
+        self._search_match_label.get_accessible().set_name("")
         if not query:
-            self._search_match_label.set_text("")
             self._find_controller.search_finish()
             self._search_settings.set_search_text(None)
             return
 
         if self.view_mode == "preview" or self.diff_active:
+            if self.webview.is_loading():
+                return
             opts = WebKit2.FindOptions.WRAP_AROUND
             if not case_sensitive:
                 opts |= WebKit2.FindOptions.CASE_INSENSITIVE
-            self._find_controller.search(query, opts, 1000)
-            self._find_controller.count_matches(query, opts, 1000)
+            self._find_controller.search(query, opts, _PREVIEW_MATCH_LIMIT)
+            self._find_controller.count_matches(query, opts, _PREVIEW_MATCH_LIMIT)
         else:
             self._search_settings.set_case_sensitive(case_sensitive)
             self._search_settings.set_search_text(query)
             self._search_source(forward=True, from_start_of_selection=True)
+
+    def _on_preview_load_changed(
+        self, _webview: WebKit2.WebView, event: WebKit2.LoadEvent
+    ) -> None:
+        if (
+            event == WebKit2.LoadEvent.FINISHED
+            and self.is_search_open()
+            and (self.view_mode == "preview" or self.diff_active)
+        ):
+            self._run_search_query()
 
     def search_next(self) -> None:
         query = self._search_entry.get_text()
@@ -2061,30 +2054,33 @@ class DocumentTab(Gtk.Box):
     def _on_webkit_counted_matches(
         self, _controller: WebKit2.FindController, count: int
     ) -> None:
-        if count == 0:
-            self._search_match_label.set_text("No matches")
-        elif count == 1:
-            self._search_match_label.set_text("1 match")
-        else:
-            self._search_match_label.set_text(f"{count} matches")
-
-    def _on_webkit_failed_to_find(self, _controller: WebKit2.FindController) -> None:
-        self._search_match_label.set_text("No matches")
+        if (
+            self.is_search_open()
+            and self._search_entry.get_text()
+            and (self.view_mode == "preview" or self.diff_active)
+        ):
+            self._set_search_match_count(count, limit=_PREVIEW_MATCH_LIMIT)
 
     def _on_source_search_count_changed(
         self, ctx: GtkSource.SearchContext, _pspec: object
     ) -> None:
-        if self.view_mode == "preview":
+        if self.view_mode == "preview" or self.diff_active or not self.is_search_open():
             return
         count = ctx.get_occurrences_count()
-        if count < 0:
-            return
+        if count >= 0:
+            self._set_search_match_count(count)
+
+    def _set_search_match_count(self, count: int, *, limit: int | None = None) -> None:
+        value = f"{limit:,}+" if limit is not None and count > limit else f"{count:,}"
         if count == 0:
-            self._search_match_label.set_text("No matches")
+            description = "No matches"
         elif count == 1:
-            self._search_match_label.set_text("1 match")
+            description = "1 match"
         else:
-            self._search_match_label.set_text(f"{count} matches")
+            description = f"{value} matches"
+        self._search_match_label.set_text(value)
+        self._search_match_label.set_tooltip_text(description)
+        self._search_match_label.get_accessible().set_name(description)
 
     # ------------------------------------------------------------------
     # Print & Cleanup

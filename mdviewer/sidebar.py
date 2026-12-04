@@ -88,10 +88,6 @@ class DocumentSidebar(Gtk.Box):
         files.add(self.documents)
         self.pack_start(files, False, False, 0)
 
-        # Header with 4-tab StackSwitcher
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        header.get_style_context().add_class("sidebar-header")
-
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
         self.stack.connect("notify::visible-child-name", self._handle_stack_changed)
@@ -99,9 +95,8 @@ class DocumentSidebar(Gtk.Box):
         self.switcher = Gtk.StackSwitcher()
         self.switcher.set_stack(self.stack)
         self.switcher.set_homogeneous(False)
-        self.switcher.set_hexpand(True)
-        header.pack_start(self.switcher, True, True, 0)
-        self.pack_start(header, False, False, 0)
+        self.switcher.get_style_context().add_class("sidebar-tabs")
+        self.pack_start(self.switcher, False, False, 0)
 
         # Build the 4 tabs
         self._build_outline_tab()
@@ -110,57 +105,37 @@ class DocumentSidebar(Gtk.Box):
         self.env_browser = AgenticEnvBrowser(
             on_open_agentic_file, project_root=project_root, compact=True
         )
-        self.stack.add_titled(self.env_browser, "env", "Agent environments")
-        self.stack.child_set_property(self.env_browser, "icon-name", "emblem-system-symbolic")
+        self.stack.add_titled(self.env_browser, "env", "Agents")
 
         self.pack_start(self.stack, True, True, 0)
-        self._folder = Gtk.Box(spacing=7)
-        self._folder.get_style_context().add_class("workspace-location")
-        self._folder.pack_start(
-            Gtk.Image.new_from_icon_name("folder-symbolic", Gtk.IconSize.MENU), False, False, 0
-        )
-        self._folder_name = Gtk.Label(xalign=0)
-        self._folder_name.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        self._folder.pack_start(self._folder_name, True, True, 0)
-        self._folder.show_all()
-        self._folder.set_no_show_all(True)
-        self.pack_end(self._folder, False, False, 0)
-        for button, name in zip(
-            self.switcher.get_children(),
-            ("Outline", "Context", "Comments", "Agent environments"),
-        ):
-            button.set_tooltip_text(name)
-            button.get_accessible().set_name(name)
+        for button in self.switcher.get_children():
+            label = button.get_child()
+            if isinstance(label, Gtk.Label) and label.get_text() == "Agents":
+                button.set_tooltip_text("Browse agent environments")
+                button.get_accessible().set_name("Agent environments")
 
     # ------------------------------------------------------------------
     # Tab Builders
     # ------------------------------------------------------------------
     def _build_outline_tab(self) -> None:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
         self._outline_list = Gtk.ListBox()
-        self._outline_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self._outline_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self._outline_list.set_activate_on_single_click(True)
         self._outline_list.connect("row-activated", self._handle_outline_activated)
 
-        self._outline_empty = Gtk.Label(label="No headings in this document.")
+        self._outline_empty = Gtk.Label(label="No headings", xalign=0, valign=Gtk.Align.START)
         self._outline_empty.get_style_context().add_class("muted-label")
-        self._outline_empty.set_margin_top(20)
-        self._outline_empty.set_margin_start(12)
-        self._outline_empty.set_margin_end(12)
+        self._outline_empty.set_margin_top(10)
+        self._outline_empty.set_margin_start(8)
         self._outline_empty.set_line_wrap(True)
         self._outline_list.set_placeholder(self._outline_empty)
         self._outline_empty.show()
 
-        caption = Gtk.Label(label="In this document", xalign=0)
-        caption.get_style_context().add_class("rail-title")
-        box.pack_start(caption, False, False, 0)
         scrolled.add(self._outline_list)
-        box.pack_start(scrolled, True, True, 0)
-        self.stack.add_titled(box, "outline", "Outline")
-        self.stack.child_set_property(box, "icon-name", "view-list-symbolic")
+        self.stack.add_titled(scrolled, "outline", "Outline")
 
     def _build_context_tab(self) -> None:
         scrolled = Gtk.ScrolledWindow()
@@ -172,28 +147,20 @@ class DocumentSidebar(Gtk.Box):
         scrolled.add(self._context_box)
 
         self.stack.add_titled(scrolled, "context", "Context")
-        self.stack.child_set_property(scrolled, "icon-name", "dialog-information-symbolic")
 
     def _build_comments_tab(self) -> None:
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
 
-        header_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        header_row.set_margin_top(8)
-        header_row.set_margin_start(12)
-        header_row.set_margin_end(12)
-
-        self._comments_count_label = Gtk.Label(label="0 comments")
+        self._comments_count_label = Gtk.Label(xalign=0, margin_start=12)
         self._comments_count_label.get_style_context().add_class("sidebar-section-title")
-        self._comments_count_label.set_halign(Gtk.Align.START)
-        header_row.pack_start(self._comments_count_label, True, True, 0)
-        outer.pack_start(header_row, False, False, 0)
+        self._comments_count_label.set_no_show_all(True)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        actions.set_margin_top(8)
         actions.set_margin_start(12)
         actions.set_margin_end(12)
-        actions.set_margin_bottom(2)
 
-        self._add_comment_btn = Gtk.Button(label="+ Add")
+        self._add_comment_btn = Gtk.Button(label="Add")
         self._add_comment_btn.get_style_context().add_class("sidebar-primary-btn")
         self._add_comment_btn.set_tooltip_text("Add review comment (Ctrl+Shift+M)")
         self._add_comment_btn.connect("clicked", self._handle_add_comment)
@@ -214,6 +181,7 @@ class DocumentSidebar(Gtk.Box):
         actions.pack_end(self._copy_review_btn, False, False, 0)
 
         outer.pack_start(actions, False, False, 0)
+        outer.pack_start(self._comments_count_label, False, False, 0)
 
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -223,13 +191,10 @@ class DocumentSidebar(Gtk.Box):
         self._comments_list.set_activate_on_single_click(True)
         self._comments_list.connect("row-activated", self._handle_comment_row_activated)
 
-        self._comments_empty_lbl = Gtk.Label(
-            label='Click "+ Add" (Ctrl+Shift+M) or select text in Preview to attach review feedback.'
-        )
+        self._comments_empty_lbl = Gtk.Label(label="No review comments", valign=Gtk.Align.START)
         self._comments_empty_lbl.get_style_context().add_class("muted-label")
-        self._comments_empty_lbl.set_margin_top(18)
-        self._comments_empty_lbl.set_margin_start(10)
-        self._comments_empty_lbl.set_margin_end(10)
+        self._comments_empty_lbl.set_margin_top(4)
+        self._comments_empty_lbl.set_margin_start(2)
         self._comments_empty_lbl.set_line_wrap(True)
         self._comments_empty_lbl.set_xalign(0.0)
         self._comments_list.set_placeholder(self._comments_empty_lbl)
@@ -239,7 +204,6 @@ class DocumentSidebar(Gtk.Box):
         outer.pack_start(scrolled, True, True, 0)
 
         self.stack.add_titled(outer, "comments", "Comments")
-        self.stack.child_set_property(outer, "icon-name", "mail-message-new-symbolic")
 
     # ------------------------------------------------------------------
     # Tab Selection API
@@ -262,11 +226,6 @@ class DocumentSidebar(Gtk.Box):
     def update_outline(
         self, headings: list[HeadingItem], file_path: str | None = None
     ) -> None:
-        if self._current_file != file_path or self._shown_headings is None:
-            parent = Path(file_path).parent if file_path else None
-            self._folder.set_visible(parent is not None)
-            self._folder_name.set_text((parent.name or str(parent)) if parent else "")
-            self._folder.set_tooltip_text(str(parent) if parent else None)
         self._current_file = file_path
         if headings == self._shown_headings:
             return
@@ -293,6 +252,7 @@ class DocumentSidebar(Gtk.Box):
             copy_btn.get_style_context().add_class("anchor-copy")
             copy_btn.set_relief(Gtk.ReliefStyle.NONE)
             copy_btn.set_tooltip_text("Copy heading anchor link")
+            copy_btn.get_accessible().set_name(f"Copy link to {heading.text}")
             copy_btn.set_focus_on_click(False)
             copy_btn.connect("clicked", self._handle_copy_heading_link, heading)
             hbox.pack_end(copy_btn, False, False, 0)
@@ -387,25 +347,15 @@ class DocumentSidebar(Gtk.Box):
         metrics_card.pack_start(grid, False, False, 0)
 
         token_card = self._add_context_card("Estimated tokens")
-        tok_total = Gtk.Label(label=f"~{report.est_tokens:,} est. tokens")
-        tok_total.set_xalign(0.0)
-        token_card.pack_start(tok_total, False, False, 0)
-
-        tok_split = Gtk.Label(
-            label=f"Prose: ~{report.prose_tokens:,}  ·  Code: ~{report.code_tokens:,}"
-        )
-        tok_split.get_style_context().add_class("muted-label")
-        tok_split.set_xalign(0.0)
-        tok_split.set_line_wrap(True)
-        token_card.pack_start(tok_split, False, False, 0)
-
-        if report.est_tokens > 0:
-            code_bar = Gtk.ProgressBar()
-            code_bar.set_fraction(
-                max(0.0, min(1.0, report.prose_tokens / max(1, report.est_tokens)))
-            )
-            code_bar.set_tooltip_text("Prose share of estimated tokens")
-            token_card.pack_start(code_bar, False, False, 0)
+        for label, value in (
+            ("Total", report.est_tokens), ("Prose", report.prose_tokens), ("Code", report.code_tokens)
+        ):
+            row = Gtk.Box(spacing=8)
+            key = Gtk.Label(label=label)
+            key.get_style_context().add_class("muted-label")
+            row.pack_start(key, False, False, 0)
+            row.pack_end(Gtk.Label(label=f"{value:,}"), False, False, 0)
+            token_card.pack_start(row, False, False, 0)
 
         art = report.agentic_artifact
         if art is not None or report.is_skill_doc:
@@ -413,31 +363,16 @@ class DocumentSidebar(Gtk.Box):
             self._agentic_context_card = meta_card
 
             if art is not None:
-                badges = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-                env_source = art.env_source.strip()
-                art_scope = art.scope.strip()
-                for text, style in (
-                    (env_source, "env-badge-accent"),
-                    (art.kind.strip(), "env-badge"),
-                    (art_scope if art_scope.lower() != env_source.lower() else "", "env-badge"),
-                    ("Always Apply" if art.always_apply else "", "env-badge-accent"),
-                ):
-                    if text:
-                        badge = Gtk.Label(label=text)
-                        badge.get_style_context().add_class(style)
-                        badges.pack_start(badge, False, False, 0)
-                if badges.get_children():
-                    meta_card.pack_start(badges, False, False, 0)
-
-                art_name = art.name.strip()
-                if art_name:
-                    name_label = Gtk.Label(label=art_name, xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
-                    meta_card.pack_start(name_label, False, False, 0)
-
+                environment = art.env_source.strip()
+                scope = art.scope.strip()
                 meta_grid = Gtk.Grid(column_spacing=8, row_spacing=4)
                 meta_row = 0
                 for name, value in (
-                    ("Scope", art_scope),
+                    ("Name", art.name.strip()),
+                    ("Environment", environment),
+                    ("Type", art.kind.strip()),
+                    ("Scope", scope if scope.casefold() != environment.casefold() else ""),
+                    ("Always apply", "Yes" if art.always_apply else ""),
                     ("Triggers", ", ".join(filter(None, (trigger.strip() for trigger in art.triggers)))),
                     ("Globs", ", ".join(filter(None, (glob.strip() for glob in art.globs)))),
                     ("Front-matter", ", ".join(report.front_matter_keys)),
@@ -446,13 +381,10 @@ class DocumentSidebar(Gtk.Box):
                         continue
                     key_label = Gtk.Label(label=name, xalign=0.0)
                     key_label.get_style_context().add_class("muted-label")
-                    value_label = Gtk.Label(label=value, xalign=0.0, hexpand=True)
-                    if name != "Scope":
-                        key_label.set_valign(Gtk.Align.START)
-                        value_label.set_line_wrap(True)
-                        value_label.set_max_width_chars(24)
-                    if name == "Front-matter":
-                        value_label.get_style_context().add_class("muted-label")
+                    key_label.set_valign(Gtk.Align.START)
+                    value_label = Gtk.Label(label=value, xalign=0.0, hexpand=True, wrap=True)
+                    value_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                    value_label.set_max_width_chars(18)
                     meta_grid.attach(key_label, 0, meta_row, 1, 1)
                     meta_grid.attach(value_label, 1, meta_row, 1, 1)
                     meta_row += 1
@@ -584,6 +516,7 @@ class DocumentSidebar(Gtk.Box):
         self._comments_count_label.set_text(
             f"{count} comment" if count == 1 else f"{count} comments"
         )
+        self._comments_count_label.set_visible(count > 0)
         self._copy_review_btn.set_sensitive(count > 0)
         self._export_review_btn.set_sensitive(count > 0)
 
@@ -622,9 +555,9 @@ class DocumentSidebar(Gtk.Box):
             edit_btn.connect("clicked", self._handle_edit_comment_clicked, comment)
             hdr.pack_end(edit_btn, False, False, 0)
 
-            del_btn = Gtk.Button(label="×")
-            del_btn.get_style_context().add_class("sidebar-action-btn")
+            del_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic", Gtk.IconSize.MENU)
             del_btn.set_tooltip_text("Delete comment")
+            del_btn.get_accessible().set_name("Delete comment")
             del_btn.set_focus_on_click(False)
             del_btn.connect("clicked", self._handle_delete_comment_clicked, comment.id)
             hdr.pack_end(del_btn, False, False, 0)

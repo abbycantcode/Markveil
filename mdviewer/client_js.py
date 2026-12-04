@@ -231,10 +231,9 @@ def get_client_js(
         if (!header) {{
             header = document.createElement("div");
             header.className = "mermaid-header";
-            var badge = document.createElement("span");
-            badge.className = "mermaid-badge";
-            badge.textContent = "Mermaid";
-            header.appendChild(badge);
+            var label = document.createElement("span");
+            label.textContent = "Mermaid diagram";
+            header.appendChild(label);
             container.insertBefore(header, container.firstChild);
         }}
 
@@ -269,7 +268,7 @@ def get_client_js(
         var zoomOutBtn = document.createElement("button");
         zoomOutBtn.type = "button";
         zoomOutBtn.className = "mermaid-toolbar-btn";
-        zoomOutBtn.textContent = "-";
+        zoomOutBtn.textContent = "−";
         zoomOutBtn.title = "Zoom out diagram";
         zoomOutBtn.setAttribute("aria-label", "Zoom out diagram");
         zoomOutBtn.addEventListener("click", function() {{ applyScale(scale - 0.15); }});
@@ -682,13 +681,16 @@ def get_client_js(
             hidePill();
         }});
 
-        var selTimer = null;
-        document.addEventListener("selectionchange", function() {{
-            if (selTimer) clearTimeout(selTimer);
-            selTimer = setTimeout(updatePill, 40);
+        document.addEventListener("selectionchange", hidePill);
+        document.addEventListener("mouseup", function(e) {{
+            if (e.button === 0 && container.contains(e.target)) {{
+                setTimeout(updatePill, 10);
+            }}
         }});
-        document.addEventListener("mouseup", function() {{
-            setTimeout(updatePill, 10);
+        document.addEventListener("keyup", function(e) {{
+            var selectsText = e.shiftKey && /^(Arrow|Home|End|Page)/.test(e.key);
+            var selectsAll = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a";
+            if (selectsText || selectsAll) setTimeout(updatePill, 10);
         }});
         window.addEventListener("scroll", hidePill, {{ passive: true }});
         window.addEventListener("resize", hidePill, {{ passive: true }});

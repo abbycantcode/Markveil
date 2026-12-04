@@ -37,9 +37,9 @@ Tradeoffs: Markveil targets Linux desktops with GTK3 and WebKit2GTK 4.1. It has 
 
 ## The Folio workspace
 
-Folio opens new installations with a forest-green toolbar, sage sidebar, and ivory reading surface. Select a file under **Open documents**, then switch between four sidebar tabs below it: **Outline**, **Context**, **Comments**, and **Agent environments**. Collapse the sidebar with `Ctrl+B` to give the document more room. When multiple files are open and the sidebar is hidden, their tabs move above the document.
+Folio opens new installations with an ivory reading surface and a light sidebar. Select a file under **Open documents**. Use **Outline** to jump to headings, **Context** for document metrics, **Comments** for review feedback, and **Agents** to browse agent files. Collapse the sidebar with `Ctrl+B` to give the document more room. When multiple files are open and the sidebar is hidden, their tabs move above the document.
 
-New documents start in **Edit**. Existing files open in **Preview**. Choose **Split** in the toolbar to edit alongside the rendered document. The application menu includes **Recent Files**, **Review & Agent**, and **View** submenus.
+New documents start in **Edit**. Existing files open in **Preview**. Choose **Split** from the toolbar’s view selector to edit alongside the rendered document. The application menu includes **Recent Files**, **Review & Agent**, and **View** submenus.
 
 ## Live demo: Watch mode & `*.review.md` round-trip
 
@@ -90,7 +90,7 @@ Markveil discovers and classifies coding-agent files offline across both global 
 - **Inline classification strip & Context card.** Opening a classified artifact renders an editorial `.mdv-agentic-strip` header above the document body showing badges, relative path, estimated tokens, triggers/globs, and clickable sibling `references/` and `scripts/` links. The **Context** tab displays the same metadata in an **Agentic artifact** card with clickable related-file links.
 
 ### Watch mode
-Open a file with `mdv -w PLAN.md` or press `Ctrl+Shift+W`. When an external tool or coding agent writes to the file on disk, Markveil reloads it through `Gio.FileMonitor` with no modal confirmation dialogs and highlights changed blocks in place (`[data-changed="true"]`). You can pause updates or toggle **Follow changes** from the Watch bar.
+Open a file with `mdv -w PLAN.md` or press `Ctrl+Shift+W`. When an external tool or coding agent writes to the file on disk, Markveil reloads it through `Gio.FileMonitor` and highlights changed blocks in place (`[data-changed="true"]`). Use **Pause** to hold updates or **Follow** to scroll to changes as they arrive.
 
 ### Context and token inspector
 Open the sidebar (`Ctrl+B` or `F9`) and switch to **Context** to inspect word count, byte size, reading time, and heuristic token estimates split across prose (~4.2 chars/token) and fenced code (~3.4 chars/token). Each heading shows its token share and flags sections over 2,000 estimated tokens.
@@ -106,7 +106,7 @@ Press `Ctrl+D` or launch from a terminal with `--git-diff` or `--diff` to compar
 
 ### Review comments (`*.review.md`)
 Attach anchored review feedback without leaving Markveil:
-- Click **+ Add** in the **Comments** sidebar, press `Ctrl+Shift+M`, or right-click selected text in Preview and choose **Add Review Comment**.
+- Click **Add** in the **Comments** sidebar, press `Ctrl+Shift+M`, or right-click selected text in Preview and choose **Add Review Comment**.
 - Selections from either Preview or the source Editor prefill the quote alongside the nearest section heading; edit any field and press `Ctrl+Enter` to save.
 - Click **Export…** to write a sidecar file (`<stem>.review.md`, headed `# Review: <filename>`) or **Copy** to place the formatted Markdown on the clipboard.
 - Opening a file with an existing `<stem>.review.md` sidecar loads those comments automatically so you can inspect, edit, or re-export them.

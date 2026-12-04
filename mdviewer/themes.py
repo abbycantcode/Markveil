@@ -1,9 +1,4 @@
-"""Curated editorial themes and document CSS generation for Markveil.
-
-Design direction: "Editorial Ink & Technical Precision" — high-craft native Linux
-reading and technical review typography, 72ch prose measure, 1px hairline borders,
-WCAG AA (>= 4.5:1) contrast across all four themes, and reduced-motion support.
-"""
+"""Reading palettes and document CSS for Markveil."""
 
 from __future__ import annotations
 
@@ -44,15 +39,12 @@ class ThemeSpec:
     # Code, blockquote, kbd
     code_inline_bg: str
     code_bg: str
-    code_header_bg: str
-    blockquote_bg: str
     kbd_bg: str
     kbd_border: str
     mark_bg: str
     mark_text: str
 
     # Watch mode changed-block highlight
-    watch_bg_peak: str
     watch_bg_rest: str
 
     # Admonition semantic ink colors (WCAG AA >= 4.5:1 on bg & alert bg)
@@ -94,9 +86,7 @@ class ThemeSpec:
     json_bool: str
     json_null: str
 
-    # Subtle elevation & scrollbars
-    shadow_sm: str
-    shadow_md: str
+    # Scrollbars
     scrollbar_thumb: str
     scrollbar_thumb_hover: str
 
@@ -127,13 +117,10 @@ THEMES: dict[str, ThemeSpec] = {
         selection_text="#09090B",
         code_inline_bg="#F1F0EA",
         code_bg="#F4F3EE",
-        code_header_bg="#ECEAE3",
-        blockquote_bg="rgba(15, 82, 186, 0.04)",
         kbd_bg="#F4F3EE",
         kbd_border="#D4D2C8",
         mark_bg="#FEF3C7",
         mark_text="#18181B",
-        watch_bg_peak="rgba(15, 82, 186, 0.14)",
         watch_bg_rest="rgba(15, 82, 186, 0.045)",
         note_fg="#0F52BA",
         note_bg="#F1F5FC",
@@ -166,8 +153,6 @@ THEMES: dict[str, ThemeSpec] = {
         json_number="#9A3412",
         json_bool="#5B3782",
         json_null="#52525B",
-        shadow_sm="0 1px 2px rgba(24, 24, 27, 0.04)",
-        shadow_md="0 6px 18px rgba(24, 24, 27, 0.08)",
         scrollbar_thumb="rgba(82, 82, 91, 0.25)",
         scrollbar_thumb_hover="rgba(82, 82, 91, 0.45)",
     ),
@@ -194,13 +179,10 @@ THEMES: dict[str, ThemeSpec] = {
         selection_text="#F3F7FB",
         code_inline_bg="#181D26",
         code_bg="#151921",
-        code_header_bg="#1B202B",
-        blockquote_bg="rgba(88, 166, 255, 0.07)",
         kbd_bg="#1C222D",
         kbd_border="#363E4D",
         mark_bg="#3B2E12",
         mark_text="#F3F7FB",
-        watch_bg_peak="rgba(88, 166, 255, 0.20)",
         watch_bg_rest="rgba(88, 166, 255, 0.07)",
         note_fg="#58A6FF",
         note_bg="#121C2A",
@@ -233,8 +215,6 @@ THEMES: dict[str, ThemeSpec] = {
         json_number="#F0B36B",
         json_bool="#C297FF",
         json_null="#8B949E",
-        shadow_sm="0 1px 2px rgba(0, 0, 0, 0.35)",
-        shadow_md="0 8px 24px rgba(0, 0, 0, 0.48)",
         scrollbar_thumb="rgba(139, 148, 158, 0.28)",
         scrollbar_thumb_hover="rgba(139, 148, 158, 0.48)",
     ),
@@ -261,13 +241,10 @@ THEMES: dict[str, ThemeSpec] = {
         selection_text="#1E1710",
         code_inline_bg="#EDE5D2",
         code_bg="#EFE8D6",
-        code_header_bg="#E7DEC8",
-        blockquote_bg="rgba(161, 74, 11, 0.05)",
         kbd_bg="#EFE8D6",
         kbd_border="#CEC2A9",
         mark_bg="#F3DE9D",
         mark_text="#2C241B",
-        watch_bg_peak="rgba(161, 74, 11, 0.16)",
         watch_bg_rest="rgba(161, 74, 11, 0.055)",
         note_fg="#1F568B",
         note_bg="#ECEEEB",
@@ -300,8 +277,6 @@ THEMES: dict[str, ThemeSpec] = {
         json_number="#1F568B",
         json_bool="#693870",
         json_null="#6E5F4F",
-        shadow_sm="0 1px 2px rgba(44, 36, 27, 0.05)",
-        shadow_md="0 6px 18px rgba(44, 36, 27, 0.10)",
         scrollbar_thumb="rgba(110, 95, 79, 0.28)",
         scrollbar_thumb_hover="rgba(110, 95, 79, 0.48)",
     ),
@@ -328,13 +303,10 @@ THEMES: dict[str, ThemeSpec] = {
         selection_text="#EDF2F8",
         code_inline_bg="#252D3C",
         code_bg="#222936",
-        code_header_bg="#283141",
-        blockquote_bg="rgba(122, 162, 247, 0.08)",
         kbd_bg="#283141",
         kbd_border="#414D65",
         mark_bg="#423A24",
         mark_text="#EDF2F8",
-        watch_bg_peak="rgba(122, 162, 247, 0.22)",
         watch_bg_rest="rgba(122, 162, 247, 0.08)",
         note_fg="#7AA2F7",
         note_bg="#1F293B",
@@ -367,8 +339,6 @@ THEMES: dict[str, ThemeSpec] = {
         json_number="#E5BE73",
         json_bool="#C0A8F5",
         json_null="#8E9BB0",
-        shadow_sm="0 1px 2px rgba(8, 10, 15, 0.35)",
-        shadow_md="0 8px 24px rgba(8, 10, 15, 0.45)",
         scrollbar_thumb="rgba(142, 155, 176, 0.28)",
         scrollbar_thumb_hover="rgba(142, 155, 176, 0.48)",
     ),
@@ -382,9 +352,9 @@ THEMES["folio"] = replace(
     border="#CDD3C1", border_subtle="#E1E5D7", border_strong="#91A185",
     accent="#395B40", accent_hover="#203F2B", accent_soft="#DFE8D6",
     accent_border="#869A78", selection_bg="#D6DEC8", selection_text="#23392D",
-    code_inline_bg="#E9EDDF", code_bg="#EFF2E8", code_header_bg="#E6EBDB",
-    blockquote_bg="#EFF2E7", kbd_bg="#EDF0E3", kbd_border="#CCD3C1",
-    watch_bg_peak="#DCE7C8", watch_bg_rest="#F0F3E6",
+    code_inline_bg="#E9EDDF", code_bg="#EFF2E8",
+    kbd_bg="#EDF0E3", kbd_border="#CCD3C1",
+    watch_bg_rest="#F0F3E6",
     note_fg="#355142", note_bg="#EAF0E3",
     diff_hunk_bg="#E2E9D8", diff_hunk_fg="#35563F", json_key="#395B40",
 )
@@ -536,13 +506,10 @@ def _generate_base_document_css(resolved_theme_id: str) -> str:
     --selection-text: {t.selection_text};
     --inline-code-bg: {t.code_inline_bg};
     --pre-bg: {t.code_bg};
-    --code-header-bg: {t.code_header_bg};
-    --blockquote-bg: {t.blockquote_bg};
     --kbd-bg: {t.kbd_bg};
     --kbd-border: {t.kbd_border};
     --mark-bg: {t.mark_bg};
     --mark-text: {t.mark_text};
-    --watch-bg-peak: {t.watch_bg_peak};
     --watch-bg-rest: {t.watch_bg_rest};
     --note-fg: {t.note_fg};
     --note-bg: {t.note_bg};
@@ -575,8 +542,6 @@ def _generate_base_document_css(resolved_theme_id: str) -> str:
     --json-number: {t.json_number};
     --json-bool: {t.json_bool};
     --json-null: {t.json_null};
-    --shadow-sm: {t.shadow_sm};
-    --shadow-md: {t.shadow_md};
     --scrollbar-thumb: {t.scrollbar_thumb};
     --scrollbar-thumb-hover: {t.scrollbar_thumb_hover};
     --font-serif: "Bitstream Charter", Charter, Georgia, "Noto Serif", serif;
@@ -590,13 +555,12 @@ def _generate_base_document_css(resolved_theme_id: str) -> str:
 
 html {{
     background-color: var(--bg-color);
-    scroll-behavior: smooth;
 }}
 
 body {{
     font-family: var(--font-sans);
     font-size: 16px;
-    line-height: 1.72;
+    line-height: 1.65;
     color: var(--text-color);
     background-color: var(--bg-color);
     margin: 0;
@@ -613,11 +577,11 @@ body {{
     color: var(--selection-text);
 }}
 
-/* Editorial prose container — 72ch measure with generous breathing room */
+/* Reading measure */
 .markdown-container {{
-    max-width: 54rem;
+    max-width: 76ch;
     margin: 0 auto;
-    padding: clamp(1.5rem, 4vw, 3.5rem) clamp(1.25rem, 5vw, 4rem) 5.5rem;
+    padding: clamp(1rem, 3vw, 2rem) clamp(1rem, 3vw, 2rem) 3rem;
 }}
 
 .markdown-container:has(.diff-container),
@@ -639,34 +603,24 @@ h1, h2, h3, h4, h5, h6 {{
     color: var(--heading-color);
     font-weight: 650;
     line-height: 1.3;
-    margin-top: 2rem;
-    margin-bottom: 0.75rem;
-    letter-spacing: -0.02em;
+    margin-top: 1.6rem;
+    margin-bottom: 0.55rem;
     scroll-margin-top: 1.5rem;
 }}
 
 h1, h2 {{
     font-family: var(--font-serif);
     font-weight: normal;
-    line-height: 1.12;
-    letter-spacing: -0.04em;
+    line-height: 1.2;
 }}
 
 h1 {{
-    font-size: clamp(2.25rem, 5.2vw, 4rem);
-    margin: 0.25rem 0 1rem;
+    font-size: clamp(1.7rem, 4vw, 2.05rem);
+    margin: 0 0 0.65rem;
 }}
 
 h2 {{
-    font-size: clamp(1.55rem, 3.2vw, 2.05rem);
-    margin-top: 2rem;
-}}
-
-.markdown-container > h1:first-of-type + p {{
-    font: 1.24rem/1.5 var(--font-serif);
-    color: var(--muted-color);
-    padding-bottom: 1.25rem;
-    border-bottom: 1px solid var(--border-color);
+    font-size: clamp(1.35rem, 3vw, 1.55rem);
 }}
 
 h3 {{
@@ -687,8 +641,6 @@ h5 {{
 h6 {{
     font-size: 0.84rem;
     color: var(--muted-color);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     margin-top: 1.25rem;
 }}
 
@@ -710,7 +662,6 @@ h6 {{
     cursor: pointer;
     opacity: 0;
     user-select: none;
-    transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
 }}
 
 h1:hover .heading-anchor,
@@ -775,10 +726,9 @@ abbr[title] {{
 a {{
     color: var(--accent-color);
     text-decoration: underline;
-    text-decoration-color: var(--accent-border);
+    text-decoration-color: currentColor;
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
-    transition: color 0.14s ease, text-decoration-color 0.14s ease;
 }}
 
 a:hover {{
@@ -799,14 +749,12 @@ code {{
     background-color: var(--inline-code-bg);
     color: var(--text-color);
     border: none;
-    padding: 0.14em 0.4em;
-    border-radius: 4px;
+    padding: 0.08em 0.25em;
 }}
 
 .markdown-container pre {{
     margin: 1.35rem 0;
     padding: 1rem 1.2rem;
-    border-radius: 3px;
     border: none;
     background-color: var(--pre-bg);
     color: var(--text-color);
@@ -829,7 +777,6 @@ code {{
 /* Pygments highlight wrapper — beats Pygments default background */
 .markdown-container .highlight {{
     margin: 1.4rem 0;
-    border-radius: 3px;
     border: none;
     background-color: var(--pre-bg);
     color: var(--text-color);
@@ -849,41 +796,32 @@ code {{
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.42rem 0.9rem;
-    background-color: var(--code-header-bg);
+    padding: 0.3rem 0.75rem;
     border-bottom: 1px solid var(--border-color);
-    font-family: var(--font-mono);
-    font-size: 0.72rem;
+    font-size: 0.8rem;
     font-weight: 600;
-    letter-spacing: 0.05em;
     color: var(--muted-color);
     user-select: none;
-}}
-
-.code-lang {{
-    text-transform: uppercase;
 }}
 
 .code-copy-btn {{
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
     padding: 0.18rem 0.52rem;
-    border: none;
-    border-radius: 4px;
-    background-color: var(--bg-color);
-    color: var(--muted-color);
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    background-color: transparent;
+    color: var(--text-color);
     font-family: var(--font-sans);
     font-size: 0.73rem;
     font-weight: 500;
     cursor: pointer;
     user-select: none;
-    transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
 }}
 
 .code-copy-btn:hover {{
-    color: var(--text-color);
-    border-color: var(--border-strong);
+    background-color: var(--surface-alt);
+    border-color: var(--accent-color);
 }}
 
 .code-copy-btn:focus-visible {{
@@ -902,9 +840,7 @@ code {{
     width: 100%;
     overflow-x: auto;
     margin: 1.45rem 0;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background-color: var(--bg-color);
+    border-block: 1px solid var(--border-color);
 }}
 
 table {{
@@ -917,7 +853,7 @@ table {{
 }}
 
 th, td {{
-    padding: 0.65rem 0.95rem;
+    padding: 0.45rem 0.65rem;
     border-bottom: 1px solid var(--border-color);
     vertical-align: top;
 }}
@@ -926,7 +862,6 @@ th {{
     background-color: var(--surface-bg);
     color: var(--heading-color);
     font-weight: 620;
-    letter-spacing: -0.01em;
     border-bottom: 1px solid var(--border-strong);
 }}
 
@@ -934,17 +869,11 @@ tr:last-child td {{
     border-bottom: none;
 }}
 
-tbody tr:hover {{
-    background-color: var(--surface-bg);
-}}
-
 /* Blockquotes */
 blockquote {{
     margin: 1.35rem 0;
-    padding: 0.7rem 1.15rem;
-    border-left: 3px solid var(--accent-color);
-    background-color: var(--blockquote-bg);
-    border-radius: 0 5px 5px 0;
+    padding-left: 0.85rem;
+    border-left: 3px solid var(--border-strong);
     color: var(--text-color);
 }}
 
@@ -1011,14 +940,13 @@ dd {{
     -webkit-appearance: none;
     width: 1.08em;
     height: 1.08em;
-    border: 1.5px solid var(--border-strong);
+    border: 1.5px solid var(--muted-color);
     border-radius: 3.5px;
     margin: 0 0.55em 0 0;
     vertical-align: -0.18em;
     position: relative;
     cursor: pointer;
     background-color: var(--bg-color);
-    transition: background-color 0.12s ease, border-color 0.12s ease;
 }}
 
 .task-checkbox:hover:not(:disabled) {{
@@ -1074,8 +1002,6 @@ kbd {{
 img {{
     max-width: 100%;
     height: auto;
-    border-radius: 5px;
-    border: 1px solid var(--border-subtle);
 }}
 
 figure {{
@@ -1093,7 +1019,7 @@ img.blocked-remote-img,
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
-    min-width: 16rem;
+    max-width: 100%;
     min-height: 2.6rem;
     padding: 0.55rem 0.9rem;
     margin: 0.4rem 0;
@@ -1116,103 +1042,50 @@ img.blocked-remote-img,
     color: var(--muted-color);
 }}
 
-/* Front-matter metadata card */
+/* Front matter */
 details.front-matter-card {{
-    border: none;
-    border-radius: 3px;
-    background-color: var(--bg-color);
-    margin: 0 0 1.25rem;
-    overflow: hidden;
+    margin: 0 0 0.8rem;
 }}
 
 summary.front-matter-summary {{
+    width: fit-content;
+    padding: 0.2rem 0;
     cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 0.65rem;
-    user-select: none;
     font-size: 0.85rem;
     color: var(--muted-color);
 }}
 
-.front-matter-summary::after {{
-    content: "▸";
-    font-size: 0.8em;
-}}
-
-details[open] > .front-matter-summary::after {{ content: "▾"; }}
-
-.front-matter-badge {{
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-}}
-
-.front-matter-doc-title {{
-    font-size: 0.94rem;
-    color: var(--heading-color);
-    font-weight: 600;
-}}
-
-.front-matter-content {{
-    padding: 0.75rem 1rem;
-}}
-
-.front-matter-tags {{
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-bottom: 0.65rem;
-}}
-
-.front-matter-tag {{
-    font-family: var(--font-mono);
-    font-size: 0.76rem;
-    padding: 0.14rem 0.52rem;
-    background-color: var(--surface-bg);
-    color: var(--text-color);
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
+summary.front-matter-summary:focus-visible {{
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
 }}
 
 .front-matter-table {{
-    border-collapse: collapse;
     width: 100%;
-    font-size: 0.86rem;
+    margin-top: 0.3rem;
+    font-size: 0.85rem;
+    table-layout: fixed;
 }}
 
 .front-matter-table th,
 .front-matter-table td {{
-    padding: 0.36rem 0.6rem;
+    padding: 0.3rem 0.5rem;
     border-bottom: 1px solid var(--border-subtle);
+    overflow-wrap: anywhere;
 }}
 
 .front-matter-table th {{
     background: transparent;
-    border-bottom: 1px solid var(--border-subtle);
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
+    width: 28%;
     color: var(--muted-color);
-    width: 24%;
     font-weight: 500;
-}}
-
-.front-matter-table td {{
-    color: var(--text-color);
-}}
-
-.front-matter-table tr:last-child th,
-.front-matter-table tr:last-child td {{
-    border-bottom: none;
 }}
 
 /* GitHub Alert Admonitions */
 .admonition {{
-    padding: 0.85rem 1.15rem;
-    border: 1px solid var(--border-color);
-    border-left-width: 3px;
-    margin: 1.35rem 0;
-    border-radius: 0 6px 6px 0;
+    padding: 0.55rem 0.85rem;
+    border-left: 3px solid var(--border-strong);
+    margin: 1.25rem 0;
     font-size: 0.95rem;
     color: var(--text-color);
 }}
@@ -1289,56 +1162,27 @@ details[open] > .front-matter-summary::after {{ content: "▾"; }}
     background-image: url("{important_icon}");
 }}
 
-/* Mermaid Diagrams & Hover Zoom Toolbar */
+/* Mermaid diagrams */
 .mermaid-container {{
-    position: relative;
-    margin: 1.5rem 0;
-    border-radius: 3px;
-    border: none;
-    background-color: var(--surface-alt);
-    overflow: hidden;
+    margin: 1.35rem 0;
 }}
 
 .mermaid-header {{
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.42rem 0.9rem;
-    font-family: var(--font-sans);
-    font-size: 0.72rem;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-
+    gap: 0.35rem 0.75rem;
+    padding: 0.35rem 0;
+    font-size: 0.8rem;
     color: var(--muted-color);
-    border-bottom: 0;
-    background-color: transparent;
-}}
-
-.mermaid-badge {{
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    color: var(--text-color);
-}}
-
-.mermaid-type {{
-    font-size: 0.71rem;
-    color: var(--muted-color);
+    border-bottom: 1px solid var(--border-color);
 }}
 
 .mermaid-toolbar {{
     display: inline-flex;
-    align-items: center;
+    flex-wrap: wrap;
     gap: 0.25rem;
-    margin-left: auto;
-    opacity: 0.85;
-    transition: opacity 0.15s ease;
-}}
-
-.mermaid-container:hover .mermaid-toolbar,
-.mermaid-container:focus-within .mermaid-toolbar {{
-    opacity: 1;
 }}
 
 .mermaid-toolbar-btn {{
@@ -1346,24 +1190,19 @@ details[open] > .front-matter-summary::after {{ content: "▾"; }}
     align-items: center;
     justify-content: center;
     min-width: 1.7rem;
-    height: 1.55rem;
+    min-height: 1.55rem;
     padding: 0 0.45rem;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    background-color: var(--bg-color);
-    color: var(--muted-color);
-    font-family: var(--font-mono);
-    font-size: 0.72rem;
-    font-weight: 500;
-    text-transform: none;
-    letter-spacing: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    background-color: transparent;
+    color: var(--text-color);
+    font: 0.78rem var(--font-sans);
     cursor: pointer;
-    transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
 }}
 
 .mermaid-toolbar-btn:hover {{
-    color: var(--text-color);
-    border-color: var(--border-strong);
+    background-color: var(--surface-alt);
+    border-color: var(--accent-color);
 }}
 
 .mermaid-toolbar-btn:focus-visible {{
@@ -1378,24 +1217,15 @@ details[open] > .front-matter-summary::after {{ content: "▾"; }}
 }}
 
 .mermaid-viewport {{
-    display: flex;
-    justify-content: center;
-    align-items: flex-start;
-    padding: 1.5rem 1.25rem;
+    padding: 0.85rem 0;
     overflow: auto;
-    min-height: 80px;
-}}
-
-.mermaid-viewport .mermaid {{
-    display: flex;
-    justify-content: center;
-    width: 100%;
 }}
 
 .mermaid-viewport svg {{
+    display: block;
+    margin-inline: auto;
     max-width: 100%;
     height: auto !important;
-    transition: width 0.14s ease;
 }}
 
 .mermaid-error {{
@@ -1443,19 +1273,15 @@ details[open] > .front-matter-summary::after {{ content: "▾"; }}
 
 /* KaTeX Math Equations */
 .katex-block {{
-    margin: 1.45rem 0;
-    padding: 1.1rem 1.35rem;
-    border-radius: 6px;
-    background-color: var(--surface-bg);
-    border: 1px solid var(--border-color);
+    margin: 1.15rem 0;
     overflow-x: auto;
-    overflow-y: hidden;
-    display: flex;
-    justify-content: center;
-    align-items: center;
+    text-align: center;
 }}
 
-.katex-display-math,
+.katex-display-math {{
+    min-width: max-content;
+}}
+
 .katex-display {{
     margin: 0 !important;
     text-align: center;
@@ -1466,45 +1292,17 @@ details[open] > .front-matter-summary::after {{ content: "▾"; }}
     padding: 0 0.12em;
 }}
 
-/* Watch Mode Changed-Block Highlights */
-@keyframes mdvWatchFade {{
-    0% {{
-        background-color: var(--watch-bg-peak);
-    }}
-    100% {{
-        background-color: var(--watch-bg-rest);
-    }}
-}}
-
+/* Watch mode changes */
 [data-changed="true"] {{
-    position: relative;
-    border-left: 3px solid var(--accent-color);
-    padding: 0.22rem 0.65rem 0.22rem 0.85rem;
-    margin-left: -0.95rem;
-    border-radius: 0 4px 4px 0;
     background-color: var(--watch-bg-rest);
-    animation: mdvWatchFade 2.4s ease-out forwards;
-}}
-
-.mermaid-container[data-changed="true"],
-.katex-block[data-changed="true"],
-details.front-matter-card[data-changed="true"],
-.plain-text-line[data-changed="true"] {{
-    margin-left: 0;
-}}
-
-.mermaid-container[data-changed="true"],
-details.front-matter-card[data-changed="true"] {{
-    padding: 0;
+    box-shadow: -3px 0 var(--accent-color);
 }}
 
 /* Diff View (diff_engine.py unified & split tables) */
 .diff-container {{
-    margin: 0.5rem 0 2rem 0;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background-color: var(--bg-color);
-    overflow: hidden;
+    margin: 0 0 1.5rem;
+    border-block: 1px solid var(--border-color);
+    overflow-x: auto;
 }}
 
 .diff-header {{
@@ -1573,41 +1371,29 @@ details.front-matter-card[data-changed="true"] {{
     word-break: break-word;
 }}
 
-.diff-table tbody tr:hover {{
-    background-color: transparent;
+.diff-table col.diff-gutter {{
+    width: 6ch;
 }}
 
-.diff-table .diff-ln,
-.diff-table .diff-lineno,
-.diff-table .diff-gutter {{
-    width: 3.4rem;
+.diff-table col.diff-sign {{
+    width: 3ch;
+}}
+
+.diff-table .diff-ln {{
     text-align: right;
     color: var(--muted-color);
     user-select: none;
     border-right: 1px solid var(--border-subtle);
     font-variant-numeric: tabular-nums;
-    padding-right: 0.55rem;
+    padding-inline: 0.3rem;
+    white-space: nowrap;
 }}
 
-.diff-table .diff-sign {{
-    width: 1.7rem;
+.diff-table td.diff-sign {{
     text-align: center;
     color: var(--muted-color);
     user-select: none;
-    padding-left: 0.2rem;
-    padding-right: 0.2rem;
-}}
-
-.diff-table:not(.diff-split) .diff-code {{
-    width: auto;
-}}
-
-.diff-split {{
-    width: 100%;
-}}
-
-.diff-split td.diff-code {{
-    width: calc(50% - 3.4rem);
+    padding-inline: 0;
 }}
 
 .diff-split td:nth-child(3),
@@ -1770,63 +1556,31 @@ del.diff-word,
     color: var(--text-color);
 }}
 
-/* Technical File Viewer (JSON / YAML / TOML / Diff / Plain Text) */
-.tech-header {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.7rem 1rem;
-    margin: 0 0 1.25rem 0;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background-color: var(--surface-bg);
-    font-family: var(--font-mono);
-    font-size: 0.82rem;
-    color: var(--heading-color);
-}}
-
+/* File validation and structured data */
 .file-status-badge,
 .validation-badge {{
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.22rem 0.65rem;
+    padding: 0.15rem 0;
     margin-bottom: 0.9rem;
-    border-radius: 4px;
-    border: 1px solid var(--border-color);
-    font-family: var(--font-mono);
-    font-size: 0.76rem;
+    font-size: 0.85rem;
     font-weight: 600;
-    letter-spacing: 0.02em;
-}}
-
-.tech-header .validation-badge {{
-    margin-bottom: 0;
 }}
 
 .validation-badge.valid,
 .file-status-badge.status-valid {{
     color: var(--valid-fg);
-    background-color: var(--valid-bg);
-    border-color: var(--valid-border);
 }}
 
 .validation-badge.invalid,
 .file-status-badge.status-invalid {{
     color: var(--invalid-fg);
     background-color: var(--invalid-bg);
-    border-color: var(--invalid-border);
+    border-left: 3px solid var(--invalid-fg);
+    padding: 0.35rem 0.55rem;
 }}
 
 .structured-tree,
 .json-tree {{
     margin: 0 0 1.35rem 0;
-    padding: 0.85rem 1.05rem;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background-color: var(--surface-bg);
     font-family: var(--font-mono);
     font-size: 0.83rem;
     line-height: 1.55;
@@ -1875,10 +1629,6 @@ del.diff-word,
 /* Plain Text File Viewer */
 .plain-text-view {{
     margin: 0.25rem 0 2rem 0;
-    padding: 1.1rem 1.3rem;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background-color: var(--surface-bg);
     color: var(--text-color);
     font-family: var(--font-mono);
     font-size: 0.87rem;
@@ -1942,172 +1692,66 @@ del.diff-word,
 }}
 
 .mdv-code-line[data-changed="true"] {{
-    margin-left: 0;
-    padding: 0 1rem 0 3.75rem;
+    box-shadow: inset 3px 0 var(--accent-color);
 }}
 
-/* Agentic Artifact Classification Strip */
+/* Agent file classification */
 .mdv-agentic-strip {{
-    margin: 0 0 1.45rem 0;
-    padding: 0.78rem 1rem;
-    border: 1px solid var(--border-color);
-    border-left: 3px solid var(--accent-color);
-    border-radius: 6px;
-    background-color: var(--surface-bg);
-    font-family: var(--font-sans);
+    margin: 0 0 0.9rem;
+    padding: 0 0 0.75rem;
+    border-bottom: 1px solid var(--border-color);
     font-size: 0.85rem;
     line-height: 1.5;
-    color: var(--text-color);
 }}
 
 .mdv-agentic-header {{
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: baseline;
     justify-content: space-between;
-    gap: 0.5rem 0.75rem;
+    gap: 0.2rem 0.9rem;
 }}
 
-.mdv-agentic-pills {{
+.mdv-agentic-pills,
+.mdv-agentic-stats,
+.mdv-agentic-tags,
+.mdv-agentic-links {{
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem;
+    align-items: baseline;
+    gap: 0.15rem 0.75rem;
 }}
 
 .mdv-agentic-pill {{
-    display: inline-flex;
-    align-items: center;
-    padding: 0.14rem 0.5rem;
-    border-radius: 4px;
-    border: 1px solid var(--border-color);
-    background-color: var(--bg-color);
-    color: var(--text-color);
-    font-family: var(--font-mono);
-    font-size: 0.72rem;
-    font-weight: 600;
-    letter-spacing: 0.03em;
-    line-height: 1.35;
-}}
-
-.mdv-agentic-pill-env {{
-    background-color: var(--accent-soft);
-    border-color: var(--accent-border);
-    color: var(--accent-color);
-}}
-
-.mdv-agentic-pill-kind {{
-    background-color: var(--surface-alt);
-    border-color: var(--border-color);
-    color: var(--heading-color);
-}}
-
-.mdv-agentic-pill-scope {{
-    background-color: transparent;
-    border-color: var(--border-color);
     color: var(--muted-color);
 }}
 
-.mdv-agentic-pill-flag {{
-    background-color: var(--accent-soft);
-    border-color: var(--accent-border);
-    color: var(--accent-color);
-}}
-
-.mdv-agentic-stats {{
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.55rem;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    color: var(--muted-color);
-    font-variant-numeric: tabular-nums;
-}}
-
-.mdv-agentic-meta {{
-    margin-top: 0.5rem;
-    color: var(--muted-color);
-    font-size: 0.84rem;
-}}
-
+.mdv-agentic-pill-kind,
+.mdv-agentic-pill-flag,
 .mdv-agentic-name {{
     color: var(--heading-color);
     font-weight: 600;
 }}
 
-.mdv-agentic-sep {{
+.mdv-agentic-stats,
+.mdv-agentic-sep,
+.mdv-agentic-tag-label,
+.mdv-agentic-links-label {{
     color: var(--muted-color);
 }}
 
-.mdv-agentic-desc {{
-    color: var(--text-color);
-}}
-
-.mdv-agentic-tags {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.3rem;
-    margin-top: 0.4rem;
-}}
-
-.mdv-agentic-tag-label {{
-    font-family: var(--font-mono);
-    font-size: 0.72rem;
-    color: var(--muted-color);
-    margin-right: 0.15rem;
+.mdv-agentic-meta,
+.mdv-agentic-tags,
+.mdv-agentic-links {{
+    margin-top: 0.3rem;
 }}
 
 .mdv-agentic-tag {{
-    display: inline-flex;
-    align-items: center;
-    padding: 0.08rem 0.42rem;
-    border-radius: 3px;
-    border: 1px solid var(--border-subtle);
-    background-color: var(--inline-code-bg);
-    color: var(--text-color);
     font-family: var(--font-mono);
-    font-size: 0.73rem;
+    font-size: 0.78rem;
 }}
 
-.mdv-agentic-links {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem;
-    margin-top: 0.55rem;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--border-subtle);
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-}}
-
-.mdv-agentic-links-label {{
-    color: var(--muted-color);
-    margin-right: 0.15rem;
-}}
-
-.mdv-agentic-link {{
-    display: inline-flex;
-    align-items: center;
-    padding: 0.1rem 0.46rem;
-    border-radius: 4px;
-    border: 1px solid var(--border-color);
-    background-color: var(--bg-color);
-    color: var(--accent-color);
-    text-decoration: none;
-    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-}}
-
-.mdv-agentic-link:hover {{
-    background-color: var(--accent-soft);
-    border-color: var(--accent-border);
-    color: var(--accent-hover);
-    text-decoration: none;
-}}
-
-/* Selection Review Comment Pill */
+/* Add a review comment from the current selection */
 .mdv-comment-pill {{
     position: fixed;
     z-index: 9999;
@@ -2124,7 +1768,6 @@ del.diff-word,
     font-weight: 600;
     line-height: 1.3;
     cursor: pointer;
-    box-shadow: var(--shadow-md);
     user-select: none;
 }}
 
@@ -2160,17 +1803,10 @@ del.diff-word,
 
 /* Reduced Motion */
 @media (prefers-reduced-motion: reduce) {{
-    html {{
-        scroll-behavior: auto;
-    }}
     *, *::before, *::after {{
         animation-duration: 0.001ms !important;
         animation-iteration-count: 1 !important;
         transition-duration: 0.001ms !important;
-    }}
-    [data-changed="true"] {{
-        animation: none;
-        background-color: var(--watch-bg-rest);
     }}
 }}
 
@@ -2191,10 +1827,6 @@ del.diff-word,
         --accent-hover: #000000;
         --inline-code-bg: #F3F3F3;
         --pre-bg: #F7F7F7;
-        --code-header-bg: #EFEFEF;
-        --blockquote-bg: #FAFAFA;
-        --shadow-sm: none;
-        --shadow-md: none;
     }}
 
     html, body {{
@@ -2218,9 +1850,8 @@ del.diff-word,
     }}
 
     [data-changed="true"] {{
-        animation: none !important;
         background-color: transparent !important;
-        border-left-color: #666666 !important;
+        box-shadow: -2px 0 #666666 !important;
     }}
 
     h1, h2, h3, h4, h5, h6 {{
