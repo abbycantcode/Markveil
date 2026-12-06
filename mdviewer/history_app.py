@@ -376,7 +376,7 @@ class HistoryApplication(Gtk.Application):
         if entry is None:
             self.report("This entry is no longer in history.")
             return
-        if isinstance(self.capture, GnomeCapture) and self.capture.available:
+        if self.preferences.enabled and isinstance(self.capture, GnomeCapture) and self.capture.available:
             if self.capture.restore(entry.text):
                 self._complete_restore(entry)
             else:

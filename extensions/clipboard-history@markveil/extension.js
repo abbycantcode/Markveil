@@ -64,6 +64,9 @@ export default class MarkveilClipboard extends Extension {
             return;
         this._selection = global.display.get_selection();
         this._bus = Gio.DBus.session;
+        this._consent = Gio.File.new_for_path(GLib.build_filenamev([
+            GLib.get_user_config_dir(), 'autostart', 'dev.abby.markveil.history.desktop',
+        ]));
         this._bridgeName = `${BRIDGE}.${suffix}`;
         this._pickerName = `dev.abby.markveil.History.${suffix}`;
         this._pickerPath = '/' + this._pickerName.replaceAll('.', '/') + '/Clipboard';
@@ -76,6 +79,7 @@ export default class MarkveilClipboard extends Extension {
         this._ownerSignal = 0;
         this._owner = null;
         this._ownedSource = null;
+        this._ownedSignal = 0;
         this._pending = null;
         this._queued = null;
         this._delivery = null;
@@ -102,7 +106,7 @@ export default class MarkveilClipboard extends Extension {
         this._export.unexport();
         Main.sessionMode.disconnect(this._sessionSignal);
         this._selection = null;
-        this._ownedSource = null;
+        this._releaseRestored();
         this._bus = null;
     }
 
@@ -135,6 +139,11 @@ export default class MarkveilClipboard extends Extension {
     ConfigureAsync([enabled, limit, generation], invocation) {
         if (!this._checkClient(invocation))
             return;
+        if (enabled && !this._consent.query_exists(null)) {
+            this._disconnectClient();
+            invocation.return_dbus_error(`${BRIDGE}.Disabled`, 'Markveil capture is disabled.');
+            return;
+        }
         this._cancel();
         this._generation = generation;
         this._limit = Math.min(Math.max(limit, 1024), MAX_BYTES);
@@ -147,7 +156,7 @@ export default class MarkveilClipboard extends Extension {
     CaptureCurrentAsync([generation], invocation) {
         if (!this._checkClient(invocation))
             return;
-        if (!this._isLocked() && generation === this._generation) {
+        if (!this._isLocked() && this._consent.query_exists(null) && generation === this._generation) {
             this._cancel();
             this._enqueue(true, this._owner, this._selection.get_mimetypes(CLIPBOARD));
             this._setObserver();
@@ -159,17 +168,28 @@ export default class MarkveilClipboard extends Extension {
         if (!this._checkClient(invocation))
             return;
         let restored = false;
-        if (!this._isLocked() && bytes.length > 0 && bytes.length <= MAX_BYTES && !bytes.includes(0)) {
+        if (!this._isLocked() && this._consent.query_exists(null) &&
+            bytes.length > 0 && bytes.length <= MAX_BYTES && !bytes.includes(0)) {
             try {
-                this._ownedSource = Meta.SelectionSourceMemory.new(
+                const source = Meta.SelectionSourceMemory.new(
                     'text/plain;charset=utf-8', new GLib.Bytes(bytes));
-                this._selection.set_owner(CLIPBOARD, this._ownedSource);
+                this._releaseRestored();
+                this._ownedSource = source;
+                this._ownedSignal = source.connect('deactivated', () => this._releaseRestored());
+                this._selection.set_owner(CLIPBOARD, source);
                 restored = true;
             } catch {
-                this._ownedSource = null;
+                this._releaseRestored();
             }
         }
         invocation.return_value(new GLib.Variant('(b)', [restored]));
+    }
+
+    _releaseRestored() {
+        if (this._ownedSignal)
+            this._ownedSource.disconnect(this._ownedSignal);
+        this._ownedSignal = 0;
+        this._ownedSource = null;
     }
 
     _setObserver() {
@@ -211,7 +231,7 @@ export default class MarkveilClipboard extends Extension {
         this._owner = source;
         if (source && source === this._ownedSource)
             return;
-        this._ownedSource = null;
+        this._releaseRestored();
         if (!this._isLocked() && this._enabled)
             this._enqueue(false, source, source?.get_mimetypes() ?? []);
         this._setObserver();
@@ -231,6 +251,10 @@ export default class MarkveilClipboard extends Extension {
     _pump() {
         if (this._pending || this._delivery || !this._queued || !this._client || this._isLocked())
             return;
+        if (!this._consent.query_exists(null)) {
+            this._disconnectClient();
+            return;
+        }
         const next = this._queued;
         this._queued = null;
         if (!next.target) {
@@ -270,7 +294,7 @@ export default class MarkveilClipboard extends Extension {
         if (this._pending !== request)
             return;
         this._pending = null;
-        const valid = this._client && !this._isLocked() &&
+        const valid = this._client && !this._isLocked() && this._consent.query_exists(null) &&
             request.generation === this._generation &&
             request.owner === this._owner &&
             (!request.cancellable.is_cancelled() || request.timedOut);

@@ -63,3 +63,17 @@ def test_transfer_bounds_encoding_and_status(capture):
     capture.on_status.assert_called_with("The last clipboard item exceeded the size limit.")
     capture.receive(":1.2", offer(kind="latin-1", data=b"\xe9" * 512))
     capture.on_text.assert_called_once_with("é" * 512, False)
+
+
+
+def test_bridge_must_be_exported_by_gnome_shell(capture):
+    capture.owner = None
+    capture.bus = Mock()
+    capture.bus.call_sync.return_value = GLib.Variant("(s)", (":1.2",))
+    capture._configure = Mock()
+    capture._appeared(capture.bus, "bridge", ":1.3")
+    assert capture.owner is None
+    capture._configure.assert_not_called()
+    capture._appeared(capture.bus, "bridge", ":1.2")
+    assert capture.owner == ":1.2"
+    capture._configure.assert_called_once()

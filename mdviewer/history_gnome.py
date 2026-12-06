@@ -44,6 +44,16 @@ class GnomeCapture:
         return self.available and self._wanted and not self.locked
 
     def _appeared(self, _bus, _name, owner):
+        try:
+            shell = self.bus.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                "GetNameOwner", GLib.Variant("(s)", ("org.gnome.Shell",)),
+                GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NO_AUTO_START, 500, None,
+            )
+        except GLib.Error:
+            return
+        if shell.get_child_value(0).get_string() != owner:
+            return
         self.owner = owner
         self._configured = None
         self._configure()
