@@ -23,6 +23,12 @@ IPC_XML = """
       <arg type="b" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="BridgeOffer">
+      <arg type="u" direction="in"/>
+      <arg type="b" direction="in"/>
+      <arg type="s" direction="in"/>
+      <arg type="ay" direction="in"/>
+    </method>
   </interface>
 </node>
 """

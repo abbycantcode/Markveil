@@ -143,7 +143,7 @@ On native X11 with XFixes, choose **Enable Capture** once. A lightweight history
 
 The default limit is 100 distinct entries of up to 64 KiB each. **Limits** adjusts both, with an overall cap of 16 MiB. History stays in memory. Eligible text can include private material. Use **Pause** before copying it or **Clear History** to remove retained entries. **Disable Capture** clears history and turns off capture at future logins.
 
-Wayland sessions use manual capture through Clipboard Studio. The picker reports when background observation or lock detection is unavailable. See the [desktop verification matrix](docs/clipboard-history-verification.md) for tested behavior.
+On **GNOME 46 Wayland**, run `mdv --clipboard-history-install-gnome` from your GNOME session to install the Markveil Shell extension for your user account and opt in to background history. Sign out of GNOME and back in once to load the local extension. The process then starts at login, even when Studio stays closed. Set **Super+V** from the picker to open History directly. Other Wayland sessions use manual capture through Clipboard Studio. The picker reports when background observation or lock detection is unavailable. See the [desktop verification matrix](docs/clipboard-history-verification.md) for tested behavior.
 
 ### Technical & source file views
 Open structured data, diagrams, agentic rules, and source code directly in Markveil:

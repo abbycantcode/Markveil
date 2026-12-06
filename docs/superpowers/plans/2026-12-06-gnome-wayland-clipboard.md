@@ -1,0 +1,8 @@
+# GNOME Wayland clipboard implementation plan
+
+Add background clipboard history on GNOME 46 for Ubuntu 24.04. The live Wayland registry advertises the focused clipboard protocol and offers neither background data-control protocol.
+
+1. Add an optional GNOME Shell extension under extensions/clipboard-history@markveil. Listen to Mutter's regular clipboard owner changes only while Markveil has opted in. Negotiate plain-text targets, honor exclusion hints, request at most the configured limit plus one byte, and cancel on replacement, pause, clear, timeout or lock.
+2. Connect the extension to the existing GTK history process over the user session bus. Match the compositor's Wayland socket and seat, authenticate each side by its unique bus name, and send offers with one outstanding delivery. Apply generation checks, existing history limits and strict UTF-8 validation in the receiver. Use compositor-owned plain text for explicit restores.
+3. Keep X11 and manual fallback behavior. Start the history process from the existing opt-in login entry, wait for the GNOME extension if Shell is still starting, and report its availability in the picker. Stage the extension via an explicit user-level installation command.
+4. Test the extension on a disposable GNOME 46 Wayland compositor using synthetic copies while all Markveil windows are closed. Verify mixed clipboard types, oversize, pause, clear, restore and the Super+V path separately. Check the actual desktop's runtime capabilities and record the result. New local extensions may require one logout/login before the running Shell discovers them.

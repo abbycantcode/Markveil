@@ -33,6 +33,7 @@ class LaunchOptions:
     clipboard_history: bool = False
     clipboard_history_service: bool = False
     clipboard_history_shortcut: bool = False
+    clipboard_history_install_gnome: bool = False
     clipboard_history_record: bool = False
     clipboard_history_draft: bool = False
     clipboard_history_converted: bool = False
@@ -96,6 +97,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--clipboard-history-shortcut",
         action="store_true",
         help="Register Super+V for History on GNOME if the shortcut is free.",
+    )
+    clipboard_group.add_argument(
+        "--clipboard-history-install-gnome",
+        action="store_true",
+        help="Install the GNOME Wayland extension and enable background capture at login.",
     )
     for flag in ("service", "record", "draft"):
         clipboard_group.add_argument(
@@ -172,7 +178,7 @@ def parse_args(
 
     history_command = any((
         ns.clipboard_history, ns.clipboard_history_service, ns.clipboard_history_record,
-        ns.clipboard_history_shortcut,
+        ns.clipboard_history_shortcut, ns.clipboard_history_install_gnome,
     ))
     if (history_command or ns.clipboard_history_draft) and (raw_files or ns.diff or ns.git_diff):
         parser.error("clipboard history commands cannot be combined with files or diffs")
@@ -230,6 +236,7 @@ def parse_args(
         clipboard_history=ns.clipboard_history,
         clipboard_history_service=ns.clipboard_history_service,
         clipboard_history_shortcut=ns.clipboard_history_shortcut,
+        clipboard_history_install_gnome=ns.clipboard_history_install_gnome,
         clipboard_history_record=ns.clipboard_history_record,
         clipboard_history_draft=ns.clipboard_history_draft,
         clipboard_history_converted=ns.clipboard_history_converted,
@@ -241,6 +248,19 @@ def main(argv: list[str] | None = None) -> int:
     full_argv = sys.argv if argv is None else argv
     prog = full_argv[0] if full_argv else "markveil"
     options = parse_args(full_argv[1:])
+
+    if options.clipboard_history_install_gnome:
+        from gi.repository import GLib
+
+        from mdviewer.history_gnome_setup import install_gnome_clipboard
+
+        try:
+            install_gnome_clipboard()
+        except (OSError, RuntimeError, GLib.Error) as exc:
+            print(f"Could not install the GNOME clipboard extension: {exc}", file=sys.stderr)
+            return 1
+        print("GNOME clipboard extension installed. Sign out of GNOME and back in to load it.")
+        return 0
 
     if options.clipboard_history_shortcut:
         from mdviewer.history_shortcut import set_gnome_shortcut

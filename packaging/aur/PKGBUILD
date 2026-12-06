@@ -33,6 +33,9 @@ package() {
   local appdir="${pkgdir}/usr/share/${pkgname}"
   install -dm755 "${appdir}"
   cp -a mdviewer assets skills "${appdir}/"
+  if [[ -d extensions ]]; then
+    cp -a extensions "${appdir}/"
+  fi
   install -Dm755 md_viewer.py "${appdir}/md_viewer.py"
 
   # Compile bytecode for faster startup

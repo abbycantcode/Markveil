@@ -123,22 +123,24 @@ class Picker(Gtk.ApplicationWindow):
                 self.results.set_cursor(selection, None, False)
         enabled = self.app.preferences.enabled
         if self.app.observing:
-            label = "Capturing plain text in this X11 session."
+            label = f"Capturing plain text in this {self.app.capture_platform} session."
         elif enabled and self.app.paused:
             label = "Capture paused. Existing items are available."
         elif self.app.capture_error:
             label = self.app.capture_error + " Use Clipboard Studio for manual capture."
         else:
             label = "Capture is off. Explicit Studio captures appear here as manual entries."
-        if enabled and self.app.capture is not None and not self.app.lock_known:
+        if enabled and self.app.capture_available and not self.app.lock_known:
             label += " Screen lock detection is unavailable."
         self.mode.set_text(label)
         self.enable.set_label("Disable Capture…" if enabled else "Enable Capture…")
-        self.pause.set_visible(enabled and self.app.capture is not None)
+        self.pause.set_visible(enabled and self.app.capture_available)
         self.pause.set_label("Resume" if self.app.paused else "Pause")
         self.retry.set_visible(bool(self.app.capture_error) or self.app.disable_pending)
         self.retry.set_label("Retry Saving Opt-Out" if self.app.disable_pending else "Retry Observation")
-        self.capture.set_label("Capture Current" if self.app.capture else "Capture in Studio")
+        self.capture.set_label(
+            "Capture Current" if enabled and self.app.capture_available else "Capture in Studio"
+        )
         if self.app.current:
             self.current.set_text(self.app.current.preview)
         else:

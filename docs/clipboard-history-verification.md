@@ -1,18 +1,18 @@
 # Clipboard History desktop verification
 
-The initial build is the native GTK3 checkout on Ubuntu 24.04.5, tested on an AMD Ryzen 5 5600U. The X11 checks used Xephyr 21.1.12 with XFixes 6.0.0, GTK 3.24.41 and a private D-Bus session. Clipboard fixtures used GTK selection owners and the Markveil picker. The GNOME shortcut probe used GNOME Shell 46.0 and GNOME Settings Daemon in a separate nested X11 display. The Wayland probe used an isolated GNOME Shell 46.0 / Mutter 46.2 compositor.
+The initial build is the native GTK3 checkout on Ubuntu 24.04.5, tested on an AMD Ryzen 5 5600U. The X11 checks used Xephyr 21.1.12 with XFixes 6.0.0, GTK 3.24.41 and a private D-Bus session. Clipboard fixtures used GTK selection owners and the Markveil picker. The GNOME shortcut probe used GNOME Shell 46.0 and GNOME Settings Daemon in a separate nested X11 display. The Wayland probe used an isolated GNOME Shell 46.0 / Mutter 46.2 compositor on the same Ubuntu workstation, with the Markveil extension enabled.
 
 | Test environment | Background observation | One-shot read | Clipboard write | Global shortcut | Lock detection |
 | --- | --- | --- | --- | --- | --- |
 | Xephyr X11 from the source checkout | Pass for native X11 ownership changes, exclusion hints and incremental transfer | Pass for regular plain text | Pass after picker dismissal and verified failure handling | Manual command; desktop binding untested | Untested |
 | Nested GNOME X11 from the source checkout | Pass for headless service start | See Xephyr tests | See Xephyr tests | Super+V dispatched to the picker after reassigning from Notifications in isolated settings | Untested |
-| Headless GNOME Wayland from the source checkout | Unsupported; manual mode shown | Manual entry admission and display verified; reading from a focused source untested | Unfocused write refused with picker open; focused write untested | GNOME configuration verified in isolation; Wayland key dispatch untested | Untested |
+| Headless GNOME Wayland with the Markveil extension | Pass for native GTK Ctrl+C while Studio and the picker were closed, eight-copy recall, format exclusion, overflow recovery and pause | Compositor reads verified; ordinary focused GTK fallback is separate | Compositor restore and byte-for-byte read after picker dismissal passed | Super+V opened the already populated picker through GNOME Settings Daemon | Shell lock mode stopped capture and unlock skipped the locked interval |
 | Other Wayland compositors and XWayland inside Wayland | Manual mode | Untested | Untested | Desktop-defined binding | Untested |
 | Native GNOME, Plasma or Xfce Xorg logins, packaged builds, remote desktops and multiple seats | Untested | Untested | Untested | Untested | Untested |
 
 | Acceptance case | Evidence |
 | --- | --- |
-| A01 · Eight-copy recall | Eight synthetic X11 copies with the picker dismissed, followed by CLI launch, search beyond the preview, byte-for-byte restore and reread after dismissal. GNOME shortcut setup and actual picker dispatch were verified separately in nested X11. Full terminal/browser/editor acceptance remains untested. |
+| A01 · Eight-copy recall | Eight synthetic X11 copies with the picker dismissed, followed by CLI launch, search beyond the preview, byte-for-byte restore and reread after dismissal. GNOME shortcut setup and actual picker dispatch were verified separately in nested X11. The isolated GNOME Wayland run also captured a physical-equivalent Ctrl+C from a separate native GTK process and opened the populated picker through Super+V. Full terminal/browser/editor acceptance remains untested. |
 | A02 · Order and capacity | Automated duplicate promotion, oldest-first eviction, and immediate limit trimming. |
 | A03 · Size and fidelity | Automated tests at 65,535–65,537 UTF-8 bytes, including multibyte characters, and recall with indentation, CR/LF, combining characters and final newline. Oversized X11 clipboard text remained available to its original owner. |
 | A04 · Mixed formats | Strict plain-text target negotiation and a real hinted X11 offer whose content was never requested. Existing Studio HTML-conversion tests pass. Real source-app coverage for rich and file-only offers remains untested. |
@@ -24,3 +24,5 @@ The initial build is the native GTK3 checkout on Ubuntu 24.04.5, tested on an AM
 | A10 · Existing workflows and privacy | Existing Studio and shortcut smoke tests pass. The transient draft test checks that a synthetic clipboard marker is absent from the hot-exit database. A clipboard draft opens without rendering its hidden preview and blocks remote images when Preview is explicitly opened. |
 
 On this host, the pre-existing Markdown renderer benchmark also fails on unchanged main, taking 106 ms against the 90 ms prose budget. It measures a separate renderer path.
+
+On the Ubuntu workstation’s live GNOME Wayland session the Wayland registry exposed `wl_data_device_manager` and no background data-control protocol. The optional extension is the capture path on GNOME 46. GNOME discovers a newly installed local extension at the next sign-in.
