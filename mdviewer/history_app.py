@@ -101,8 +101,8 @@ class HistoryApplication(Gtk.Application):
             self.picker.present_with_time(event)
         else:
             self.picker.present()
-        self.picker.search.grab_focus()
         self.picker.refresh()
+        self.picker.focus_search()
 
     def _picker_destroyed(self, _window) -> None:
         self.picker = None
