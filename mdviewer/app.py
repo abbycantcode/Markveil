@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import replace
+from os.path import isfile
 from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote, urlparse
@@ -531,7 +532,7 @@ class MarkdownViewerApp(Gtk.Application):
         for child in self._menu_recent_box.get_children():
             child.destroy()
 
-        existing = [Path(p) for p in self.config.recent_files if Path(p).is_file()]
+        existing = [Path(p) for p in self.config.recent_files if isfile(p)]
         for path in existing:
             try:
                 parent = str(Path("~") / path.parent.relative_to(Path.home()))
@@ -663,17 +664,17 @@ class MarkdownViewerApp(Gtk.Application):
         for snapshot in snapshots:
             active_tab = None
             for index, saved in enumerate(snapshot.tabs):
-                missing_path = None
-                if saved.file_path and not Path(saved.file_path).is_file():
+                unavailable_path = None
+                if saved.file_path and not isfile(saved.file_path):
                     if saved.text is None:
                         continue
-                    missing_path = saved.file_path
+                    unavailable_path = saved.file_path
                     saved = replace(saved, file_path=None, watch_enabled=False, dirty=True)
 
                 tab = self._add_tab(self._create_document_tab(restored=saved))
-                if missing_path:
+                if unavailable_path:
                     tab.show_notice(
-                        f"Recovered draft for {missing_path}. Use Save As to choose where to save it.",
+                        f"Recovered draft for {unavailable_path}.",
                         Gtk.MessageType.WARNING,
                     )
                 selected_tab = tab

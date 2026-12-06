@@ -153,9 +153,9 @@ class DocumentTab(Gtk.Box):
             clipboard_mode = restored.clipboard_mode
             clipboard_was_html = restored.clipboard_was_html
 
-        self.current_file: str | None = (
-            str(Path(file_path).resolve()) if file_path else None
-        )
+        self.current_file: str | None = file_path or None
+        if self.current_file and restored is None:
+            self.current_file = str(Path(self.current_file).resolve())
         self.display_name: str = (
             display_name
             or (Path(self.current_file).name if self.current_file else "Untitled.md")

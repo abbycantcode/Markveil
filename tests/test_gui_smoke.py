@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -354,7 +355,8 @@ def test_hot_exit_restores_open_tabs_and_unsaved_work(
     edited = tmp_path / "edited.md"
     clean = tmp_path / "clean.md"
     missing = tmp_path / "missing.md"
-    for path in (edited, clean, missing):
+    inaccessible = tmp_path / "inaccessible.md"
+    for path in (edited, clean, missing, inaccessible):
         path.write_text("# Original\n", encoding="utf-8")
 
     def edit_and_quit(app: MarkdownViewerApp) -> None:
@@ -368,6 +370,8 @@ def test_hot_exit_restores_open_tabs_and_unsaved_work(
         app.open_file(str(clean), readonly=True)
         lost_tab = app.open_file(str(missing))
         lost_tab.source_buffer.set_text("")
+        inaccessible_tab = app.open_file(str(inaccessible))
+        inaccessible_tab.source_buffer.set_text("# Recovered draft\n")
         app.action_new_tab()
         untitled = app.get_active_tab()
         untitled.source_buffer.set_text("# Untitled draft\n")
@@ -397,8 +401,15 @@ def test_hot_exit_restores_open_tabs_and_unsaved_work(
     clean.write_text("# Fresh disk content\n", encoding="utf-8")
     missing.unlink()
 
+    original_stat = os.stat
+
+    def stat_with_inaccessible_file(path, *args, **kwargs):
+        if path in (inaccessible, str(inaccessible)):
+            raise PermissionError("File is inaccessible")
+        return original_stat(path, *args, **kwargs)
+
     def verify_and_close(app: MarkdownViewerApp) -> None:
-        draft, untitled, reader, recovered = app.get_all_tabs()
+        draft, untitled, reader, recovered, inaccessible_draft = app.get_all_tabs()
         assert app.get_active_tab() is draft
         assert draft.current_file == str(edited)
         assert draft.get_text() == "# Edited draft\n"
@@ -415,6 +426,8 @@ def test_hot_exit_restores_open_tabs_and_unsaved_work(
         assert reader.get_text() == "# Fresh disk content\n"
         assert recovered.current_file is None and recovered.dirty
         assert recovered.display_name == missing.name and recovered.get_text() == ""
+        assert inaccessible_draft.current_file is None and inaccessible_draft.dirty
+        assert inaccessible_draft.get_text() == "# Recovered draft\n"
 
         prompts = []
 
@@ -432,7 +445,9 @@ def test_hot_exit_restores_open_tabs_and_unsaved_work(
         _pump_events()
         assert not app.get_windows()
 
-    _run_app_scenario(MarkdownViewerApp(), verify_and_close)
+    with monkeypatch.context() as inaccessible_file:
+        inaccessible_file.setattr(os, "stat", stat_with_inaccessible_file)
+        _run_app_scenario(MarkdownViewerApp(), verify_and_close)
 
     def verify_empty(app: MarkdownViewerApp) -> None:
         assert app.get_all_tabs() == []
