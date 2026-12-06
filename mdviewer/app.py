@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
+from os.path import isfile
 from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
 import gi
+
+from mdviewer.session import SessionSnapshot, SessionStore
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
@@ -166,6 +170,8 @@ class MarkdownViewerApp(Gtk.Application):
         )
         self.launch_options: LaunchOptions = launch_options or LaunchOptions(files=[])
         self.config: AppConfig = load_config()
+        self._session_store = SessionStore()
+        self._session_saved_on_exit = False
         if self.launch_options.theme:
             self.config.theme = self.launch_options.theme
 
@@ -526,7 +532,7 @@ class MarkdownViewerApp(Gtk.Application):
         for child in self._menu_recent_box.get_children():
             child.destroy()
 
-        existing = [Path(p) for p in self.config.recent_files if Path(p).is_file()]
+        existing = [Path(p) for p in self.config.recent_files if isfile(p)]
         for path in existing:
             try:
                 parent = str(Path("~") / path.parent.relative_to(Path.home()))
@@ -643,7 +649,41 @@ class MarkdownViewerApp(Gtk.Application):
                 )
             return
 
-        self._content_stack.set_visible_child_name("welcome")
+        if not (opts.quick or opts.readonly):
+            self._restore_session()
+
+    def _restore_session(self) -> None:
+        assert self.notebook is not None
+        try:
+            snapshots = self._session_store.restore()
+        except OSError as exc:
+            self.show_status_toast(f"Could not restore the previous session: {exc}")
+            return
+
+        selected_tab = None
+        for snapshot in snapshots:
+            active_tab = None
+            for index, saved in enumerate(snapshot.tabs):
+                unavailable_path = None
+                if saved.file_path and not isfile(saved.file_path):
+                    if saved.text is None:
+                        continue
+                    unavailable_path = saved.file_path
+                    saved = replace(saved, file_path=None, watch_enabled=False, dirty=True)
+
+                tab = self._add_tab(self._create_document_tab(restored=saved))
+                if unavailable_path:
+                    tab.show_notice(
+                        f"Recovered draft for {unavailable_path}.",
+                        Gtk.MessageType.WARNING,
+                    )
+                selected_tab = tab
+                if index == snapshot.active_tab:
+                    active_tab = tab
+            selected_tab = active_tab or selected_tab
+
+        if selected_tab is not None:
+            self.notebook.set_current_page(self.notebook.page_num(selected_tab))
 
     def _start_deferred_clipboard_launch(self) -> None:
         """Open Clipboard Studio cleanly under Wayland by deferring read until focus/map."""
@@ -1662,14 +1702,27 @@ class MarkdownViewerApp(Gtk.Application):
                     self.open_file(path)
 
     def _on_window_delete(self, _win: Gtk.Window, _event: Gdk.Event) -> bool:
-        for tab in list(self.get_all_tabs()):
-            if not self.close_tab(tab):
-                return True  # User cancelled quit
+        if self._session_saved_on_exit:
+            return False
+        assert self.notebook is not None
+        try:
+            snapshot = SessionSnapshot(
+                [tab.snapshot() for tab in self.get_all_tabs()],
+                self.notebook.get_current_page(),
+            )
+            self._session_store.save(snapshot)
+        except OSError as exc:
+            self.show_status_toast(f"Could not save the session. Markveil is still open. {exc}")
+            return True
+        self._session_saved_on_exit = True
         self._cleanup_and_save()
         return False
 
     def do_shutdown(self) -> None:
-        self._cleanup_and_save()
+        try:
+            self._cleanup_and_save()
+        finally:
+            self._session_store.close()
         Gtk.Application.do_shutdown(self)
 
     def _cleanup_and_save(self) -> None:
@@ -1791,10 +1844,8 @@ class MarkdownViewerApp(Gtk.Application):
             self.action_open_search(replace=key_lower == Gdk.KEY_h)
             return True
         if key_lower == Gdk.KEY_q:
-            if self.window is not None and not self._on_window_delete(
-                self.window, Gdk.Event.new(Gdk.EventType.DELETE)
-            ):
-                self.quit()
+            if self.window is not None:
+                self.window.close()
             return True
 
         action = {

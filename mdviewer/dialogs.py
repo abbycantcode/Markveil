@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from os.path import isfile
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
@@ -246,7 +247,7 @@ class WelcomeView(Gtk.ScrolledWindow):
         for child in list(self._recent_list.get_children()):
             self._recent_list.remove(child)
 
-        existing = [p for p in paths if Path(p).is_file()]
+        existing = [p for p in paths if isfile(p)]
         for file_path in existing[:8]:
             path = Path(file_path)
             row = Gtk.ListBoxRow()

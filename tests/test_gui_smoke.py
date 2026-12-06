@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -338,6 +339,121 @@ def test_gui_multi_tab_and_readonly_quick_mode(
         assert a.notebook.get_show_tabs() is False
 
     _run_app_scenario(app, _verify)
+
+
+def test_hot_exit_restores_open_tabs_and_unsaved_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    state_dir = tmp_path / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state_dir))
+    state_dir.touch()  # Make the first snapshot write fail.
+
+    edited = tmp_path / "edited.md"
+    clean = tmp_path / "clean.md"
+    missing = tmp_path / "missing.md"
+    inaccessible = tmp_path / "inaccessible.md"
+    for path in (edited, clean, missing, inaccessible):
+        path.write_text("# Original\n", encoding="utf-8")
+
+    def edit_and_quit(app: MarkdownViewerApp) -> None:
+        def reject_prompt(*_args, **_kwargs):
+            pytest.fail("Quitting prompted to save an individual tab")
+
+        monkeypatch.setattr(app, "_confirm_leave_tab", reject_prompt)
+        edited_tab = app.get_active_tab()
+        edited_tab.source_buffer.set_text("# Edited draft\n")
+        edited_tab.review_session.add("Edited draft", "", "Check this.", line=1)
+        app.open_file(str(clean), readonly=True)
+        lost_tab = app.open_file(str(missing))
+        lost_tab.source_buffer.set_text("")
+        inaccessible_tab = app.open_file(str(inaccessible))
+        inaccessible_tab.source_buffer.set_text("# Recovered draft\n")
+        app.action_new_tab()
+        untitled = app.get_active_tab()
+        untitled.source_buffer.set_text("# Untitled draft\n")
+        app.notebook.reorder_child(untitled, 1)
+        app.notebook.set_current_page(0)
+
+        app.window.close()
+        _pump_events()
+        assert app.get_windows() == [app.window]
+        assert edited_tab.dirty and edited_tab.get_text() == "# Edited draft\n"
+        assert "Could not save the session" in app._toast_lbl.get_text()
+
+        state_dir.unlink()
+        shortcut = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+        shortcut.keyval = Gdk.KEY_q
+        shortcut.state = Gdk.ModifierType.CONTROL_MASK
+        assert app._on_key_press(app.window, shortcut)
+        _pump_events()
+        assert not app.get_windows()
+
+    _run_app_scenario(
+        MarkdownViewerApp(LaunchOptions(files=[str(edited)], mode="split", watch=True)),
+        edit_and_quit,
+    )
+    assert edited.read_text(encoding="utf-8") == "# Original\n"
+    edited.write_text("# Changed on disk\n", encoding="utf-8")
+    clean.write_text("# Fresh disk content\n", encoding="utf-8")
+    missing.unlink()
+
+    original_stat = os.stat
+
+    def stat_with_inaccessible_file(path, *args, **kwargs):
+        if path in (inaccessible, str(inaccessible)):
+            raise PermissionError("File is inaccessible")
+        return original_stat(path, *args, **kwargs)
+
+    def verify_and_close(app: MarkdownViewerApp) -> None:
+        draft, untitled, reader, recovered, inaccessible_draft = app.get_all_tabs()
+        assert app.get_active_tab() is draft
+        assert draft.current_file == str(edited)
+        assert draft.get_text() == "# Edited draft\n"
+        assert draft.dirty and draft.source_buffer.get_modified()
+        assert draft.view_mode == "split" and draft.watch_enabled
+        assert draft._conflict_infobar.get_visible()
+        assert draft.has_unexported_comments()
+        [comment] = draft.review_session.list()
+        assert (comment.feedback, comment.line) == ("Check this.", 1)
+
+        assert untitled.current_file is None and untitled.dirty
+        assert untitled.get_text() == "# Untitled draft\n"
+        assert reader.current_file == str(clean) and reader.readonly and not reader.dirty
+        assert reader.get_text() == "# Fresh disk content\n"
+        assert recovered.current_file is None and recovered.dirty
+        assert recovered.display_name == missing.name and recovered.get_text() == ""
+        assert inaccessible_draft.current_file is None and inaccessible_draft.dirty
+        assert inaccessible_draft.get_text() == "# Recovered draft\n"
+
+        prompts = []
+
+        def cancel_close(tab, *, closing):
+            assert closing
+            prompts.append(tab)
+            return False
+
+        monkeypatch.setattr(app, "_confirm_leave_tab", cancel_close)
+        assert not app.close_tab(untitled)
+        assert prompts == [untitled]
+        for tab in app.get_all_tabs():
+            assert app.close_tab(tab, force=True)
+        app.window.close()
+        _pump_events()
+        assert not app.get_windows()
+
+    with monkeypatch.context() as inaccessible_file:
+        inaccessible_file.setattr(os, "stat", stat_with_inaccessible_file)
+        _run_app_scenario(MarkdownViewerApp(), verify_and_close)
+
+    def verify_empty(app: MarkdownViewerApp) -> None:
+        assert app.get_all_tabs() == []
+        assert app._content_stack.get_visible_child_name() == "welcome"
+
+    _run_app_scenario(MarkdownViewerApp(), verify_empty)
 
 
 def test_folio_document_navigation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
