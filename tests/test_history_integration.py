@@ -86,6 +86,19 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     picker.refresh()
     assert len(picker.rows) == 1
 
+    # A row click activates without a second press. Opening the adjacent
+    # preview leaves the clipboard alone and displays the exact full text.
+    assert picker.results.get_activate_on_single_click()
+    path = Gtk.TreePath.new_from_indices([0])
+    picker.results.row_activated(path, picker.preview_column)
+    assert picker.pages.get_visible_child_name() == "preview"
+    preview = picker.preview_text.get_buffer()
+    assert preview.get_text(*preview.get_bounds(), True) == originals[0]
+    assert clipboard.wait_for_text() == originals[-1]
+    picker.preview_back.clicked()
+    assert picker.pages.get_visible_child_name() == "history"
+    assert preview.get_char_count() == 0
+
     # A rejected write keeps the picker, selection and old order.
     original_claim = Gtk.selection_owner_set_for_display
     monkeypatch.setattr(Gtk, "selection_owner_set_for_display", lambda *_args: False)
@@ -100,7 +113,7 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     assert selected is not None
     assert app.admit(selected.text, True, True)
     assert app.history.entries[0] is not selected
-    picker.restore.clicked()
+    picker.results.row_activated(path, picker.results.get_column(0))
     assert app.picker is None
     restored = clipboard.wait_for_contents(Gdk.Atom.intern("UTF8_STRING", False))
     assert bytes(restored.get_data()).decode() == originals[0]

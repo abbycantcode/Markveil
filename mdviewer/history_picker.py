@@ -21,9 +21,12 @@ class Picker(Gtk.ApplicationWindow):
         self.connect("key-press-event", self._window_key)
         self.connect("destroy", self._cancel_refresh)
         self._refresh_source = 0
+        self._preview_entry: HistoryEntry | None = None
 
+        self.pages = Gtk.Stack()
+        self.add(self.pages)
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
-        self.add(layout)
+        self.pages.add_named(layout, "history")
         self.mode = Gtk.Label(xalign=0, wrap=True)
         layout.pack_start(self.mode, False, False, 0)
 
@@ -54,15 +57,23 @@ class Picker(Gtk.ApplicationWindow):
         layout.pack_start(self.search, False, False, 0)
 
         self.rows = Gtk.ListStore(str, str, object)
-        self.results = Gtk.TreeView(model=self.rows, headers_visible=True)
-        self.results.get_accessible().set_name("Clipboard entries")
-        self.results.connect("row-activated", self._restore_row)
+        self.results = Gtk.TreeView(
+            model=self.rows, headers_visible=True, activate_on_single_click=True,
+        )
+        accessible = self.results.get_accessible()
+        accessible.set_name("Clipboard entries")
+        accessible.set_description("Click an entry or press Enter to copy it. Press Space to preview the selected entry.")
+        self.results.connect("row-activated", self._activate_row)
+        self.results.connect("key-press-event", self._results_key)
         self.results.get_selection().connect("changed", self._selection_changed)
         preview = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=6)
-        preview_column = Gtk.TreeViewColumn("Clipboard text", preview, text=0)
+        preview_column = Gtk.TreeViewColumn("Click text to copy", preview, text=0)
         preview_column.set_expand(True)
         self.results.append_column(preview_column)
         self.results.append_column(Gtk.TreeViewColumn("Source", Gtk.CellRendererText(), text=1))
+        preview_link = Gtk.CellRendererText(text="Preview", underline=Pango.Underline.SINGLE, xpad=9)
+        self.preview_column = Gtk.TreeViewColumn("", preview_link)
+        self.results.append_column(self.preview_column)
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, shadow_type=Gtk.ShadowType.IN)
         scroll.add(self.results)
         layout.pack_start(scroll, True, True, 0)
@@ -72,7 +83,7 @@ class Picker(Gtk.ApplicationWindow):
         layout.pack_start(self.state, False, False, 0)
         actions = Gtk.Box(spacing=6)
         layout.pack_start(actions, False, False, 0)
-        self.restore = self._button(actions, "Restore", self._restore_selected)
+        self.restore = self._button(actions, "Copy to Clipboard", self._restore_selected)
         self.restore.get_style_context().add_class("suggested-action")
         self.studio = self._button(actions, "Open in Markveil", self._open_selected)
         self.remove = self._button(actions, "Remove", self._remove_selected)
@@ -84,6 +95,35 @@ class Picker(Gtk.ApplicationWindow):
         shortcut_row.pack_start(shortcut, True, True, 0)
         if is_gnome():
             self._button(shortcut_row, "Set Super+V…", self._set_shortcut)
+        self._build_preview()
+
+    def _build_preview(self) -> None:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
+        self.pages.add_named(page, "preview")
+        controls = Gtk.Box(spacing=8)
+        page.pack_start(controls, False, False, 0)
+        self.preview_back = self._button(controls, "Back to History", self._close_preview)
+        copy = self._button(controls, "Copy to Clipboard", self._copy_preview)
+        copy.get_style_context().add_class("suggested-action")
+
+        self.preview_text = Gtk.TextView(
+            editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
+            left_margin=10, right_margin=10, top_margin=8, bottom_margin=8,
+        )
+        self.preview_text.get_accessible().set_name("Full clipboard text")
+        scroll = Gtk.ScrolledWindow(shadow_type=Gtk.ShadowType.IN)
+        scroll.add(self.preview_text)
+        page.pack_start(scroll, True, True, 0)
+
+        self.preview_status = Gtk.Label(xalign=0, wrap=True)
+        self.preview_status.set_no_show_all(True)
+        self.preview_status.get_accessible().set_role(Atk.Role.STATUSBAR)
+        page.pack_start(self.preview_status, False, False, 0)
+
+    def focus_search(self) -> None:
+        if self._preview_entry is not None:
+            self._close_preview()
+        self.search.grab_focus()
 
     @staticmethod
     def _button(box: Gtk.Box, label: str, action) -> Gtk.Button:
@@ -108,6 +148,8 @@ class Picker(Gtk.ApplicationWindow):
 
     def refresh(self) -> None:
         self._cancel_refresh()
+        if self._preview_entry is not None and self.app.history.find(self._preview_entry.text) is None:
+            self._close_preview()
         prior = self._selected()
         matches = self.app.history.search(self.search.get_text())
         displayed = [row[2] for row in self.rows]
@@ -163,8 +205,45 @@ class Picker(Gtk.ApplicationWindow):
         for button in (self.restore, self.studio, self.remove):
             button.set_sensitive(selected)
 
-    def _restore_row(self, _view, path, _column) -> None:
-        self.app.restore(self.rows[path][2])
+    def _activate_row(self, _view, path, column) -> None:
+        entry = self.rows[path][2]
+        if column == self.preview_column:
+            self.results.set_cursor(path, self.results.get_column(0), False)
+            self._show_preview(entry)
+        else:
+            self.app.restore(entry)
+
+    def _results_key(self, _widget, event) -> bool:
+        if event.keyval != Gdk.KEY_space or event.state & Gtk.accelerator_get_default_mod_mask():
+            return False
+        entry = self._selected()
+        if entry is not None:
+            self._show_preview(entry)
+        return True
+
+    def _show_preview(self, entry: HistoryEntry) -> None:
+        entry = self.app.history.find(entry.text)
+        if entry is None:
+            self.app.report("This entry is no longer in history.")
+            return
+        self._preview_entry = entry
+        self.preview_text.get_buffer().set_text(entry.text)
+        self.preview_status.hide()
+        self.pages.set_visible_child_name("preview")
+        self.preview_text.grab_focus()
+
+    def _close_preview(self) -> None:
+        self._preview_entry = None
+        self.preview_text.get_buffer().set_text("")
+        self.pages.set_visible_child_name("history")
+        self.results.grab_focus()
+
+    def _copy_preview(self) -> None:
+        if self._preview_entry is not None:
+            self.app.restore(self._preview_entry)
+            if self.app.picker is self:
+                self.preview_status.set_text(self.app.status or "Could not copy this entry.")
+                self.preview_status.show()
 
     def _restore_selected(self) -> None:
         entry = self._selected()
@@ -183,7 +262,10 @@ class Picker(Gtk.ApplicationWindow):
 
     def _window_key(self, _widget, event) -> bool:
         if event.keyval == Gdk.KEY_Escape:
-            self.destroy()
+            if self._preview_entry is None:
+                self.destroy()
+            else:
+                self._close_preview()
             return True
         return False
 
