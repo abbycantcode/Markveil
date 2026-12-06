@@ -438,6 +438,7 @@ class MarkdownViewerApp(Gtk.Application):
         main = page("main")
         self._add_menu_action(main, pop, "New Document", self.action_new_tab, "Ctrl+N")
         self._add_menu_action(main, pop, "Open Clipboard", self.action_open_clipboard, "Ctrl+Shift+V")
+        self._add_menu_action(main, pop, "Clipboard History", self.action_clipboard_history)
         submenu(main, "Recent Files", "recent")
 
         separator(main)
@@ -626,6 +627,16 @@ class MarkdownViewerApp(Gtk.Application):
             self._start_deferred_clipboard_launch()
             return
 
+        if opts.clipboard_history_draft:
+            self.open_text_tab(
+                text=opts.stdin_text or "",
+                display_name="Clipboard.md",
+                mode="edit",
+                clipboard_mode=True,
+                clipboard_was_html=opts.clipboard_history_converted,
+            )
+            return
+
         if opts.stdin_text is not None:
             self.open_text_tab(
                 text=opts.stdin_text,
@@ -735,7 +746,7 @@ class MarkdownViewerApp(Gtk.Application):
             return False
 
         self._pending_clipboard_attempts += 1
-        payload = read_clipboard_smart(prefer_html_convert=True)
+        payload = read_clipboard_smart(prefer_html_convert=True, record_history=False)
         if payload.text:
             self._cancel_pending_clipboard()
             tab.load_clipboard_payload(
@@ -1244,10 +1255,14 @@ class MarkdownViewerApp(Gtk.Application):
                 self.open_file(fname)
         fc.destroy()
 
+    def action_clipboard_history(self) -> None:
+        if not _clipboard_mod.show_clipboard_history():
+            self.show_status_toast("Could not open Clipboard History.")
+
     def action_open_clipboard(self) -> None:
-        payload = read_clipboard_smart(prefer_html_convert=True)
+        payload = read_clipboard_smart(prefer_html_convert=True, record_history=False)
         if payload.text:
-            _clipboard_mod.record_clipboard_history(payload.text, was_html=payload.was_html)
+            _clipboard_mod.record_clipboard_history(payload.text, was_html=payload.was_html, share=True)
             self.open_text_tab(
                 text=payload.text,
                 display_name="Clipboard.md",
@@ -1705,10 +1720,17 @@ class MarkdownViewerApp(Gtk.Application):
         if self._session_saved_on_exit:
             return False
         assert self.notebook is not None
+        tabs = self.get_all_tabs()
+        active = self.get_active_tab()
+        transient = [tab for tab in tabs if tab.clipboard_mode and tab.current_file is None]
+        for tab in transient:
+            if not self._confirm_leave_tab(tab, closing=True):
+                return True
+        restorable = [tab for tab in tabs if not tab.clipboard_mode or tab.current_file is not None]
         try:
             snapshot = SessionSnapshot(
-                [tab.snapshot() for tab in self.get_all_tabs()],
-                self.notebook.get_current_page(),
+                [tab.snapshot() for tab in restorable],
+                restorable.index(active) if active in restorable else max(0, len(restorable) - 1),
             )
             self._session_store.save(snapshot)
         except OSError as exc:

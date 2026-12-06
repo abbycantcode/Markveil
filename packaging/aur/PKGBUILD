@@ -18,6 +18,7 @@ depends=(
 )
 optdepends=(
   'wl-clipboard: Wayland clipboard fallback support'
+  'libxfixes: Background clipboard history on X11'
   'xclip: X11 clipboard fallback support'
   'xsel: alternative X11 clipboard fallback support'
   'git: visual --git-diff reviews against HEAD'
@@ -60,6 +61,9 @@ EOF
   fi
   install -Dm644 "${desktop_file}" "${pkgdir}/usr/share/applications/${desktop_file}"
   install -Dm644 md-viewer-clipboard.desktop "${pkgdir}/usr/share/applications/md-viewer-clipboard.desktop"
+  if [[ -f dev.abby.markveil.history.desktop ]]; then
+    install -Dm644 dev.abby.markveil.history.desktop "${pkgdir}/usr/share/applications/dev.abby.markveil.history.desktop"
+  fi
 
   # Application icons
   install -Dm644 assets/icons/markveil.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/markveil.svg"
@@ -70,5 +74,8 @@ EOF
   # License & docs
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
   install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  if [[ -f docs/clipboard-history-verification.md ]]; then
+    install -Dm644 docs/clipboard-history-verification.md "${pkgdir}/usr/share/doc/${pkgname}/docs/clipboard-history-verification.md"
+  fi
   install -Dm644 SECURITY.md "${pkgdir}/usr/share/doc/${pkgname}/SECURITY.md"
 }

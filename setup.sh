@@ -122,6 +122,10 @@ sed \
     -e "s|^Exec=md-viewer-clipboard|Exec=$HOME/.local/bin/md-viewer-clipboard|" \
     -e "s|^TryExec=md-viewer-clipboard|TryExec=$HOME/.local/bin/md-viewer-clipboard|" \
     "$SCRIPT_DIR/md-viewer-clipboard.desktop" > ~/.local/share/applications/md-viewer-clipboard.desktop
+sed \
+    -e "s|^Exec=mdv|Exec=$HOME/.local/bin/mdv|" \
+    -e "s|^TryExec=mdv|TryExec=$HOME/.local/bin/mdv|" \
+    "$SCRIPT_DIR/dev.abby.markveil.history.desktop" > ~/.local/share/applications/dev.abby.markveil.history.desktop
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database ~/.local/share/applications/ 2>/dev/null || true
 fi

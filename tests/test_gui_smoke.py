@@ -817,6 +817,7 @@ def test_agentic_env_sidebar_filtering_and_empty_clipboard(
     from mdviewer.cli import LaunchOptions
     from mdviewer.clipboard import ClipboardPayload
 
+    monkeypatch.setattr("mdviewer.history_ipc.share_entry", lambda *_args, **_kwargs: None)
     pending: list[Callable[[AgenticCatalog], None]] = []
 
     def _deferred_scan(callback, **_kwargs):
@@ -825,7 +826,7 @@ def test_agentic_env_sidebar_filtering_and_empty_clipboard(
     monkeypatch.setattr("mdviewer.env_browser.discover_agentic_catalog_async", _deferred_scan)
     monkeypatch.setattr(
         "mdviewer.app.read_clipboard_smart",
-        lambda prefer_html_convert=True: ClipboardPayload(text="", was_html=False),
+        lambda prefer_html_convert=True, **_kwargs: ClipboardPayload(text="", was_html=False),
     )
 
     rule_file = tmp_path / "AGENTS.md"
@@ -1023,9 +1024,10 @@ def test_html_clipboard_history_badge_rendering(
     from mdviewer.clipboard import ClipboardPayload, get_clipboard_history
 
     get_clipboard_history().clear()
+    monkeypatch.setattr("mdviewer.history_ipc.share_entry", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "mdviewer.app.read_clipboard_smart",
-        lambda prefer_html_convert=True: ClipboardPayload(text="", was_html=False),
+        lambda prefer_html_convert=True, **_kwargs: ClipboardPayload(text="", was_html=False),
     )
 
     app = MarkdownViewerApp(LaunchOptions(files=[]))
@@ -1206,3 +1208,29 @@ def test_cold_gi_imports_require_gdk3() -> None:
             timeout=15,
         )
         assert proc.returncode == 0, f"Cold import of {mod} failed: {proc.stderr}"
+
+
+def test_history_draft_stays_out_of_hot_exit(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    marker = "synthetic-transient-clipboard-marker-83d2351f"
+    options = LaunchOptions(files=[], clipboard_history_draft=True, stdin_text=marker)
+
+    def verify(app):
+        tab = app.get_active_tab()
+        assert tab.clipboard_mode and tab.view_mode == "edit"
+        assert tab.get_text() == marker
+        app.action_new_tab()
+        app.get_active_tab().source_buffer.set_text("ordinary recoverable draft")
+        app.window.close()
+        _pump_events()
+        assert not app.get_windows()
+
+    _run_app_scenario(MarkdownViewerApp(options), verify)
+    session = tmp_path / "state" / "markveil" / "sessions.sqlite3"
+    assert session.is_file()
+    assert marker.encode() not in session.read_bytes()
+    assert b"ordinary recoverable draft" in session.read_bytes()

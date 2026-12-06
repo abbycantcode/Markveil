@@ -30,6 +30,11 @@ class LaunchOptions:
     line: int | None = None
     section: str | None = None
     theme: str | None = None
+    clipboard_history: bool = False
+    clipboard_history_service: bool = False
+    clipboard_history_record: bool = False
+    clipboard_history_draft: bool = False
+    clipboard_history_converted: bool = False
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -75,11 +80,22 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Open files in read-only mode (disable editing/saving).",
     )
-    parser.add_argument(
+    clipboard_group = parser.add_mutually_exclusive_group()
+    clipboard_group.add_argument(
         "--clipboard",
         action="store_true",
         help="Open with current system clipboard contents (smart HTML-to-Markdown).",
     )
+    clipboard_group.add_argument(
+        "--clipboard-history",
+        action="store_true",
+        help="Open the clipboard history picker.",
+    )
+    for flag in ("service", "record", "draft"):
+        clipboard_group.add_argument(
+            f"--clipboard-history-{flag}", action="store_true", help=argparse.SUPPRESS,
+        )
+    parser.add_argument("--clipboard-history-converted", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--diff",
         nargs=2,
@@ -148,12 +164,30 @@ def parse_args(
     stream = sys.stdin if stdin_stream is None else stdin_stream
     stdin_text: str | None = None
 
-    if read_explicit_stdin:
+    history_command = any((ns.clipboard_history, ns.clipboard_history_service, ns.clipboard_history_record))
+    if (history_command or ns.clipboard_history_draft) and (raw_files or ns.diff or ns.git_diff):
+        parser.error("clipboard history commands cannot be combined with files or diffs")
+
+    if ns.clipboard_history_draft:
+        # This private entry point receives text through a pipe, with no newline
+        # normalization and no clipboard payload in the process arguments.
+        limit = 1024 * 1024
+        try:
+            data = getattr(stream, "buffer", stream).read(limit + 1)
+            if len(data) > limit:
+                parser.error("clipboard draft exceeds 1 MiB")
+            stdin_text = data.decode("utf-8") if isinstance(data, bytes) else data
+            if "\0" in stdin_text:
+                parser.error("invalid clipboard draft")
+        except (OSError, UnicodeError, ValueError):
+            parser.error("could not read clipboard draft")
+    elif read_explicit_stdin:
         data = _safe_read_stream(stream)
         stdin_text = data if data is not None else ""
     elif (
         not files
         and not ns.clipboard
+        and not history_command
         and not ns.diff
         and not ns.git_diff
         and not _safe_is_tty(stream)
@@ -184,6 +218,11 @@ def parse_args(
         line=ns.line,
         section=ns.section,
         theme=ns.theme,
+        clipboard_history=ns.clipboard_history,
+        clipboard_history_service=ns.clipboard_history_service,
+        clipboard_history_record=ns.clipboard_history_record,
+        clipboard_history_draft=ns.clipboard_history_draft,
+        clipboard_history_converted=ns.clipboard_history_converted,
     )
 
 
@@ -192,6 +231,14 @@ def main(argv: list[str] | None = None) -> int:
     full_argv = sys.argv if argv is None else argv
     prog = full_argv[0] if full_argv else "markveil"
     options = parse_args(full_argv[1:])
+
+    if any((options.clipboard_history, options.clipboard_history_service, options.clipboard_history_record)):
+        from mdviewer.history_app import run_picker
+
+        return run_picker(
+            service=options.clipboard_history_service,
+            record=options.clipboard_history_record,
+        )
 
     from mdviewer.app import MarkdownViewerApp
 

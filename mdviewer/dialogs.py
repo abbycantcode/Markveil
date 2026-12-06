@@ -23,7 +23,9 @@ from mdviewer.agent_cli import (  # noqa: E402
     detect_installed_agents,
     run_agent_async,
 )
-from mdviewer.clipboard import get_clipboard_history, write_clipboard_text  # noqa: E402
+from mdviewer.clipboard import (  # noqa: E402
+    get_clipboard_history, show_clipboard_history, write_clipboard_text,
+)
 from mdviewer.config import AppConfig  # noqa: E402
 from mdviewer.env_browser import AgenticEnvBrowser  # noqa: E402
 from mdviewer.gtk_styles import get_webview_bg_rgba  # noqa: E402
@@ -62,11 +64,21 @@ def clipboard_history_button(
         for child in box.get_children():
             box.remove(child)
 
+        from mdviewer.history import load_preferences
+
+        picker = Gtk.ModelButton()
+        picker.set_label("Open Clipboard History…")
+        picker.connect("clicked", lambda _button: (popover.popdown(), show_clipboard_history()))
+        box.pack_start(picker, False, False, 0)
+        if load_preferences().enabled:
+            box.show_all()
+            return
+
         entries = get_clipboard_history().entries()
         if entries:
             for entry in entries[:10]:
                 first_line = next(
-                    (line.strip() for line in entry.text.splitlines() if line.strip()),
+                    (line.strip() for line in entry.text[:label_limit * 4].splitlines() if line.strip()),
                     "(empty)",
                 )
                 if len(first_line) > label_limit:

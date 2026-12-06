@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import subprocess
-import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -53,7 +52,7 @@ class ClipboardEntry:
 
 
 def _make_preview(text: str, max_chars: int = _PREVIEW_MAX_CHARS) -> str:
-    collapsed = " ".join(text.split())
+    collapsed = " ".join(text[:max_chars * 4].split())
     if len(collapsed) <= max_chars:
         return collapsed
     return collapsed[: max_chars - 1].rstrip() + "…"
@@ -125,11 +124,26 @@ def get_clipboard_history() -> ClipboardHistory:
     return _CLIPBOARD_HISTORY
 
 
-def record_clipboard_history(text: str, *, was_html: bool) -> None:
-    try:
-        get_clipboard_history().record(text, was_html=was_html)
-    except Exception as exc:
-        print(f"[markveil] Failed to record clipboard history: {exc}", file=sys.stderr)
+def record_clipboard_history(
+    text: str, *, was_html: bool, explicit: bool = False, share: bool = False,
+) -> bool:
+    from mdviewer.history import payload_size
+
+    if payload_size(text) is None:
+        return False
+    if share:
+        from mdviewer.history_ipc import share_entry
+
+        result = share_entry(text, was_html, explicit=explicit)
+        if result is not None:
+            return result
+    return get_clipboard_history().record(text, was_html=was_html) is not None
+
+
+def show_clipboard_history() -> bool:
+    from mdviewer.history_ipc import launch_picker
+
+    return launch_picker()
 
 
 class _HtmlToMarkdownParser(HTMLParser):
@@ -515,13 +529,14 @@ def _resolve_clipboard_payload(
 
 
 def _record_payload(payload: ClipboardPayload) -> ClipboardPayload:
-    if payload.text and payload.text.strip():
-        source = "html" if payload.was_html else "text"
-        _CLIPBOARD_HISTORY.record(payload.text, source=source)
+    if payload.text:
+        record_clipboard_history(payload.text, was_html=payload.was_html)
     return payload
 
 
-def read_clipboard_smart(prefer_html_convert: bool = True) -> ClipboardPayload:
+def read_clipboard_smart(
+    prefer_html_convert: bool = True, *, record_history: bool = True,
+) -> ClipboardPayload:
     """Read clipboard contents, preferring clean Markdown over editor HTML wrappers."""
     _gtk, gdk, cb = _get_gtk_clipboard()
     if cb is not None and gdk is not None:
@@ -542,7 +557,7 @@ def read_clipboard_smart(prefer_html_convert: bool = True) -> ClipboardPayload:
                 plain_text = ""
         payload = _resolve_clipboard_payload(plain_text, raw_html, prefer_html_convert)
         if payload.text:
-            return _record_payload(payload)
+            return _record_payload(payload) if record_history else payload
 
     raw_html = ""
     if prefer_html_convert:
@@ -560,7 +575,7 @@ def read_clipboard_smart(prefer_html_convert: bool = True) -> ClipboardPayload:
         plain_text = _read_cli_plain_text()
 
     payload = _resolve_clipboard_payload(plain_text, raw_html, prefer_html_convert)
-    return _record_payload(payload)
+    return _record_payload(payload) if record_history else payload
 
 
 def flush_clipboard() -> None:

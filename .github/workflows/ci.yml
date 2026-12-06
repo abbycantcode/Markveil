@@ -57,6 +57,9 @@ jobs:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
           LIBGL_ALWAYS_SOFTWARE: "1"
           GDK_BACKEND: x11
+          XDG_SESSION_TYPE: x11
+          XDG_STATE_HOME: ${{ runner.temp }}/markveil-state
+          MARKVEIL_TEST_X11: "1"
         run: |
           xvfb-run -a -s "-screen 0 1440x900x24" \
             dbus-run-session -- .venv/bin/python -m pytest -v

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Markveil Clipboard History
+Comment=Find and restore clipboard text
+Exec=mdv --clipboard-history
+TryExec=mdv
+Icon=markveil
+Terminal=false
+Categories=Utility;
+StartupNotify=true

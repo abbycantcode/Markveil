@@ -378,6 +378,12 @@ class DocumentTab(Gtk.Box):
         )
         self._clipboard_bar.pack_start(self._clip_history_btn, False, False, 0)
 
+        self._keep_markdown = Gtk.Button(label="Keep as Markdown", tooltip_text="Keep this conversion in Clipboard History")
+        self._keep_markdown.set_no_show_all(True)
+        self._keep_markdown.connect("clicked", self._keep_clipboard_markdown)
+        self._clipboard_bar.pack_start(self._keep_markdown, False, False, 0)
+        self._keep_markdown.set_visible(was_html)
+
         copy_md_btn = Gtk.Button(label="Copy", tooltip_text="Copy Markdown")
         copy_md_btn.connect("clicked", self._on_copy_markdown_clicked)
         self._clipboard_bar.pack_start(copy_md_btn, False, False, 0)
@@ -1884,8 +1890,9 @@ class DocumentTab(Gtk.Box):
         if not self.readonly and self.view_mode == "preview":
             self.set_view_mode("edit", rerender=False)
         self._clipboard_status_lbl.set_text("")
+        self._keep_markdown.hide()
         self.show_notice(
-            "Clipboard is empty. Copy something, then choose Paste.",
+            "No text could be read from the clipboard. Focus Studio, copy text, and choose Paste to retry.",
             Gtk.MessageType.INFO,
         )
 
@@ -1902,13 +1909,14 @@ class DocumentTab(Gtk.Box):
             self.show_empty_clipboard_prompt()
             return
         if record_history:
-            record_clipboard_history(text, was_html=was_html)
+            record_clipboard_history(text, was_html=was_html, share=True)
         self.hide_notice()
         self._set_buffer_text(text, mark_clean=not mark_dirty)
         self.dirty = bool(mark_dirty)
         self._record_revision(text)
         self._clipboard_was_html = bool(was_html)
         self._clipboard_status_lbl.set_text("From HTML" if was_html else "Plain text")
+        self._keep_markdown.set_visible(was_html)
         self.render_preview(initial_scroll_ratio=0.0)
         self._notify_state_changed()
 
@@ -1953,13 +1961,20 @@ class DocumentTab(Gtk.Box):
             self._remote_img_banner_dismissed = True
 
     def paste_from_clipboard(self, prefer_html_convert: bool = True) -> None:
-        payload = read_clipboard_smart(prefer_html_convert=prefer_html_convert)
+        payload = read_clipboard_smart(prefer_html_convert=prefer_html_convert, record_history=False)
         if not payload.text:
             self.show_empty_clipboard_prompt()
             return
         self.load_clipboard_payload(
             payload.text, payload.was_html, record_history=True, mark_dirty=True
         )
+
+    def _keep_clipboard_markdown(self, _button: Gtk.Button) -> None:
+        kept = record_clipboard_history(self.get_text(), was_html=True, explicit=True, share=True)
+        if self._on_status_message:
+            self._on_status_message(
+                "Sent to Clipboard History" if kept else "No Markdown kept. The item may be empty or too large."
+            )
 
     def _on_copy_markdown_clicked(self, _btn: Gtk.Button) -> None:
         ok = write_clipboard_text(self.get_text())

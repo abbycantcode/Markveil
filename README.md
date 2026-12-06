@@ -30,7 +30,7 @@ Most Linux Markdown tools fall into two groups: Electron workspaces that consume
 | Portable `*.review.md` round-trip | Built-in (`Ctrl+Shift+M`) | None | None |
 | Visual `--git-diff` and `--diff` | Built-in (`Ctrl+D`) | Git extension | Text only |
 | Local CLI agents (9 CLIs, desktop `PATH`) | Built-in (`Ctrl+Shift+A`) | Paid add-on or extension | None |
-| Clipboard studio + bounded history | Built-in (`Ctrl+Shift+V` / `Super+Shift+M`) | External tool | None |
+| Clipboard studio + session history | Built-in (`Ctrl+Shift+V` / `mdv --clipboard-history`) | External tool | None |
 | Local source & `#L42` / `#L10-L20` anchors | Built-in | Built-in (VS Code) | None |
 
 Tradeoffs: Markveil targets Linux desktops with GTK3 and WebKit2GTK 4.1. It has no cloud sync, vault graph, or plugin marketplace.
@@ -132,8 +132,18 @@ Open multiple tabs, jump directly to `--line` or `--section`, launch split or ed
 Press `Ctrl+Shift+V` inside Markveil, press `Super+Shift+M` globally on GNOME, or run `md-viewer-clipboard` / `mdv --clipboard` to open clipboard contents in studio mode:
 - **On-demand HTML-to-Markdown.** A pure-Python `html.parser` converter turns copied rich HTML from browsers or docs into Markdown without a background daemon.
 - **Smart Markdown preservation.** When plain text already looks like structured Markdown and the HTML payload is only an editor syntax-highlight wrapper, Markveil keeps the original Markdown intact.
-- **Bounded history.** The **History ▾** popover (Welcome view and Clipboard bar) retains up to 15 deduplicated captures tagged `[HTML → MD]` or `[Text]` for quick reopening.
+- **Manual captures.** Explicit Studio captures are labelled as manual in History when background observation is off or unavailable. **Keep as Markdown** explicitly retains a converted clip.
 - **Wayland and X11 reliability.** Reads and writes via GTK clipboard with `wl-paste`/`wl-copy`, `xclip`, and `xsel` fallbacks, and flushes clipboard ownership on shutdown so copied text stays available after closing Markveil.
+
+### Clipboard History
+
+Open **Markveil Clipboard History** from your app launcher, **Clipboard History** from Markveil’s menu, or run `mdv --clipboard-history`. You can bind that command in your desktop’s shortcut settings. The existing Studio shortcuts continue to open Studio.
+
+On native X11 with XFixes, use **Enable Capture** to opt in. History follows the regular clipboard when Studio is closed and begins empty in each new session. Enter or **Restore** copies the selected entry back so you can paste it normally. **Open in Markveil** opens an editable draft. Save the draft explicitly if you want to keep it after closing Studio.
+
+The default limit is 100 distinct entries of up to 64 KiB each. **Limits** adjusts both, with an overall cap of 16 MiB. History stays in memory. Eligible text can include private material. Use **Pause** before copying it or **Clear History** to remove retained entries. **Disable Capture** clears history and turns off capture at future logins.
+
+Wayland sessions use manual capture through Clipboard Studio. The picker reports when background observation or lock detection is unavailable. See the [desktop verification matrix](docs/clipboard-history-verification.md) for tested behavior.
 
 ### Technical & source file views
 Open structured data, diagrams, agentic rules, and source code directly in Markveil:
@@ -228,6 +238,7 @@ mdv --clipboard --theme obsidian
 | `-q`, `--quick` | Minimal reader mode |
 | `--readonly` | Disable editing and saving |
 | `--clipboard` | Open system clipboard with HTML-to-Markdown conversion |
+| `--clipboard-history` | Open the session clipboard history picker |
 | `--diff FILE_A FILE_B` | Compare two files in diff view |
 | `--git-diff FILE` | Compare working-tree file against `git HEAD` |
 | `--line N` | Jump to 1-based line `N` on open |
