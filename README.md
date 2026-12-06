@@ -30,7 +30,7 @@ Most Linux Markdown tools fall into two groups: Electron workspaces that consume
 | Portable `*.review.md` round-trip | Built-in (`Ctrl+Shift+M`) | None | None |
 | Visual `--git-diff` and `--diff` | Built-in (`Ctrl+D`) | Git extension | Text only |
 | Local CLI agents (9 CLIs, desktop `PATH`) | Built-in (`Ctrl+Shift+A`) | Paid add-on or extension | None |
-| Clipboard studio + session history | Built-in (`Ctrl+Shift+V` / `mdv --clipboard-history`) | External tool | None |
+| Clipboard Studio + [session history](#clipboard-history) | Built-in (`Ctrl+Shift+V` / `Super+V` when configured) | External tool | None |
 | Local source & `#L42` / `#L10-L20` anchors | Built-in | Built-in (VS Code) | None |
 
 Tradeoffs: Markveil targets Linux desktops with GTK3 and WebKit2GTK 4.1. It has no cloud sync, vault graph, or plugin marketplace.
@@ -137,15 +137,23 @@ Press `Ctrl+Shift+V` inside Markveil, press `Super+Shift+M` globally on GNOME, o
 
 ### Clipboard History
 
-Open the compact History picker with **Super+V** (the Windows key plus V) after choosing **Set Super+V…** from the picker menu on GNOME. If GNOME Notifications already uses the chord, the picker can reassign it with your confirmation when Notifications has another configured shortcut. Existing custom shortcuts are preserved. You can also launch **Markveil Clipboard History** from the app launcher or bind `mdv --clipboard-history` in your desktop’s shortcut settings. The existing Studio shortcuts still open Studio.
+Find and reuse text you copied earlier in the session. On supported desktops, opt in to background capture once. A lightweight process records plain text while the editor and picker are closed.
 
-Select a clip with a click or the arrow keys. Press **Enter** to copy the full text and close the picker, then paste normally in the destination app. The picker’s menu contains **Preview**, **Open in Markveil**, and capture settings.
+<p align="center">
+  <img src="docs/screenshots/clipboard-history.png" width="440" alt="Markveil's Folio clipboard picker with search, five sample clips, and an Enter to copy hint" />
+</p>
 
-On native X11 with XFixes, choose **Enable capture** from the picker menu. A lightweight process starts at future logins and records copies while Studio and the picker are closed. Each login starts with an empty history. **Capture current clipboard** reads the clipboard on demand.
+Open **Markveil Clipboard History** from your app launcher or run `mdv --clipboard-history`. On GNOME, choose **Set Super+V…** in the picker menu to open it with the Windows key plus V. A conflicting GNOME Notifications shortcut can be reassigned with your confirmation when Notifications has another configured shortcut. On other desktops, bind the picker command in your shortcut settings.
 
-The default limit is 100 distinct entries of up to 64 KiB each. **History limits…** adjusts both, with an overall cap of 16 MiB. History stays in memory. Eligible text can include private material. Use **Pause capture** before copying it or **Clear history…** to remove retained entries. **Disable capture…** clears history and turns off capture at future logins.
+Search or scroll to a clip, then select it with a click or the arrow keys. Press **Enter** to copy its full text and close the picker. Paste in your destination app as usual. Press **Space** while the list has focus to preview a long clip, or choose **Preview** or **Open in Markveil** from the menu.
 
-On **GNOME 46 Wayland**, run `mdv --clipboard-history-install-gnome` from your GNOME session to install the Markveil Shell extension for your user account and opt in to background history. Sign out of GNOME and back in once to load the local extension. The process then starts at login, even when Studio stays closed. Set **Super+V** from the picker to open History directly. Other Wayland sessions use manual capture through Clipboard Studio. The picker reports when background observation or lock detection is unavailable. See the [desktop verification matrix](docs/clipboard-history-verification.md) for tested behavior.
+| Session | How to capture |
+| --- | --- |
+| **GNOME 46 Wayland** | Run `mdv --clipboard-history-install-gnome` from your GNOME session to install the bundled Shell extension and opt in. Sign out and back in once to load it. |
+| **Native X11 with XFixes** | Choose **Enable capture…** in the picker menu. It also starts capture at future logins. |
+| **Other Wayland sessions** | Open Clipboard Studio with `mdv --clipboard` to capture manually. |
+
+History stays in memory and starts empty at each login. The defaults are 100 distinct clips of up to 64 KiB each. **History limits…** adjusts both within an overall 16 MiB cap. Use **Pause capture** before copying private text. **Clear history…** removes retained clips, and **Disable capture…** clears history and turns off capture at future logins. See the [desktop verification matrix](docs/clipboard-history-verification.md) for tested combinations.
 
 ### Technical & source file views
 Open structured data, diagrams, agentic rules, and source code directly in Markveil:
@@ -160,7 +168,7 @@ Open structured data, diagrams, agentic rules, and source code directly in Markv
 **Ubuntu / Debian:**
 
 ```bash
-sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments
+sudo apt install python3-venv python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments python3-markdown python3-yaml
 ```
 
 **Fedora:**
