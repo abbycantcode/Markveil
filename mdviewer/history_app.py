@@ -17,10 +17,12 @@ from mdviewer.history import (  # noqa: E402
     MAX_ITEM_BYTES, History, HistoryEntry, HistoryLimits, HistoryPreferences, load_preferences,
     picker_id, save_limits, set_autostart,
 )
+from mdviewer.history_gnome import BRIDGE_UNAVAILABLE, GnomeCapture  # noqa: E402
 from mdviewer.history_ipc import (  # noqa: E402
     IMPORT_BYTES, INTERFACE, IPC_XML, launch, object_path, send_entry,
 )
 from mdviewer.history_picker import Picker  # noqa: E402
+from mdviewer.history_shortcut import is_gnome  # noqa: E402
 from mdviewer.history_x11 import X11Capture  # noqa: E402
 
 _RESTORE_TARGETS = ("UTF8_STRING", "text/plain;charset=utf-8", "text/plain")
@@ -35,6 +37,14 @@ def native_x11() -> bool:
     )
 
 
+def gnome_wayland() -> bool:
+    display = Gdk.Display.get_default()
+    return (
+        display is not None and display.__gtype__.name == "GdkWaylandDisplay"
+        and os.environ.get("XDG_SESSION_TYPE") == "wayland" and is_gnome()
+    )
+
+
 class HistoryApplication(Gtk.Application):
     def __init__(self) -> None:
         super().__init__(
@@ -44,12 +54,13 @@ class HistoryApplication(Gtk.Application):
         self.history = History(self.preferences.limits)
         self.current: HistoryEntry | None = None
         self.picker: Picker | None = None
-        self.capture: X11Capture | None = None
+        self.capture: X11Capture | GnomeCapture | None = None
         self.capture_error = ""
         self.status = ""
         self.paused = False
         self.locked = False
         self.lock_known = False
+        self._logind_locked = None
         self.disable_pending = False
         self._held = False
         self._owner: Gtk.Invisible | None = None
@@ -63,8 +74,13 @@ class HistoryApplication(Gtk.Application):
         if bus is not None:
             interface = Gio.DBusNodeInfo.new_for_xml(IPC_XML).lookup_interface(INTERFACE)
             self._ipc_registration = bus.register_object(
-                object_path(self.get_application_id()), interface, self._on_admit_call, None, None,
+                object_path(self.get_application_id()), interface, self._ipc_call, None, None,
             )
+            if gnome_wayland():
+                self.capture = GnomeCapture(
+                    bus, self.get_application_id(), self._captured, self._backend_status,
+                    lambda: self.history.limits.item_bytes, self._forget_current, self._capture_state,
+                )
         self._watch_session_lock()
         self._refresh_capture()
 
@@ -132,9 +148,13 @@ class HistoryApplication(Gtk.Application):
             self.quit()
             return
         hint = proxy.get_cached_property("LockedHint")
-        self.lock_known = hint is not None and bool(proxy.get_name_owner())
-        if self.lock_known:
-            self.locked = hint.get_boolean()
+        self._logind_locked = hint.get_boolean() if hint is not None and proxy.get_name_owner() else None
+        self._capture_state()
+
+    def _capture_state(self) -> None:
+        shell_locked = self.capture.locked if isinstance(self.capture, GnomeCapture) else None
+        self.lock_known = shell_locked is not None or self._logind_locked is not None
+        self.locked = bool(shell_locked or self._logind_locked)
         if self.locked:
             self._forget_current()
             if self.picker is not None:
@@ -145,7 +165,21 @@ class HistoryApplication(Gtk.Application):
     def observing(self) -> bool:
         return self.capture is not None and self.capture.observing
 
+    @property
+    def capture_available(self) -> bool:
+        if isinstance(self.capture, GnomeCapture):
+            return self.capture.available
+        return self.capture is not None
+
+    @property
+    def capture_platform(self) -> str:
+        return "GNOME Wayland" if isinstance(self.capture, GnomeCapture) else "X11"
+
     def _refresh_capture(self) -> None:
+        if isinstance(self.capture, GnomeCapture):
+            self.capture_error = (
+                BRIDGE_UNAVAILABLE if self.preferences.enabled and not self.capture.available else ""
+            )
         if self.preferences.enabled and self.capture is None and not self.capture_error:
             if not native_x11():
                 self.capture_error = "Background observation is unavailable in this session."
@@ -201,7 +235,12 @@ class HistoryApplication(Gtk.Application):
         self.report("Captured manually." if not self.observing else "")
         self._update_hold()
 
-    def _on_admit_call(self, _bus, _sender, _path, _interface, _method, value, invocation) -> None:
+    def _ipc_call(self, _bus, sender, _path, _interface, method, value, invocation) -> None:
+        if method == "BridgeOffer":
+            if isinstance(self.capture, GnomeCapture) and self.preferences.enabled and not self.locked:
+                self.capture.receive(sender, value)
+            invocation.return_value(None)
+            return
         accepted = value.get_size() <= MAX_ITEM_BYTES + 16 and self.admit(*value.unpack())
         invocation.return_value(GLib.Variant("(b)", (accepted,)))
 
@@ -235,8 +274,9 @@ class HistoryApplication(Gtk.Application):
             if self.capture is not None:
                 self.capture.observe(False)
                 self.capture.discard_pending()
-                self.capture.close()
-                self.capture = None
+                if not isinstance(self.capture, GnomeCapture):
+                    self.capture.close()
+                    self.capture = None
             self.history.clear()
             self._forget_current()
             try:
@@ -253,6 +293,8 @@ class HistoryApplication(Gtk.Application):
             return
         self.capture_error = ""
         self.status = ""
+        if isinstance(self.capture, GnomeCapture):
+            self.capture.retry()
         self._refresh_capture()
 
     def toggle_pause(self) -> None:
@@ -287,10 +329,10 @@ class HistoryApplication(Gtk.Application):
         except OSError:
             return False
         self.preferences = HistoryPreferences(self.preferences.enabled, limits)
+        self.history.set_limits(limits)
         if self.capture is not None:
             self.capture.discard_pending()
             self._forget_current()
-        self.history.set_limits(limits)
         if self.current is not None and self.history.find(self.current.text) is None:
             self._forget_current()
         self._update_hold()
@@ -300,7 +342,7 @@ class HistoryApplication(Gtk.Application):
     def capture_current(self) -> None:
         if self.locked:
             return
-        if self.capture is not None:
+        if self.capture_available and self.preferences.enabled:
             self._forget_current()
             self.capture.capture_current()
             return
@@ -334,6 +376,12 @@ class HistoryApplication(Gtk.Application):
         if entry is None:
             self.report("This entry is no longer in history.")
             return
+        if isinstance(self.capture, GnomeCapture) and self.capture.available:
+            if self.capture.restore(entry.text):
+                self._complete_restore(entry)
+            else:
+                self.report("GNOME Shell could not restore this clipboard entry.")
+            return
         display = self.picker.get_display()
         if display.__gtype__.name != "GdkX11Display" and not self.picker.is_active():
             self.report("The picker must have focus to copy on this desktop.")
@@ -350,13 +398,16 @@ class HistoryApplication(Gtk.Application):
             self.report("The system clipboard refused the write. Try again.")
             return
         self._owned_text = entry.text
-        if self.capture is not None:
+        if isinstance(self.capture, X11Capture):
             self.capture.own_window = self._owner.get_window().get_xid()
         if display.__gtype__.name == "GdkX11Display":
             targets = _RESTORE_TARGETS
             if all(ord(char) <= 255 for char in entry.text):
                 targets = (*targets, "STRING")
             self._set_restore_targets(targets)
+        self._complete_restore(entry)
+
+    def _complete_restore(self, entry: HistoryEntry) -> None:
         self.current = self.history.add(entry.text, entry.source)
         self._update_hold()
         self.status = ""
@@ -407,7 +458,7 @@ def run_picker(*, service: bool = False, record: bool = False) -> int:
         if not service:
             print("Markveil History needs access to a graphical clipboard.", file=sys.stderr)
         return int(not service)
-    if service and not native_x11():
+    if service and not (native_x11() or gnome_wayland()):
         return 0
     app = HistoryApplication()
     try:
