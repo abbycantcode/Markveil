@@ -41,6 +41,8 @@ The [document launcher](docs/screenshots/documents.png) opens files, recent docu
 
 New documents start in **Edit**. Existing files open in **Preview**. Choose **Split** from the toolbar’s view selector to edit alongside the rendered document. The application menu includes **Recent Files**, **Review & Agent**, and **View** submenus.
 
+Closing the window or pressing `Ctrl+Q` saves a local session snapshot. Launch Markveil normally to reopen your tabs, including untitled drafts, unsaved edits, and unexported review comments. Use **Save** to write changes to the original file. Closing an individual tab still prompts before discarding unsaved work.
+
 ## Live demo: Watch mode & `*.review.md` round-trip
 
 <p align="center">
@@ -114,7 +116,7 @@ Attach anchored review feedback without leaving Markveil:
 - Selections from either Preview or the source Editor prefill the quote alongside the nearest section heading; edit any field and press `Ctrl+Enter` to save.
 - Click **Export…** to write a sidecar file (`<stem>.review.md`, headed `# Review: <filename>`) or **Copy** to place the formatted Markdown on the clipboard.
 - Opening a file with an existing `<stem>.review.md` sidecar loads those comments automatically so you can inspect, edit, or re-export them.
-- Closing a tab or quitting with unexported comments prompts before discarding them.
+- Closing an individual tab with unexported comments prompts before discarding them. Quitting keeps them in the local session snapshot.
 
 ### Ask local agent
 Press `Ctrl+Shift+A` to run a locally installed coding-agent CLI asynchronously against the active document (bounded to 32,000 characters) with built-in presets (`Summarize`, `Find Gaps`, `Check Architecture`, `Tighten Prose`) or a custom question.

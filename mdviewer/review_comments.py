@@ -27,9 +27,14 @@ class ReviewComment:
 class ReviewSession:
     """In-memory collection of review comments for the active document."""
 
-    def __init__(self, comments: list[ReviewComment] | None = None) -> None:
+    def __init__(
+        self,
+        comments: list[ReviewComment] | None = None,
+        *,
+        has_unexported_changes: bool = False,
+    ) -> None:
         self._comments: list[ReviewComment] = list(comments) if comments else []
-        self._has_unexported_changes: bool = False
+        self._has_unexported_changes = has_unexported_changes
 
     def __len__(self) -> int:
         return len(self._comments)

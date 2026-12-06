@@ -6,12 +6,15 @@ import json
 import re
 import sys
 import time
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
 import gi
+
+from mdviewer.session import TabSnapshot
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
@@ -127,6 +130,7 @@ class DocumentTab(Gtk.Box):
         clipboard_was_html: bool = False,
         initial_line: int | None = None,
         initial_section: str | None = None,
+        restored: TabSnapshot | None = None,
         on_state_changed: Callable[[DocumentTab], None] | None = None,
         on_cursor_changed: Callable[[DocumentTab], None] | None = None,
         on_open_file_request: Callable[[str, bool, str | None], None] | None = None,
@@ -137,6 +141,17 @@ class DocumentTab(Gtk.Box):
         on_file_navigated: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+        if restored is not None:
+            file_path = restored.file_path
+            if restored.dirty or not file_path:
+                initial_text = restored.text
+            display_name = restored.display_name
+            view_mode = restored.view_mode
+            readonly = restored.readonly
+            watch_enabled = restored.watch_enabled
+            clipboard_mode = restored.clipboard_mode
+            clipboard_was_html = restored.clipboard_was_html
 
         self.current_file: str | None = (
             str(Path(file_path).resolve()) if file_path else None
@@ -158,6 +173,7 @@ class DocumentTab(Gtk.Box):
         self.custom_css: str = custom_css or ""
         self.split_ratio: float = max(0.15, min(0.85, float(split_ratio)))
         self.clipboard_mode: bool = bool(clipboard_mode)
+        self._clipboard_was_html = bool(clipboard_was_html)
 
         # Document metadata & analysis
         self.headings: list[HeadingItem] = []
@@ -188,6 +204,7 @@ class DocumentTab(Gtk.Box):
         self._watch_debounce_id: int = 0
         self._ignore_monitor_until: float = 0.0
         self._last_disk_text: str = ""
+        self._restored_disk_digest: str | None = None
         self._remote_img_banner_dismissed: bool = False
 
         # Diff overlay state
@@ -233,11 +250,24 @@ class DocumentTab(Gtk.Box):
             text = ""
 
         self._last_disk_text = text
+        if restored is not None and restored.dirty and self.current_file:
+            self._last_disk_text = self._read_disk_file(self.current_file)
+            if restored.disk_digest != sha256(self._last_disk_text.encode("utf-8")).hexdigest():
+                self._restored_disk_digest = restored.disk_digest
+                self._conflict_infobar.show()
         self._record_revision(text)
         self._set_buffer_text(text, mark_clean=True)
+        if restored is not None and restored.dirty:
+            self.dirty = True
+            self.source_buffer.set_modified(True)
         self._configure_source_language()
         self._refresh_agentic_meta()
-        self._load_sidecar_reviews()
+        if restored is not None and restored.comments is not None:
+            self.review_session = ReviewSession(
+                restored.comments, has_unexported_changes=restored.comments_dirty
+            )
+        else:
+            self._load_sidecar_reviews()
         self.apply_theme(self.theme_id, rerender=False)
         self.set_zoom_level(self.zoom_level)
 
@@ -651,6 +681,29 @@ class DocumentTab(Gtk.Box):
             True,
         )
 
+    def snapshot(self) -> TabSnapshot:
+        comments_dirty = self.has_unexported_comments()
+        keep_comments = comments_dirty or not self.current_file
+        disk_digest = None
+        if self.current_file and self.dirty:
+            disk_digest = self._restored_disk_digest or sha256(
+                self._last_disk_text.encode("utf-8")
+            ).hexdigest()
+        return TabSnapshot(
+            display_name=self.display_name,
+            file_path=self.current_file,
+            view_mode=self.view_mode,
+            readonly=self.readonly,
+            watch_enabled=self.watch_enabled,
+            clipboard_mode=self.clipboard_mode,
+            clipboard_was_html=self._clipboard_was_html,
+            text=self.get_text() if self.dirty or keep_comments else None,
+            dirty=self.dirty,
+            disk_digest=disk_digest,
+            comments=self.review_session.list() if keep_comments else None,
+            comments_dirty=comments_dirty,
+        )
+
     def _set_buffer_text(self, text: str, *, mark_clean: bool = False) -> None:
         self._suppress_buffer_changed = True
         try:
@@ -712,6 +765,7 @@ class DocumentTab(Gtk.Box):
         self.dirty = False
         self.source_buffer.set_modified(False)
         self._last_disk_text = text
+        self._restored_disk_digest = None
         self._conflict_infobar.hide()
         self._record_revision(text)
         self._configure_source_language()
@@ -741,6 +795,7 @@ class DocumentTab(Gtk.Box):
     ) -> None:
         changed = compute_changed_lines(self.get_text(), disk_text) if highlight_changes else None
         self._last_disk_text = disk_text
+        self._restored_disk_digest = None
         if clear_conflict:
             self._conflict_infobar.hide()
         self._set_buffer_text(disk_text, mark_clean=True)
@@ -1537,6 +1592,8 @@ class DocumentTab(Gtk.Box):
 
         text = self._read_disk_file(resolved)
         self._last_disk_text = text
+        self._restored_disk_digest = None
+        self._conflict_infobar.hide()
         self.revisions.clear()
         self.revision_count = 0
         self._record_revision(text)
@@ -1850,6 +1907,7 @@ class DocumentTab(Gtk.Box):
         self._set_buffer_text(text, mark_clean=not mark_dirty)
         self.dirty = bool(mark_dirty)
         self._record_revision(text)
+        self._clipboard_was_html = bool(was_html)
         self._clipboard_status_lbl.set_text("From HTML" if was_html else "Plain text")
         self.render_preview(initial_scroll_ratio=0.0)
         self._notify_state_changed()
@@ -1877,6 +1935,7 @@ class DocumentTab(Gtk.Box):
                 )
         elif response_id == 3:  # Keep My Edits
             bar.hide()
+            self._restored_disk_digest = None
             if self.current_file:
                 self._last_disk_text = self._read_disk_file(self.current_file)
 
