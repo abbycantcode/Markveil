@@ -26,3 +26,7 @@ The initial build is the native GTK3 checkout on Ubuntu 24.04.5, tested on an AM
 On this host, the pre-existing Markdown renderer benchmark also fails on unchanged main, taking 106 ms against the 90 ms prose budget. It measures a separate renderer path.
 
 On the Ubuntu workstation’s live GNOME Wayland session the Wayland registry exposed `wl_data_device_manager` and no background data-control protocol. The optional extension is the capture path on GNOME 46. GNOME discovers a newly installed local extension at the next sign-in.
+
+For v2.1.0, a clean source install in a private profile registered a valid clipboard launcher and login entry. A fresh isolated GNOME 46 Wayland shell loaded the installed extension. Launching the generated login entry started the service with Studio closed. Super+V opened the populated picker, and Enter restored the older clip for Ctrl+V into a separate native GTK app.
+
+The Arch package built and installed in a clean Arch Linux container. Its installed picker started in a private X11 session. The package includes the GNOME Shell extension and the clipboard launcher.

@@ -27,7 +27,8 @@ from mdviewer.markdown_engine import (
 
 
 def test_package_version() -> None:
-    assert mdviewer.__version__ == "2.0.0"
+    recipe = Path(__file__).resolve().parents[1] / "packaging" / "aur" / "PKGBUILD"
+    assert f"pkgver={mdviewer.__version__}" in recipe.read_text().splitlines()
 
 
 def test_custom_html_formatter_escapes_data_lang() -> None:
