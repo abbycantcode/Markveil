@@ -1,25 +1,26 @@
 # Clipboard History desktop verification
 
-The initial build is the native GTK3 checkout on Ubuntu 24.04.5, tested on an AMD Ryzen 5 5600U. The X11 checks used Xephyr 21.1.12 with XFixes 6.0.0, GTK 3.24.41 and a private D-Bus session. Clipboard fixtures used GTK selection owners and the Markveil picker. The Wayland probe used an isolated GNOME Shell 46.0 / Mutter 46.2 compositor.
+The initial build is the native GTK3 checkout on Ubuntu 24.04.5, tested on an AMD Ryzen 5 5600U. The X11 checks used Xephyr 21.1.12 with XFixes 6.0.0, GTK 3.24.41 and a private D-Bus session. Clipboard fixtures used GTK selection owners and the Markveil picker. The GNOME shortcut probe used GNOME Shell 46.0 and GNOME Settings Daemon in a separate nested X11 display. The Wayland probe used an isolated GNOME Shell 46.0 / Mutter 46.2 compositor.
 
 | Test environment | Background observation | One-shot read | Clipboard write | Global shortcut | Lock detection |
 | --- | --- | --- | --- | --- | --- |
 | Xephyr X11 from the source checkout | Pass for native X11 ownership changes, exclusion hints and incremental transfer | Pass for regular plain text | Pass after picker dismissal and verified failure handling | Manual command; desktop binding untested | Untested |
-| Headless GNOME Wayland from the source checkout | Unsupported; manual mode shown | Manual entry admission and display verified; reading from a focused source untested | Unfocused write refused with picker open; focused write untested | Manual command; desktop binding untested | Untested |
+| Nested GNOME X11 from the source checkout | Pass for headless service start | See Xephyr tests | See Xephyr tests | Super+V dispatched to the picker after reassigning from Notifications in isolated settings | Untested |
+| Headless GNOME Wayland from the source checkout | Unsupported; manual mode shown | Manual entry admission and display verified; reading from a focused source untested | Unfocused write refused with picker open; focused write untested | GNOME configuration verified in isolation; Wayland key dispatch untested | Untested |
 | Other Wayland compositors and XWayland inside Wayland | Manual mode | Untested | Untested | Desktop-defined binding | Untested |
 | Native GNOME, Plasma or Xfce Xorg logins, packaged builds, remote desktops and multiple seats | Untested | Untested | Untested | Untested | Untested |
 
 | Acceptance case | Evidence |
 | --- | --- |
-| A01 · Eight-copy recall | Eight synthetic X11 copies with the picker dismissed, followed by CLI launch, search beyond the preview, byte-for-byte restore and reread after dismissal. Cross-application copy and desktop shortcut setup remain untested. |
+| A01 · Eight-copy recall | Eight synthetic X11 copies with the picker dismissed, followed by CLI launch, search beyond the preview, byte-for-byte restore and reread after dismissal. GNOME shortcut setup and actual picker dispatch were verified separately in nested X11. Full terminal/browser/editor acceptance remains untested. |
 | A02 · Order and capacity | Automated duplicate promotion, oldest-first eviction, and immediate limit trimming. |
 | A03 · Size and fidelity | Automated tests at 65,535–65,537 UTF-8 bytes, including multibyte characters, and recall with indentation, CR/LF, combining characters and final newline. Oversized X11 clipboard text remained available to its original owner. |
 | A04 · Mixed formats | Strict plain-text target negotiation and a real hinted X11 offer whose content was never requested. Existing Studio HTML-conversion tests pass. Real source-app coverage for rich and file-only offers remains untested. |
-| A05 · Resources | Verified 16 MiB aggregate eviction, a 1 MiB GTK INCR transfer and rejection of a larger transfer. The default-capacity picker measured 69 MiB RSS, 0.05% of a core in an idle GTK loop, and 7.4 ms median search and GTK model refresh, including 100 entries of 64 KiB. Search has a separate 75 ms input debounce. The picker process did not load WebKit. Unknown-length transfer benchmarking remains untested. |
+| A05 · Resources | Verified 16 MiB aggregate eviction, a 1 MiB GTK INCR transfer and rejection of a larger transfer. The default-capacity picker measured 69 MiB RSS, 0.05% of a core in an idle GTK loop, and 7.4 ms median search and GTK model refresh, including 100 entries of 64 KiB. Search has a separate 75 ms input debounce. The picker process did not load WebKit. The challenger exercised an unknown-length INCR stream and verified overflow cancellation, selection ownership preservation and recovery on the next copy. |
 | A06 · Session controls | Enable starts empty. Verified capture with the picker closed, pause/resume, clear of an already queued copy, and disable removing the login entry. Desktop lock, logout and reboot remain untested. |
-| A07 · Races and coexistence | Two CLI launches open the same picker. A successful restore promotes the entry once. The stale-row regression test covers a selection changed just before its view refresh. A second clipboard manager and XWayland bridge behavior remain untested. |
-| A08 · Accessibility and degraded use | Search focus, keyboard activation, GTK accessible names, and refused writes preserving the selection are covered. Screen-reader operation and shortcut conflicts remain untested. |
-| A09 · Snapshots | Scheduled for the separate snapshot release. |
-| A10 · Existing workflows and privacy | Existing Studio and shortcut smoke tests pass. The transient draft test checks that a synthetic clipboard marker is absent from the hot-exit database. |
+| A07 · Races and coexistence | Two CLI launches open the same picker. A successful restore promotes the entry once. The stale-row regression test covers a selection changed just before its view refresh. An unresponsive owner timed out, and pause and clear cancelled a stalled incremental transfer. A second clipboard manager and XWayland bridge behavior remain untested. |
+| A08 · Accessibility and degraded use | Search focus, keyboard activation, GTK accessible names, and refused writes preserving the selection are covered. Settings tests cover custom-shortcut conflicts and preserving the other Notifications shortcut. Screen-reader operation remains untested. |
+| A09 · Snapshots | Planned for the separate snapshot release. |
+| A10 · Existing workflows and privacy | Existing Studio and shortcut smoke tests pass. The transient draft test checks that a synthetic clipboard marker is absent from the hot-exit database. A clipboard draft opens without rendering its hidden preview and blocks remote images when Preview is explicitly opened. |
 
 On this host, the pre-existing Markdown renderer benchmark also fails on unchanged main, taking 106 ms against the 90 ms prose budget. It measures a separate renderer path.

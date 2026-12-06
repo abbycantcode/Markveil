@@ -168,7 +168,7 @@ class DocumentTab(Gtk.Box):
 
         self.theme_id: str = theme_id
         self.zoom_level: float = max(0.5, min(3.0, float(zoom_level)))
-        self.allow_remote_images: bool = bool(allow_remote_images)
+        self.allow_remote_images: bool = bool(allow_remote_images) and not clipboard_mode
         self.vim_enabled: bool = bool(vim_enabled)
         self.custom_css: str = custom_css or ""
         self.split_ratio: float = max(0.15, min(0.85, float(split_ratio)))
@@ -837,7 +837,7 @@ class DocumentTab(Gtk.Box):
         initial_section: str | None = None,
         follow_changed: bool = False,
     ) -> None:
-        if self._cleaned_up:
+        if self._cleaned_up or (self.clipboard_mode and self.view_mode == "edit"):
             return
         text = self.get_text()
         ratio = self.scroll_ratio if initial_scroll_ratio is None else initial_scroll_ratio
@@ -931,6 +931,8 @@ class DocumentTab(Gtk.Box):
         custom_css: str,
         rerender: bool = True,
     ) -> bool:
+        if self.clipboard_mode:
+            allow_remote_images = self.allow_remote_images
         changed = (
             self.vim_enabled != vim_enabled
             or self.allow_remote_images != allow_remote_images
@@ -1911,6 +1913,8 @@ class DocumentTab(Gtk.Box):
         if record_history:
             record_clipboard_history(text, was_html=was_html, share=True)
         self.hide_notice()
+        self.allow_remote_images = False
+        self._remote_img_banner_dismissed = False
         self._set_buffer_text(text, mark_clean=not mark_dirty)
         self.dirty = bool(mark_dirty)
         self._record_revision(text)

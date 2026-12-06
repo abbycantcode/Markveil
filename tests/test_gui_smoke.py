@@ -1217,19 +1217,25 @@ def test_history_draft_stays_out_of_hot_exit(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     marker = "synthetic-transient-clipboard-marker-83d2351f"
-    options = LaunchOptions(files=[], clipboard_history_draft=True, stdin_text=marker)
+    source = f"{marker}\n\n![fixture](https://example.invalid/history.png)"
+    options = LaunchOptions(files=[], clipboard_history_draft=True, stdin_text=source)
 
     def verify(app):
         tab = app.get_active_tab()
         assert tab.clipboard_mode and tab.view_mode == "edit"
-        assert tab.get_text() == marker
+        assert tab.get_text() == source
+        assert tab.render_count == 0 and not tab.allow_remote_images
+        tab.set_view_mode("preview")
+        assert tab.last_render_result.blocked_remote_images == 1
         app.action_new_tab()
         app.get_active_tab().source_buffer.set_text("ordinary recoverable draft")
         app.window.close()
         _pump_events()
         assert not app.get_windows()
 
-    _run_app_scenario(MarkdownViewerApp(options), verify)
+    app = MarkdownViewerApp(options)
+    app.config.allow_remote_images = True
+    _run_app_scenario(app, verify)
     session = tmp_path / "state" / "markveil" / "sessions.sqlite3"
     assert session.is_file()
     assert marker.encode() not in session.read_bytes()

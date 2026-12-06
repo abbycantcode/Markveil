@@ -32,6 +32,7 @@ class LaunchOptions:
     theme: str | None = None
     clipboard_history: bool = False
     clipboard_history_service: bool = False
+    clipboard_history_shortcut: bool = False
     clipboard_history_record: bool = False
     clipboard_history_draft: bool = False
     clipboard_history_converted: bool = False
@@ -90,6 +91,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--clipboard-history",
         action="store_true",
         help="Open the clipboard history picker.",
+    )
+    clipboard_group.add_argument(
+        "--clipboard-history-shortcut",
+        action="store_true",
+        help="Register Super+V for History on GNOME if the shortcut is free.",
     )
     for flag in ("service", "record", "draft"):
         clipboard_group.add_argument(
@@ -164,7 +170,10 @@ def parse_args(
     stream = sys.stdin if stdin_stream is None else stdin_stream
     stdin_text: str | None = None
 
-    history_command = any((ns.clipboard_history, ns.clipboard_history_service, ns.clipboard_history_record))
+    history_command = any((
+        ns.clipboard_history, ns.clipboard_history_service, ns.clipboard_history_record,
+        ns.clipboard_history_shortcut,
+    ))
     if (history_command or ns.clipboard_history_draft) and (raw_files or ns.diff or ns.git_diff):
         parser.error("clipboard history commands cannot be combined with files or diffs")
 
@@ -220,6 +229,7 @@ def parse_args(
         theme=ns.theme,
         clipboard_history=ns.clipboard_history,
         clipboard_history_service=ns.clipboard_history_service,
+        clipboard_history_shortcut=ns.clipboard_history_shortcut,
         clipboard_history_record=ns.clipboard_history_record,
         clipboard_history_draft=ns.clipboard_history_draft,
         clipboard_history_converted=ns.clipboard_history_converted,
@@ -232,7 +242,14 @@ def main(argv: list[str] | None = None) -> int:
     prog = full_argv[0] if full_argv else "markveil"
     options = parse_args(full_argv[1:])
 
-    if any((options.clipboard_history, options.clipboard_history_service, options.clipboard_history_record)):
+    if options.clipboard_history_shortcut:
+        from mdviewer.history_shortcut import set_gnome_shortcut
+
+        result = set_gnome_shortcut()
+        print(result.message, file=sys.stdout if result.registered else sys.stderr)
+        return int(not result.registered)
+
+    if options.clipboard_history or options.clipboard_history_service or options.clipboard_history_record:
         from mdviewer.history_app import run_picker
 
         return run_picker(

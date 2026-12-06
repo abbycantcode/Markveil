@@ -12,7 +12,9 @@ from typing import Callable
 
 from gi.repository import GLib
 
-_TEXT_TARGETS = ("UTF8_STRING", "text/plain;charset=utf-8", "text/plain", "STRING")
+_TEXT_TARGETS = (
+    "UTF8_STRING", "text/plain;charset=utf-8", "text/plain;charset=UTF-8", "text/plain", "STRING",
+)
 _EXCLUDED_TARGETS = (
     "x-kde-passwordManagerHint",
     "application/x-kde-passwordManagerHint",
@@ -137,7 +139,7 @@ class Transfer:
 class X11Capture:
     def __init__(
         self, on_text: Callable[[str, bool], None], on_status: Callable[[str], None],
-        item_limit: Callable[[], int],
+        item_limit: Callable[[], int], on_owner_change: Callable[[], None],
     ) -> None:
         self.x, self.fixes = _libraries()
         self.display = self.x.XOpenDisplay(None)
@@ -166,6 +168,7 @@ class X11Capture:
         self.item_limit = item_limit
         self.on_text = on_text
         self.on_status = on_status
+        self.on_owner_change = on_owner_change
         self.observing = False
         self.own_window = 0
         self._transfer: Transfer | None = None
@@ -284,6 +287,8 @@ class X11Capture:
 
     def _on_owner(self, event: _FixesEvent) -> None:
         self.cancel()
+        if event.owner != self.own_window or not event.owner:
+            self.on_owner_change()
         if (self.observing and event.subtype == 0 and event.owner
                 and event.owner != self.own_window and event.owner == self.owner()):
             self._begin(event.owner, event.timestamp)

@@ -189,6 +189,13 @@ else
     echo "[!] GNOME keybinding schema unavailable; skipping Super+Shift+M registration (bind md-viewer-clipboard in your DE/WM)."
 fi
 
+if [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]]; then
+    if ! "$HOME/.local/bin/mdv" --clipboard-history-shortcut; then
+        echo "[!] Open Markveil Clipboard History to configure Super+V or choose another shortcut."
+    fi
+fi
+
 echo "[+] Done. Markveil (markveil, mdv, and md-viewer alias) is installed."
 echo "[+] Run: markveil <file.md> | mdv -w PLAN.md | md-viewer <file.md>"
 echo "[+] Clipboard quick studio: Super+Shift+M (or md-viewer-clipboard)"
+echo "[+] Clipboard History picker: mdv --clipboard-history"

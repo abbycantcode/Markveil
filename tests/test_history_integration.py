@@ -106,8 +106,16 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     assert bytes(restored.get_data()).decode() == originals[0]
     assert app.history.entries[0].text == originals[0]
     assert len(app.history.entries) == 8
+    assert app.current is app.history.entries[0]
+
+    app.activate()
+    latin = app.history.add("café")
+    app.restore(latin)
+    legacy = clipboard.wait_for_contents(Gdk.Atom.intern("STRING", False))
+    assert bytes(legacy.get_data()) == b"caf\xe9"
 
     app.toggle_pause()
+    assert app.current is None
     clipboard.set_text("copied while paused", -1)
     display.sync()
     app.toggle_pause()

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
 from mdviewer.history import HistoryEntry, HistoryLimits
+from mdviewer.history_shortcut import is_gnome, set_gnome_shortcut
 
 if TYPE_CHECKING:
     from mdviewer.history_app import HistoryApplication
@@ -16,7 +17,7 @@ class Picker(Gtk.ApplicationWindow):
     def __init__(self, app: HistoryApplication) -> None:
         super().__init__(application=app, title="Markveil Clipboard History", icon_name="markveil")
         self.app = app
-        self.set_default_size(690, 520)
+        self.set_default_size(580, 460)
         self.connect("key-press-event", self._window_key)
         self.connect("destroy", self._cancel_refresh)
         self._refresh_source = 0
@@ -31,10 +32,18 @@ class Picker(Gtk.ApplicationWindow):
         self.enable = self._button(controls, "Enable Capture", self._toggle_capture)
         self.pause = self._button(controls, "Pause", self.app.toggle_pause)
         self.pause.set_no_show_all(True)
-        self.capture = self._button(controls, "Capture Current Clipboard", self.app.capture_current)
+        self.capture = self._button(controls, "Capture Current", self.app.capture_current)
         self.retry = self._button(controls, "Retry Observation", self.app.retry)
         self.retry.set_no_show_all(True)
         self._button(controls, "Limits…", self._show_limits)
+
+        current_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        layout.pack_start(current_box, False, False, 0)
+        title = Gtk.Label(label="Current clipboard", xalign=0)
+        title.get_style_context().add_class("heading")
+        current_box.pack_start(title, False, False, 0)
+        self.current = Gtk.Label(xalign=0, wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END)
+        current_box.pack_start(self.current, False, False, 0)
 
         self.search = Gtk.SearchEntry(placeholder_text="Search clipboard history")
         self.search.get_accessible().set_name("Search clipboard history")
@@ -70,7 +79,11 @@ class Picker(Gtk.ApplicationWindow):
         self.clear = self._button(actions, "Clear History…", self._confirm_clear)
         shortcut = Gtk.Label(label="Shortcut command: mdv --clipboard-history", xalign=0, selectable=True)
         shortcut.get_style_context().add_class("dim-label")
-        layout.pack_start(shortcut, False, False, 0)
+        shortcut_row = Gtk.Box(spacing=8)
+        layout.pack_start(shortcut_row, False, False, 0)
+        shortcut_row.pack_start(shortcut, True, True, 0)
+        if is_gnome():
+            self._button(shortcut_row, "Set Super+V…", self._set_shortcut)
 
     @staticmethod
     def _button(box: Gtk.Box, label: str, action) -> Gtk.Button:
@@ -125,7 +138,11 @@ class Picker(Gtk.ApplicationWindow):
         self.pause.set_label("Resume" if self.app.paused else "Pause")
         self.retry.set_visible(bool(self.app.capture_error) or self.app.disable_pending)
         self.retry.set_label("Retry Saving Opt-Out" if self.app.disable_pending else "Retry Observation")
-        self.capture.set_label("Capture Current Clipboard" if self.app.capture else "Capture in Studio")
+        self.capture.set_label("Capture Current" if self.app.capture else "Capture in Studio")
+        if self.app.current:
+            self.current.set_text(self.app.current.preview)
+        else:
+            self.current.set_text("No current text in History.")
         total = len(self.app.history.entries)
         self.clear.set_sensitive(bool(total) or self.app.capture is not None)
         if self.search.get_text():
@@ -218,6 +235,18 @@ class Picker(Gtk.ApplicationWindow):
             "Use Pause before copying private text. This preference applies to future logins.",
             "Enable Capture", lambda: self.app.set_enabled(True),
         )
+
+    def _set_shortcut(self) -> None:
+        result = set_gnome_shortcut(replace_custom=True)
+        self.app.report(result.message)
+        if result.can_reassign_notifications:
+            self._confirmation(
+                "Use Super+V for Clipboard History?",
+                "GNOME Notifications will keep its other configured keyboard shortcuts.",
+                "Use Super+V", lambda: self.app.report(
+                    set_gnome_shortcut(reassign_notifications=True, replace_custom=True).message
+                ),
+            )
 
     def _confirm_clear(self) -> None:
         self._confirmation(

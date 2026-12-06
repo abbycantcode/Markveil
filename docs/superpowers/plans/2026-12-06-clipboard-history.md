@@ -26,7 +26,12 @@ The first PR delivers session recall from sections 1–6 and 8 of the clipboard 
 - [x] Implement a GTK picker with focused search, keyboard and pointer recall, status, pause, clear confirmation, remove, limits, explicit capture and retry, and Open in Markveil. Use an owning GTK process to keep restored text available.
 - [x] Connect Studio and the launcher to the picker. Preserve manual history, route active capture through one session list and provide explicit Keep as Markdown. Pass transient draft text through stdin and omit unsaved clipboard tabs from hot exit. Add regression tests for the existing CLI and Studio workflows.
 
-## 5. Verify, review and integrate
+## 5. Add the desktop shortcut and current clipboard view
+
+- [x] Keep the lightweight history process independent of Studio and start it at login after opt-in. Expose the current captured text above the scrollable list in the compact GTK picker.
+- [x] Register Super+V on GNOME when available. Detect existing bindings and support reassigning the GNOME Notifications chord after confirmation when another notification shortcut is configured. Keep the standalone picker command usable on other desktops.
+
+## 6. Verify, review and integrate
 
 - [x] Run the full GTK3/WebKit2 suite and CI lint/syntax checks. Record test environment, capability-specific results, benchmark observations, and gaps against A01–A08 and A10.
 - [ ] Review the diff, push the branch, open a draft PR, and check the published commit and CI. Mark it ready and merge that verified commit. Fetch and fast-forward the original checkout to the merged remote main.

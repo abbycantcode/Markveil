@@ -13,6 +13,7 @@ def test_decode_does_not_repair_text():
 
 def test_offer_selects_one_plain_target_and_honors_hints():
     assert choose_target({"text/html", "UTF8_STRING", "STRING"}) == "UTF8_STRING"
+    assert choose_target({"text/plain;charset=UTF-8"}) == "text/plain;charset=UTF-8"
     assert choose_target({"text/html", "text/uri-list", "image/png"}) is None
     assert choose_target({"UTF8_STRING", "x-kde-passwordManagerHint"}) is None
     assert choose_target({"UTF8_STRING", "application/x-keepassxc"}) is None

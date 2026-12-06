@@ -23,6 +23,8 @@ from mdviewer.history_ipc import (  # noqa: E402
 from mdviewer.history_picker import Picker  # noqa: E402
 from mdviewer.history_x11 import X11Capture  # noqa: E402
 
+_RESTORE_TARGETS = ("UTF8_STRING", "text/plain;charset=utf-8", "text/plain")
+
 
 def native_x11() -> bool:
     display = Gdk.Display.get_default()
@@ -40,6 +42,7 @@ class HistoryApplication(Gtk.Application):
         )
         self.preferences = load_preferences()
         self.history = History(self.preferences.limits)
+        self.current: HistoryEntry | None = None
         self.picker: Picker | None = None
         self.capture: X11Capture | None = None
         self.capture_error = ""
@@ -132,8 +135,10 @@ class HistoryApplication(Gtk.Application):
         self.lock_known = hint is not None and bool(proxy.get_name_owner())
         if self.lock_known:
             self.locked = hint.get_boolean()
-        if self.locked and self.picker is not None:
-            self.picker.destroy()
+        if self.locked:
+            self._forget_current()
+            if self.picker is not None:
+                self.picker.destroy()
         self._refresh_capture()
 
     @property
@@ -148,6 +153,7 @@ class HistoryApplication(Gtk.Application):
                 try:
                     self.capture = X11Capture(
                         self._captured, self._backend_status, lambda: self.history.limits.item_bytes,
+                        self._forget_current,
                     )
                 except OSError as error:
                     self.capture_error = str(error)
@@ -183,11 +189,16 @@ class HistoryApplication(Gtk.Application):
         else:
             self.report(message)
 
+    def _forget_current(self) -> None:
+        self.current = None
+        self._notify()
+
     def _captured(self, text: str, explicit: bool) -> None:
         if self.locked or not (explicit or self.observing):
             return
-        self.history.add(text, "Manual · Text" if explicit and not self.observing else "Text")
-        self.report("")
+        entry = self.history.add(text, "Manual · Text" if not self.observing else "Text")
+        self.current = entry if self.observing else None
+        self.report("Captured manually." if not self.observing else "")
         self._update_hold()
 
     def _on_admit_call(self, _bus, _sender, _path, _interface, _method, value, invocation) -> None:
@@ -227,6 +238,7 @@ class HistoryApplication(Gtk.Application):
                 self.capture.close()
                 self.capture = None
             self.history.clear()
+            self._forget_current()
             try:
                 set_autostart(False)
             except OSError:
@@ -246,6 +258,7 @@ class HistoryApplication(Gtk.Application):
     def toggle_pause(self) -> None:
         if self.capture is not None and self.preferences.enabled:
             self.paused = not self.paused
+            self._forget_current()
             self.status = ""
             self._refresh_capture()
 
@@ -253,6 +266,7 @@ class HistoryApplication(Gtk.Application):
         if self.capture is not None:
             self.capture.discard_pending()
         self.history.clear()
+        self._forget_current()
         self._update_hold()
         self.report("History cleared.")
 
@@ -262,6 +276,8 @@ class HistoryApplication(Gtk.Application):
             self.report("This entry is no longer in history.")
             return
         self.history.remove(current)
+        if self.current is not None and self.current.text == entry.text:
+            self._forget_current()
         self._update_hold()
         self.report("Entry removed.")
 
@@ -273,7 +289,10 @@ class HistoryApplication(Gtk.Application):
         self.preferences = HistoryPreferences(self.preferences.enabled, limits)
         if self.capture is not None:
             self.capture.discard_pending()
+            self._forget_current()
         self.history.set_limits(limits)
+        if self.current is not None and self.history.find(self.current.text) is None:
+            self._forget_current()
         self._update_hold()
         self.report("Limits updated.")
         return True
@@ -282,6 +301,7 @@ class HistoryApplication(Gtk.Application):
         if self.locked:
             return
         if self.capture is not None:
+            self._forget_current()
             self.capture.capture_current()
             return
         try:
@@ -321,11 +341,7 @@ class HistoryApplication(Gtk.Application):
         if self._owner is None:
             self._owner = Gtk.Invisible.new_for_screen(self.picker.get_screen())
             self._owner.realize()
-            targets = [
-                Gtk.TargetEntry.new(name, 0, 0)
-                for name in ("UTF8_STRING", "text/plain;charset=utf-8", "text/plain")
-            ]
-            Gtk.selection_add_targets(self._owner, Gdk.SELECTION_CLIPBOARD, targets)
+            self._set_restore_targets(_RESTORE_TARGETS)
             self._owner.connect("selection-get", self._selection_get)
             self._owner.connect("selection-clear-event", self._selection_clear)
         if not Gtk.selection_owner_set_for_display(
@@ -336,16 +352,33 @@ class HistoryApplication(Gtk.Application):
         self._owned_text = entry.text
         if self.capture is not None:
             self.capture.own_window = self._owner.get_window().get_xid()
-        self.history.add(entry.text, entry.source)
+        if display.__gtype__.name == "GdkX11Display":
+            targets = _RESTORE_TARGETS
+            if all(ord(char) <= 255 for char in entry.text):
+                targets = (*targets, "STRING")
+            self._set_restore_targets(targets)
+        self.current = self.history.add(entry.text, entry.source)
         self._update_hold()
         self.status = ""
         self.picker.destroy()
 
+    def _set_restore_targets(self, names: tuple[str, ...]) -> None:
+        Gtk.selection_clear_targets(self._owner, Gdk.SELECTION_CLIPBOARD)
+        targets = [Gtk.TargetEntry.new(name, 0, 0) for name in names]
+        Gtk.selection_add_targets(self._owner, Gdk.SELECTION_CLIPBOARD, targets)
+
     def _selection_get(self, _widget, data: Gtk.SelectionData, _info, _time) -> None:
-        data.set(data.get_target(), 8, self._owned_text.encode("utf-8"))
+        target = data.get_target()
+        encoding = "latin-1" if target.name() == "STRING" else "utf-8"
+        try:
+            encoded = self._owned_text.encode(encoding)
+        except UnicodeEncodeError:
+            return
+        data.set(target, 8, encoded)
 
     def _selection_clear(self, _widget, _event) -> bool:
         self._owned_text = ""
+        self._forget_current()
         self._update_hold()
         return False
 

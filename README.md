@@ -137,9 +137,9 @@ Press `Ctrl+Shift+V` inside Markveil, press `Super+Shift+M` globally on GNOME, o
 
 ### Clipboard History
 
-Open **Markveil Clipboard History** from your app launcher, **Clipboard History** from Markveil’s menu, or run `mdv --clipboard-history`. You can bind that command in your desktop’s shortcut settings. The existing Studio shortcuts continue to open Studio.
+Open the compact History picker with **Super+V** (the Windows key plus V) after assigning it in **Set Super+V…** on GNOME. If GNOME Notifications already uses the chord, the picker can reassign it with your confirmation when Notifications has another configured shortcut. Existing custom shortcuts are preserved. You can also launch **Markveil Clipboard History** from the app launcher or bind `mdv --clipboard-history` in your desktop’s shortcut settings. The existing Studio shortcuts still open Studio.
 
-On native X11 with XFixes, use **Enable Capture** to opt in. History follows the regular clipboard when Studio is closed and begins empty in each new session. Enter or **Restore** copies the selected entry back so you can paste it normally. **Open in Markveil** opens an editable draft. Save the draft explicitly if you want to keep it after closing Studio.
+On native X11 with XFixes, choose **Enable Capture** once. A lightweight history process starts at future logins and collects copies while the editor and picker are closed. Each login starts with an empty history. The picker shows the current captured text above the scrollable list. **Capture Current** lets you explicitly read a copy made before enabling. Enter or **Restore** copies the selected entry back so you can paste it normally. **Open in Markveil** opens an editable draft. Save the draft explicitly if you want to keep it after closing Studio.
 
 The default limit is 100 distinct entries of up to 64 KiB each. **Limits** adjusts both, with an overall cap of 16 MiB. History stays in memory. Eligible text can include private material. Use **Pause** before copying it or **Clear History** to remove retained entries. **Disable Capture** clears history and turns off capture at future logins.
 
@@ -193,7 +193,7 @@ bash setup.sh
 3. Verifies GTK3, WebKit2 4.1, GtkSourceView 3/300, Pygments, `mdviewer` imports, icons, and bundled KaTeX and Mermaid assets.
 4. Symlinks `markveil`, `mdv`, `md-viewer` (compatibility alias), and `md-viewer-clipboard` into `~/.local/bin/`.
 5. Installs SVG and PNG icons into `~/.local/share/icons/hicolor/`, installs `.desktop` entries into `~/.local/share/applications/`, and sets `dev.abby.markveil.desktop` as the default handler for `text/markdown` and `text/x-markdown` without changing `.json` or `.txt` defaults.
-6. Registers `Super+Shift+M` as a GNOME custom keybinding when `gsettings` is writable, and skips it on KDE, Sway, Hyprland, XFCE, or headless environments.
+6. Registers `Super+Shift+M` for Clipboard Studio on GNOME and attempts `Super+V` for History if the chord is free. Other desktops can assign their own shortcut to `mdv --clipboard-history`.
 
 After upgrading an older installation, reopen Markveil. If a GNOME dock shortcut still points to the old desktop entry, pin Markveil again from the app grid.
 
@@ -239,6 +239,7 @@ mdv --clipboard --theme obsidian
 | `--readonly` | Disable editing and saving |
 | `--clipboard` | Open system clipboard with HTML-to-Markdown conversion |
 | `--clipboard-history` | Open the session clipboard history picker |
+| `--clipboard-history-shortcut` | Assign Super+V to History on GNOME if the chord is free |
 | `--diff FILE_A FILE_B` | Compare two files in diff view |
 | `--git-diff FILE` | Compare working-tree file against `git HEAD` |
 | `--line N` | Jump to 1-based line `N` on open |
