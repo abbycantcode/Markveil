@@ -86,11 +86,17 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     picker.refresh()
     assert len(picker.rows) == 1
 
-    # A row click activates without a second press. Opening the adjacent
-    # preview leaves the clipboard alone and displays the exact full text.
-    assert picker.results.get_activate_on_single_click()
+    # Selecting a row leaves the clipboard alone. The primary view gives
+    # Enter a visible purpose and keeps preview behind the actions menu.
+    assert not picker.results.get_activate_on_single_click()
+    assert not picker.results.get_headers_visible()
+    assert picker.copy_hint.get_text() == "Enter to copy"
+    assert picker.get_title() == "Markveil Clipboard History"
+    assert picker.get_style_context().has_class("markveil-window")
     path = Gtk.TreePath.new_from_indices([0])
-    picker.results.row_activated(path, picker.preview_column)
+    picker.results.set_cursor(path)
+    assert clipboard.wait_for_text() == originals[-1]
+    picker.preview_action.clicked()
     assert picker.pages.get_visible_child_name() == "preview"
     preview = picker.preview_text.get_buffer()
     assert preview.get_text(*preview.get_bounds(), True) == originals[0]
@@ -107,8 +113,8 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     assert app.history.entries[0].text == originals[-1]
     assert "refused" in app.status
     monkeypatch.setattr(Gtk, "selection_owner_set_for_display", original_claim)
-    # A refresh is queued when a copy promotes the selected text. Clicking the
-    # currently displayed row must resolve it even before that refresh runs.
+    # Activating the selected row still resolves the clip before a queued
+    # history refresh updates the display.
     selected = picker._selected()
     assert selected is not None
     assert app.admit(selected.text, True, True)
