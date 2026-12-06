@@ -122,6 +122,10 @@ sed \
     -e "s|^Exec=md-viewer-clipboard|Exec=$HOME/.local/bin/md-viewer-clipboard|" \
     -e "s|^TryExec=md-viewer-clipboard|TryExec=$HOME/.local/bin/md-viewer-clipboard|" \
     "$SCRIPT_DIR/md-viewer-clipboard.desktop" > ~/.local/share/applications/md-viewer-clipboard.desktop
+sed \
+    -e "s|^Exec=mdv|Exec=$HOME/.local/bin/mdv|" \
+    -e "s|^TryExec=mdv|TryExec=$HOME/.local/bin/mdv|" \
+    "$SCRIPT_DIR/dev.abby.markveil.history.desktop" > ~/.local/share/applications/dev.abby.markveil.history.desktop
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database ~/.local/share/applications/ 2>/dev/null || true
 fi
@@ -185,6 +189,13 @@ else
     echo "[!] GNOME keybinding schema unavailable; skipping Super+Shift+M registration (bind md-viewer-clipboard in your DE/WM)."
 fi
 
+if [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]]; then
+    if ! "$HOME/.local/bin/mdv" --clipboard-history-shortcut; then
+        echo "[!] Open Markveil Clipboard History to configure Super+V or choose another shortcut."
+    fi
+fi
+
 echo "[+] Done. Markveil (markveil, mdv, and md-viewer alias) is installed."
 echo "[+] Run: markveil <file.md> | mdv -w PLAN.md | md-viewer <file.md>"
 echo "[+] Clipboard quick studio: Super+Shift+M (or md-viewer-clipboard)"
+echo "[+] Clipboard History picker: mdv --clipboard-history"

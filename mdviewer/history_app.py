@@ -1,0 +1,426 @@
+"""GTK-only per-session clipboard history process."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+from mdviewer.history import (  # noqa: E402
+    MAX_ITEM_BYTES, History, HistoryEntry, HistoryLimits, HistoryPreferences, load_preferences,
+    picker_id, save_limits, set_autostart,
+)
+from mdviewer.history_ipc import (  # noqa: E402
+    IMPORT_BYTES, INTERFACE, IPC_XML, launch, object_path, send_entry,
+)
+from mdviewer.history_picker import Picker  # noqa: E402
+from mdviewer.history_x11 import X11Capture  # noqa: E402
+
+_RESTORE_TARGETS = ("UTF8_STRING", "text/plain;charset=utf-8", "text/plain")
+
+
+def native_x11() -> bool:
+    display = Gdk.Display.get_default()
+    return (
+        display is not None and display.__gtype__.name == "GdkX11Display"
+        and os.environ.get("XDG_SESSION_TYPE") == "x11"
+        and not os.environ.get("WAYLAND_DISPLAY")
+    )
+
+
+class HistoryApplication(Gtk.Application):
+    def __init__(self) -> None:
+        super().__init__(
+            application_id=picker_id(), flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
+        self.preferences = load_preferences()
+        self.history = History(self.preferences.limits)
+        self.current: HistoryEntry | None = None
+        self.picker: Picker | None = None
+        self.capture: X11Capture | None = None
+        self.capture_error = ""
+        self.status = ""
+        self.paused = False
+        self.locked = False
+        self.lock_known = False
+        self.disable_pending = False
+        self._held = False
+        self._owner: Gtk.Invisible | None = None
+        self._owned_text = ""
+        self._login_session: Gio.DBusProxy | None = None
+        self._ipc_registration = 0
+
+    def do_startup(self) -> None:
+        Gtk.Application.do_startup(self)
+        bus = self.get_dbus_connection()
+        if bus is not None:
+            interface = Gio.DBusNodeInfo.new_for_xml(IPC_XML).lookup_interface(INTERFACE)
+            self._ipc_registration = bus.register_object(
+                object_path(self.get_application_id()), interface, self._on_admit_call, None, None,
+            )
+        self._watch_session_lock()
+        self._refresh_capture()
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        if "--service" not in command_line.get_arguments():
+            self.activate()
+        return 0
+
+    def do_activate(self) -> None:
+        if self.locked:
+            return
+        if self.picker is None:
+            self.picker = Picker(self)
+            self.picker.connect("destroy", self._picker_destroyed)
+            self.picker.show_all()
+        event = Gtk.get_current_event_time()
+        if event:
+            self.picker.present_with_time(event)
+        else:
+            self.picker.present()
+        self.picker.search.grab_focus()
+        self.picker.refresh()
+
+    def _picker_destroyed(self, _window) -> None:
+        self.picker = None
+        self._update_hold()
+
+    def do_shutdown(self) -> None:
+        if self._ipc_registration:
+            self.get_dbus_connection().unregister_object(self._ipc_registration)
+            self._ipc_registration = 0
+        if self.capture is not None:
+            self.capture.close()
+            self.capture = None
+        if self._owner is not None:
+            self._owner.destroy()
+        Gtk.Application.do_shutdown(self)
+
+    def _watch_session_lock(self) -> None:
+        session_id = os.environ.get("XDG_SESSION_ID")
+        if not session_id:
+            return
+        name, iface = "org.freedesktop.login1", "org.freedesktop.login1.Session"
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+            reply = bus.call_sync(
+                name, "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
+                "GetSession", GLib.Variant("(s)", (session_id,)), GLib.VariantType.new("(o)"),
+                Gio.DBusCallFlags.NO_AUTO_START, 500, None,
+            )
+            proxy = Gio.DBusProxy.new_sync(
+                bus, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None, name, reply.unpack()[0], iface,
+                None,
+            )
+        except GLib.Error:
+            return
+        self._login_session = proxy
+        proxy.connect("g-properties-changed", self._session_changed)
+        proxy.connect("notify::g-name-owner", self._session_changed)
+        self._session_changed(proxy)
+
+    def _session_changed(self, proxy: Gio.DBusProxy, *_args) -> None:
+        session_state = proxy.get_cached_property("State")
+        if session_state is not None and session_state.get_string() == "closing":
+            self.quit()
+            return
+        hint = proxy.get_cached_property("LockedHint")
+        self.lock_known = hint is not None and bool(proxy.get_name_owner())
+        if self.lock_known:
+            self.locked = hint.get_boolean()
+        if self.locked:
+            self._forget_current()
+            if self.picker is not None:
+                self.picker.destroy()
+        self._refresh_capture()
+
+    @property
+    def observing(self) -> bool:
+        return self.capture is not None and self.capture.observing
+
+    def _refresh_capture(self) -> None:
+        if self.preferences.enabled and self.capture is None and not self.capture_error:
+            if not native_x11():
+                self.capture_error = "Background observation is unavailable in this session."
+            else:
+                try:
+                    self.capture = X11Capture(
+                        self._captured, self._backend_status, lambda: self.history.limits.item_bytes,
+                        self._forget_current,
+                    )
+                except OSError as error:
+                    self.capture_error = str(error)
+        if self.capture is not None:
+            self.capture.observe(self.preferences.enabled and not self.paused and not self.locked)
+        self._update_hold()
+        self._notify()
+
+    def _update_hold(self) -> None:
+        hold = bool(
+            (self.preferences.enabled and self.capture is not None)
+            or self.history.entries or self._owned_text or self.disable_pending
+        )
+        if hold != self._held:
+            self._held = hold
+            if hold:
+                self.hold()
+            else:
+                self.release()
+
+    def _notify(self) -> None:
+        if self.picker:
+            self.picker.schedule_refresh()
+
+    def report(self, message: str) -> None:
+        self.status = message
+        self._notify()
+
+    def _backend_status(self, message: str) -> None:
+        if message == "The X11 clipboard connection closed.":
+            # The display connection is tied to this session. Do not reuse it.
+            self.quit()
+        else:
+            self.report(message)
+
+    def _forget_current(self) -> None:
+        self.current = None
+        self._notify()
+
+    def _captured(self, text: str, explicit: bool) -> None:
+        if self.locked or not (explicit or self.observing):
+            return
+        entry = self.history.add(text, "Manual · Text" if not self.observing else "Text")
+        self.current = entry if self.observing else None
+        self.report("Captured manually." if not self.observing else "")
+        self._update_hold()
+
+    def _on_admit_call(self, _bus, _sender, _path, _interface, _method, value, invocation) -> None:
+        accepted = value.get_size() <= MAX_ITEM_BYTES + 16 and self.admit(*value.unpack())
+        invocation.return_value(GLib.Variant("(b)", (accepted,)))
+
+    def admit(self, text: str, was_html: bool, explicit: bool) -> bool:
+        if self.locked or ((self.paused or self.observing) and not explicit):
+            return False
+        if was_html:
+            source = "HTML → Markdown" if self.observing else "Manual · HTML → Markdown"
+        else:
+            source = "Text" if self.observing else "Manual · Text"
+        if self.history.add(text, source) is not None:
+            self.report("")
+            self._update_hold()
+            return True
+        if explicit:
+            self.report("No plain text was kept. The item may exceed the current size limit.")
+        return False
+
+    def set_enabled(self, enabled: bool) -> None:
+        if enabled:
+            try:
+                set_autostart(True)
+            except OSError:
+                self.report("Could not save the capture preference.")
+                return
+        self.preferences = HistoryPreferences(enabled, self.history.limits)
+        self.status = ""
+        self.paused = False
+        self.disable_pending = False
+        if not enabled:
+            if self.capture is not None:
+                self.capture.observe(False)
+                self.capture.discard_pending()
+                self.capture.close()
+                self.capture = None
+            self.history.clear()
+            self._forget_current()
+            try:
+                set_autostart(False)
+            except OSError:
+                self.disable_pending = True
+                self.status = "Capture stopped for this session. Could not disable capture for future logins."
+        self.capture_error = ""
+        self._refresh_capture()
+
+    def retry(self) -> None:
+        if self.disable_pending:
+            self.set_enabled(False)
+            return
+        self.capture_error = ""
+        self.status = ""
+        self._refresh_capture()
+
+    def toggle_pause(self) -> None:
+        if self.capture is not None and self.preferences.enabled:
+            self.paused = not self.paused
+            self._forget_current()
+            self.status = ""
+            self._refresh_capture()
+
+    def clear(self) -> None:
+        if self.capture is not None:
+            self.capture.discard_pending()
+        self.history.clear()
+        self._forget_current()
+        self._update_hold()
+        self.report("History cleared.")
+
+    def remove(self, entry: HistoryEntry) -> None:
+        current = self.history.find(entry.text)
+        if current is None:
+            self.report("This entry is no longer in history.")
+            return
+        self.history.remove(current)
+        if self.current is not None and self.current.text == entry.text:
+            self._forget_current()
+        self._update_hold()
+        self.report("Entry removed.")
+
+    def apply_limits(self, limits: HistoryLimits) -> bool:
+        try:
+            save_limits(limits)
+        except OSError:
+            return False
+        self.preferences = HistoryPreferences(self.preferences.enabled, limits)
+        if self.capture is not None:
+            self.capture.discard_pending()
+            self._forget_current()
+        self.history.set_limits(limits)
+        if self.current is not None and self.history.find(self.current.text) is None:
+            self._forget_current()
+        self._update_hold()
+        self.report("Limits updated.")
+        return True
+
+    def capture_current(self) -> None:
+        if self.locked:
+            return
+        if self.capture is not None:
+            self._forget_current()
+            self.capture.capture_current()
+            return
+        try:
+            launch(["--clipboard"])
+        except OSError:
+            self.report("Could not open Clipboard Studio.")
+
+    def open_in_studio(self, entry: HistoryEntry) -> None:
+        if self.locked:
+            return
+        entry = self.history.find(entry.text)
+        if entry is None:
+            self.report("This entry is no longer in history.")
+            return
+        args = ["--clipboard-history-draft"]
+        if "HTML → Markdown" in entry.source:
+            args.append("--clipboard-history-converted")
+        try:
+            launch(args, entry.text.encode("utf-8"))
+        except OSError:
+            self.report("Could not open Clipboard Studio.")
+            return
+        if self.picker is not None:
+            self.picker.destroy()
+
+    def restore(self, entry: HistoryEntry) -> None:
+        if self.locked or self.picker is None:
+            return
+        entry = self.history.find(entry.text)
+        if entry is None:
+            self.report("This entry is no longer in history.")
+            return
+        display = self.picker.get_display()
+        if display.__gtype__.name != "GdkX11Display" and not self.picker.is_active():
+            self.report("The picker must have focus to copy on this desktop.")
+            return
+        if self._owner is None:
+            self._owner = Gtk.Invisible.new_for_screen(self.picker.get_screen())
+            self._owner.realize()
+            self._set_restore_targets(_RESTORE_TARGETS)
+            self._owner.connect("selection-get", self._selection_get)
+            self._owner.connect("selection-clear-event", self._selection_clear)
+        if not Gtk.selection_owner_set_for_display(
+            display, self._owner, Gdk.SELECTION_CLIPBOARD, Gtk.get_current_event_time(),
+        ):
+            self.report("The system clipboard refused the write. Try again.")
+            return
+        self._owned_text = entry.text
+        if self.capture is not None:
+            self.capture.own_window = self._owner.get_window().get_xid()
+        if display.__gtype__.name == "GdkX11Display":
+            targets = _RESTORE_TARGETS
+            if all(ord(char) <= 255 for char in entry.text):
+                targets = (*targets, "STRING")
+            self._set_restore_targets(targets)
+        self.current = self.history.add(entry.text, entry.source)
+        self._update_hold()
+        self.status = ""
+        self.picker.destroy()
+
+    def _set_restore_targets(self, names: tuple[str, ...]) -> None:
+        Gtk.selection_clear_targets(self._owner, Gdk.SELECTION_CLIPBOARD)
+        targets = [Gtk.TargetEntry.new(name, 0, 0) for name in names]
+        Gtk.selection_add_targets(self._owner, Gdk.SELECTION_CLIPBOARD, targets)
+
+    def _selection_get(self, _widget, data: Gtk.SelectionData, _info, _time) -> None:
+        target = data.get_target()
+        encoding = "latin-1" if target.name() == "STRING" else "utf-8"
+        try:
+            encoded = self._owned_text.encode(encoding)
+        except UnicodeEncodeError:
+            return
+        data.set(target, 8, encoded)
+
+    def _selection_clear(self, _widget, _event) -> bool:
+        self._owned_text = ""
+        self._forget_current()
+        self._update_hold()
+        return False
+
+
+def _admit_pipe(app: HistoryApplication) -> None:
+    data = sys.stdin.buffer.read(IMPORT_BYTES + 1)
+    if len(data) > IMPORT_BYTES:
+        return
+    try:
+        text, was_html, explicit = json.loads(data)
+    except (ValueError, TypeError):
+        return
+    if not (isinstance(text, str) and isinstance(was_html, bool) and isinstance(explicit, bool)):
+        return
+    if app.get_is_remote():
+        send_entry(text, was_html, explicit=explicit)
+    else:
+        app.admit(text, was_html, explicit)
+
+
+def run_picker(*, service: bool = False, record: bool = False) -> int:
+    if service and not load_preferences().enabled:
+        return 0
+    ok, _ = Gtk.init_check([])
+    if not ok:
+        if not service:
+            print("Markveil History needs access to a graphical clipboard.", file=sys.stderr)
+        return int(not service)
+    if service and not native_x11():
+        return 0
+    app = HistoryApplication()
+    try:
+        app.register(None)
+    except GLib.Error:
+        if not service:
+            print("Markveil History needs the graphical session bus.", file=sys.stderr)
+        return int(not service)
+    if app.get_dbus_connection() is None:
+        if not service:
+            print("Markveil History needs the graphical session bus.", file=sys.stderr)
+        return int(not service)
+    if record:
+        _admit_pipe(app)
+    arguments = [sys.argv[0], "--service"] if service or record else [sys.argv[0]]
+    return int(app.run(arguments))
