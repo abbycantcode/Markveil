@@ -1,6 +1,6 @@
 # Maintainer: Abhinav Jha <98319206+abbycantcode@users.noreply.github.com>
 pkgname=markveil
-pkgver=2.0.0
+pkgver=2.1.0
 pkgrel=1
 pkgdesc="Native GTK3 + WebKit2 Markdown studio for Linux and local coding-agent workflows"
 arch=('any')
@@ -32,14 +32,11 @@ package() {
 
   local appdir="${pkgdir}/usr/share/${pkgname}"
   install -dm755 "${appdir}"
-  cp -a mdviewer assets skills "${appdir}/"
-  if [[ -d extensions ]]; then
-    cp -a extensions "${appdir}/"
-  fi
+  cp -a mdviewer assets skills extensions "${appdir}/"
   install -Dm755 md_viewer.py "${appdir}/md_viewer.py"
 
   # Compile bytecode for faster startup
-  python3 -m compileall -q "${appdir}/mdviewer" "${appdir}/md_viewer.py"
+  python3 -m compileall -q -s "${pkgdir}" "${appdir}/mdviewer" "${appdir}/md_viewer.py"
 
   # CLI launchers
   install -dm755 "${pkgdir}/usr/bin"
@@ -58,15 +55,9 @@ EOF
   chmod 755 "${pkgdir}/usr/bin/md-viewer-clipboard"
 
   # Desktop entries
-  local desktop_file=dev.abby.markveil.desktop
-  if [[ ! -f "${desktop_file}" ]]; then
-    desktop_file=markveil.desktop  # v2.0.0 release archive
-  fi
-  install -Dm644 "${desktop_file}" "${pkgdir}/usr/share/applications/${desktop_file}"
-  install -Dm644 md-viewer-clipboard.desktop "${pkgdir}/usr/share/applications/md-viewer-clipboard.desktop"
-  if [[ -f dev.abby.markveil.history.desktop ]]; then
-    install -Dm644 dev.abby.markveil.history.desktop "${pkgdir}/usr/share/applications/dev.abby.markveil.history.desktop"
-  fi
+  for desktop_file in dev.abby.markveil.desktop md-viewer-clipboard.desktop dev.abby.markveil.history.desktop; do
+    install -Dm644 "${desktop_file}" "${pkgdir}/usr/share/applications/${desktop_file}"
+  done
 
   # Application icons
   install -Dm644 assets/icons/markveil.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/markveil.svg"
@@ -77,8 +68,8 @@ EOF
   # License & docs
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
   install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
-  if [[ -f docs/clipboard-history-verification.md ]]; then
-    install -Dm644 docs/clipboard-history-verification.md "${pkgdir}/usr/share/doc/${pkgname}/docs/clipboard-history-verification.md"
-  fi
+  for doc_file in docs/clipboard-history-verification.md docs/screenshots/clipboard-history.png; do
+    install -Dm644 "${doc_file}" "${pkgdir}/usr/share/doc/${pkgname}/${doc_file}"
+  done
   install -Dm644 SECURITY.md "${pkgdir}/usr/share/doc/${pkgname}/SECURITY.md"
 }
