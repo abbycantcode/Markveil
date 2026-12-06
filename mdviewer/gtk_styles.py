@@ -5,6 +5,54 @@ from __future__ import annotations
 from mdviewer.themes import THEMES, resolve_theme_id
 
 
+def detect_system_dark() -> bool:
+    """Detect dark desktop preference via GNOME color-scheme, GTK settings, or theme luminance."""
+    from gi.repository import Gio, Gtk
+
+    try:
+        schema_source = Gio.SettingsSchemaSource.get_default()
+        schema = (
+            schema_source.lookup("org.gnome.desktop.interface", True)
+            if schema_source is not None
+            else None
+        )
+        if schema is not None and schema.has_key("color-scheme"):
+            iface = Gio.Settings.new("org.gnome.desktop.interface")
+            scheme = str(iface.get_string("color-scheme") or "").lower()
+            if "dark" in scheme:
+                return True
+            if "light" in scheme:
+                return False
+    except Exception:
+        pass
+
+    settings = Gtk.Settings.get_default()
+    if settings is not None:
+        try:
+            if settings.get_property("gtk-application-prefer-dark-theme"):
+                return True
+            theme_name = str(settings.get_property("gtk-theme-name") or "").lower()
+            if "dark" in theme_name:
+                return True
+        except Exception:
+            pass
+
+    # Fallback: measure actual GTK theme background luminance (catches themes like Obsidian-Glass, Dracula, Nord)
+    probe: Gtk.Window | None = None
+    try:
+        probe = Gtk.Window()
+        ok, rgba = probe.get_style_context().lookup_color("theme_bg_color")
+        if ok:
+            luminance = 0.2126 * rgba.red + 0.7152 * rgba.green + 0.0722 * rgba.blue
+            return luminance < 0.5
+    except Exception:
+        pass
+    finally:
+        if probe is not None:
+            probe.destroy()
+    return False
+
+
 def _hex_to_rgb_floats(hex_color: str) -> tuple[float, float, float]:
     """Convert a #RRGGBB hex string into normalized (r, g, b) floats in [0.0, 1.0]."""
     cleaned = hex_color.lstrip("#")
@@ -1000,6 +1048,32 @@ popover.markveil-popover.app-menu modelbutton:focus,
 popover.markveil-popover.app-menu checkbutton:focus {{
     outline: 1px solid {t.accent};
     outline-offset: -2px;
+}}
+
+window.clipboard-picker treeview.view,
+window.clipboard-picker textview.clipboard-preview,
+window.clipboard-picker textview.clipboard-preview text {{
+    background-color: {t.bg};
+    color: {t.text};
+}}
+window.clipboard-picker treeview.view:hover {{
+    background-color: {t.surface_alt};
+}}
+window.clipboard-picker treeview.view:selected {{
+    background-color: {t.selection_bg};
+    color: {t.selection_text};
+}}
+window.clipboard-picker treeview.view:focus {{
+    outline-color: {t.accent};
+}}
+window.clipboard-picker .clipboard-footer {{
+    border-top: 1px solid {t.border};
+    padding-top: 7px;
+    font-size: 0.92em;
+}}
+window.clipboard-picker .clipboard-copy-hint {{
+    color: {t.text};
+    font-weight: 500;
 }}
 
 window.markveil-window button:focus,

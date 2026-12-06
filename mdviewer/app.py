@@ -38,7 +38,7 @@ from mdviewer.dialogs import (  # noqa: E402
     prompt_discard_changes,
 )
 from mdviewer.diff_engine import diff_files, diff_git_head  # noqa: E402
-from mdviewer.gtk_styles import build_gtk_css  # noqa: E402
+from mdviewer.gtk_styles import build_gtk_css, detect_system_dark  # noqa: E402
 from mdviewer.markdown_engine import HeadingItem  # noqa: E402
 from mdviewer.review_comments import ReviewComment  # noqa: E402
 from mdviewer.sidebar import DocumentSidebar  # noqa: E402
@@ -51,52 +51,6 @@ from mdviewer.themes import (  # noqa: E402
 
 _VIEW_MODE_CYCLE = ("preview", "split", "edit")
 _CONFIG_SAVE_DEBOUNCE_MS = 300
-
-
-def _detect_system_dark() -> bool:
-    """Detect dark desktop preference via GNOME color-scheme, GTK settings, or theme luminance."""
-    try:
-        schema_source = Gio.SettingsSchemaSource.get_default()
-        schema = (
-            schema_source.lookup("org.gnome.desktop.interface", True)
-            if schema_source is not None
-            else None
-        )
-        if schema is not None and schema.has_key("color-scheme"):
-            iface = Gio.Settings.new("org.gnome.desktop.interface")
-            scheme = str(iface.get_string("color-scheme") or "").lower()
-            if "dark" in scheme:
-                return True
-            if "light" in scheme:
-                return False
-    except Exception:
-        pass
-
-    settings = Gtk.Settings.get_default()
-    if settings is not None:
-        try:
-            if settings.get_property("gtk-application-prefer-dark-theme"):
-                return True
-            theme_name = str(settings.get_property("gtk-theme-name") or "").lower()
-            if "dark" in theme_name:
-                return True
-        except Exception:
-            pass
-
-    # Fallback: measure actual GTK theme background luminance (catches themes like Obsidian-Glass, Dracula, Nord)
-    probe: Gtk.Window | None = None
-    try:
-        probe = Gtk.Window()
-        ok, rgba = probe.get_style_context().lookup_color("theme_bg_color")
-        if ok:
-            luminance = 0.2126 * rgba.red + 0.7152 * rgba.green + 0.0722 * rgba.blue
-            return luminance < 0.5
-    except Exception:
-        pass
-    finally:
-        if probe is not None:
-            probe.destroy()
-    return False
 
 
 def _read_custom_css(path_str: str) -> str:
@@ -214,7 +168,7 @@ class MarkdownViewerApp(Gtk.Application):
             self.window.present()
             return
 
-        self.system_dark = _detect_system_dark()
+        self.system_dark = detect_system_dark()
         self.resolved_theme = resolve_theme_id(
             self.config.theme, system_dark=self.system_dark
         )
