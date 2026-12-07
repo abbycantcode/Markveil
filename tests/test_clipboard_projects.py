@@ -5,12 +5,15 @@ import pytest
 
 pytest.importorskip("gi")
 
+from gi.repository import GLib
+
 from mdviewer.history import HistoryLimits, load_preferences
 from mdviewer.history_app import HistoryApplication
+from mdviewer.history_ipc import INTERFACE, object_path
 
 
 @pytest.fixture
-def service(tmp_path, monkeypatch):
+def project_app(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     app = HistoryApplication()
     capture = Mock()
@@ -22,9 +25,14 @@ def service(tmp_path, monkeypatch):
     monkeypatch.setattr(app.project_session, "connection", Mock())
     monkeypatch.setattr("mdviewer.history_projects.launch", Mock())
     monkeypatch.setattr("mdviewer.history_projects.Gio.bus_watch_name_on_connection", Mock(return_value=0))
-    monkeypatch.setattr(app.project_session, "_send", Mock())
     yield app
     app.project_session.shutdown()
+
+
+@pytest.fixture
+def service(project_app, monkeypatch):
+    monkeypatch.setattr(project_app.project_session, "_send", Mock())
+    return project_app
 
 
 def start(app, title, owner):
@@ -124,3 +132,46 @@ def test_project_only_does_not_admit_implicit_studio_clip_on_backend_loss(servic
     service.capture.observing = False
     assert not service.admit("clipboard preview", False, False)
     assert service.history.entries == []
+
+
+@pytest.mark.parametrize("end_before_reply", [None, "close", "lock"])
+def test_explicit_open_notifies_only_shell_after_the_attached_studio_presents(
+    project_app, monkeypatch, end_before_reply,
+):
+    app = project_app
+    bus = app.project_session.connection()
+    shell, studio = ":1.4", ":1.8"
+    bus.call_sync.return_value = GLib.Variant("(s)", (shell,))
+    monkeypatch.setattr(app, "get_dbus_connection", lambda: bus)
+    app._ipc_registration = 1
+    token = start(app, "Scope", studio)
+    active = start(app, "Other project", ":1.9")
+    path = object_path(app.get_application_id())
+    parameters = GLib.Variant("(su)", (token, 1240))
+
+    rejected = Mock()
+    app._ipc_call(bus, ":1.99", path, INTERFACE, "OpenProject", parameters, rejected)
+    rejected.return_dbus_error.assert_called_once()
+    bus.call.assert_not_called()
+
+    opened = Mock()
+    app._ipc_call(bus, shell, path, INTERFACE, "OpenProject", parameters, opened)
+    opened.return_value.assert_called_once_with(None)
+    call = bus.call.call_args.args
+    assert (call[0], call[3]) == (studio, "Present")
+    assert app.active_project == active
+    bus.emit_signal.assert_not_called()
+
+    if end_before_reply == "close":
+        app.project_action(token, "close")
+    elif end_before_reply == "lock":
+        app.locked = True
+    call[-1](bus, None)
+
+    if end_before_reply:
+        bus.emit_signal.assert_not_called()
+    else:
+        bus.emit_signal.assert_called_once()
+        to, signal_path, interface, signal, arguments = bus.emit_signal.call_args.args
+        assert (to, signal_path, interface, signal) == (shell, path, INTERFACE, "ProjectPresented")
+        assert arguments.unpack() == (studio, 1240)

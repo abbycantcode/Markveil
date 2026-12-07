@@ -47,6 +47,17 @@ def gnome_wayland() -> bool:
     )
 
 
+def _shell_owner(bus) -> str | None:
+    try:
+        return bus.call_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+            "GetNameOwner", GLib.Variant("(s)", ("org.gnome.Shell",)),
+            GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NO_AUTO_START, 500, None,
+        ).unpack()[0]
+    except GLib.Error:
+        return None
+
+
 class HistoryApplication(Gtk.Application):
     def __init__(self) -> None:
         super().__init__(
@@ -69,7 +80,9 @@ class HistoryApplication(Gtk.Application):
         self._owned_text = ""
         self._login_session: Gio.DBusProxy | None = None
         self._ipc_registration = 0
-        self.project_session = ProjectSession(self.get_dbus_connection, self._project_changed, self.report)
+        self.project_session = ProjectSession(
+            self.get_dbus_connection, self._project_changed, self.report, self._project_presented,
+        )
         self._published_projects = ()
 
     def do_startup(self) -> None:
@@ -275,22 +288,18 @@ class HistoryApplication(Gtk.Application):
             self.project_session.release(value.unpack()[0], sender)
             invocation.return_value(None)
             return
-        if method in ("GetProjects", "ProjectAction"):
+        if method in ("GetProjects", "ProjectAction", "OpenProject"):
             # The picker acts in-process. Only the user's Shell controls the dock.
-            try:
-                owner = _bus.call_sync(
-                    "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                    "GetNameOwner", GLib.Variant("(s)", ("org.gnome.Shell",)),
-                    GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NO_AUTO_START, 500, None,
-                ).unpack()[0]
-            except GLib.Error:
-                owner = None
-            if sender != owner:
+            if sender != _shell_owner(_bus):
                 invocation.return_dbus_error(INTERFACE + ".Denied", "Only the desktop shell can control the dock.")
             elif method == "GetProjects":
                 invocation.return_value(GLib.Variant("(a(ssb))", (self._dock_projects(),)))
             else:
-                self.project_action(*value.unpack())
+                if method == "OpenProject":
+                    token, timestamp = value.unpack()
+                    self.project_action(token, "open", timestamp=timestamp)
+                else:
+                    self.project_action(*value.unpack())
                 invocation.return_value(None)
             return
         accepted = value.get_size() <= MAX_ITEM_BYTES + 16 and self.admit(*value.unpack())
@@ -373,10 +382,22 @@ class HistoryApplication(Gtk.Application):
         self.status = ""
         return self.project_session.create(title)
 
-    def project_action(self, token: str, action: str) -> None:
+    def project_action(self, token: str, action: str, *, timestamp: int = 0) -> None:
         if not self.locked:
             self.status = ""
-            self.project_session.action(token, action)
+            self.project_session.action(token, action, timestamp=timestamp)
+
+    def _project_presented(self, studio_owner: str, timestamp: int) -> None:
+        if self.locked or not self._ipc_registration:
+            return
+        bus = self.get_dbus_connection()
+        shell = _shell_owner(bus)
+        if shell:
+            # On Wayland the window's process may lack the input serial required to focus it.
+            bus.emit_signal(
+                shell, object_path(self.get_application_id()), INTERFACE, "ProjectPresented",
+                GLib.Variant("(su)", (studio_owner, timestamp)),
+            )
 
     def _project_changed(self, route_changed: bool) -> None:
         if route_changed:

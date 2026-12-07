@@ -62,8 +62,8 @@ def picker_application():
             self.projects[title] = SimpleNamespace(title=title, ready=False, owner=None)
             return True
 
-        def project_action(self, token, action):
-            self.actions.append((token, action))
+        def project_action(self, token, action, *, timestamp=0):
+            self.actions.append((token, action, timestamp))
 
         def set_project_mirroring(self, enabled):
             self.preferences.mirror_project_clips = enabled
@@ -141,8 +141,9 @@ def test_add_project_requires_a_name_and_counts_pending_projects(project_picker)
     picker.destroy()
 
 
-def test_project_rows_expose_named_actions_and_preserve_keyboard_focus(project_picker):
+def test_project_rows_expose_named_actions_and_preserve_keyboard_focus(project_picker, monkeypatch):
     app, picker, Gtk = project_picker
+    monkeypatch.setattr(Gtk, "get_current_event_time", lambda: 1240)
     app.create_project("Field notes")
     project = app.projects["Field notes"]
     picker.refresh()
@@ -159,7 +160,7 @@ def test_project_rows_expose_named_actions_and_preserve_keyboard_focus(project_p
     assert picker.project_list.child_focus(Gtk.DirectionType.TAB_FORWARD)
     assert picker.get_focus() is toggle
     toggle.clicked()
-    assert app.actions[-1] == ("Field notes", "toggle")
+    assert app.actions[-1] == ("Field notes", "toggle", 0)
 
     app.active_project = "Field notes"
     app.observing = True
@@ -173,9 +174,11 @@ def test_project_rows_expose_named_actions_and_preserve_keyboard_focus(project_p
     picker.refresh()
     assert not toggle.get_style_context().has_class("recording-stop")
     assert toggle.get_image().get_icon_name()[0] == "media-playback-start-symbolic"
-    for name, action in (("Open Field notes in Markveil", "open"), ("Close project Field notes", "close")):
+    for name, action, timestamp in (
+        ("Open Field notes in Markveil", "open", 1240), ("Close project Field notes", "close", 0),
+    ):
         accessible(picker.project_list, name).clicked()
-        assert app.actions[-1] == ("Field notes", action)
+        assert app.actions[-1] == ("Field notes", action, timestamp)
 
 
 def test_project_controls_distinguish_temporary_recording_from_history(project_picker):

@@ -32,8 +32,10 @@ class _ProjectRow(Gtk.Box):
         close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
         self._name_button(self.open, f"Open {title} in Markveil")
         self._name_button(close, f"Close project {title}")
-        for button, verb in ((self.toggle, "toggle"), (self.open, "open"), (close, "close")):
+        self.open.connect("clicked", lambda _button: action(token, "open", timestamp=Gtk.get_current_event_time()))
+        for button, verb in ((self.toggle, "toggle"), (close, "close")):
             button.connect("clicked", lambda _button, verb=verb: action(token, verb))
+        for button in (self.toggle, self.open, close):
             self.pack_start(button, False, False, 0)
 
     @staticmethod

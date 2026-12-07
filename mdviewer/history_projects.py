@@ -22,10 +22,11 @@ class Project:
 
 
 class ProjectSession:
-    def __init__(self, connection, changed, report):
+    def __init__(self, connection, changed, report, presented):
         self.connection = connection
         self.changed = changed
         self.report = report
+        self.presented = presented
         self.items: dict[str, Project] = {}
         self.active: str | None = None
         # Studio processes can finish loading in a different order from launch.
@@ -89,7 +90,7 @@ class ProjectSession:
         self.active = token
         self.changed(True)
 
-    def action(self, token: str, action: str) -> None:
+    def action(self, token: str, action: str, *, timestamp: int = 0) -> None:
         project = self.items.get(token)
         if project is None:
             return
@@ -98,7 +99,7 @@ class ProjectSession:
         elif project.ready and action == "toggle":
             self._select(None if self.active == token else token)
         elif project.ready and action == "open":
-            self._send(token, "Present")
+            self._send(token, "Present", timestamp=timestamp)
 
     def release(self, token: str, owner: str) -> None:
         project = self.items.get(token)
@@ -125,7 +126,7 @@ class ProjectSession:
         if self.active:
             self._send(self.active, "Append", text)
 
-    def _send(self, token: str, method: str, text: str | None = None) -> None:
+    def _send(self, token: str, method: str, text: str | None = None, *, timestamp: int = 0) -> None:
         project = self.items[token]
         # D-Bus delivers messages on this connection in order. Capture the
         # destination now so a delayed reply can never redirect a clip.
@@ -137,6 +138,9 @@ class ProjectSession:
                     if self.active == token:
                         self._select(None)
                     self.report(f"Could not reach {project.title}. Open its document before resuming.")
+            else:
+                if method == "Present" and self.items.get(token) is project and project.owner:
+                    self.presented(project.owner, timestamp)
 
         self.connection().call(
             project.owner, DOCUMENT_PATH, DOCUMENT_INTERFACE,

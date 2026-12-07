@@ -10,6 +10,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 const INTERFACE = 'dev.abby.markveil.ClipboardHistory';
+const STUDIO_ID = 'dev.abby.markveil';
 const UBUNTU_DOCK = 'dashtodockContainer';
 const DASH_TO_PANEL = 'dash-to-panel@jderose9.github.com';
 
@@ -78,7 +79,7 @@ class ProjectItem extends Dash.DashItemContainer {
                 // button remain the primary action even after the menu has been opened.
                 const menu = new PopupMenu.PopupMenu(this, 0.5, side);
                 menu.actor.add_style_class_name('app-menu');
-                menu.addAction('Open document', () => action(id, 'open'));
+                menu.addAction('Open document', event => action(id, 'open', event?.get_time() ?? 0));
                 menu.addAction('Close project', () => action(id, 'close'));
                 menu.connect('open-state-changed', (_, opened) => {
                     if (dash?.get_stage())
@@ -175,7 +176,7 @@ export class ProjectDock {
         this._bus = Gio.DBus.session;
         this._cancellable = new Gio.Cancellable();
         this._owner = null;
-        this._projectSignal = 0;
+        this._projectSignals = [];
         this._refreshToken = 0;
         this._projects = [];
         this._pending = new Set();
@@ -223,9 +224,9 @@ export class ProjectDock {
     }
 
     _setOwner(owner) {
-        if (this._projectSignal)
-            this._bus.signal_unsubscribe(this._projectSignal);
-        this._projectSignal = 0;
+        for (const id of this._projectSignals)
+            this._bus.signal_unsubscribe(id);
+        this._projectSignals = [];
         this._owner = owner;
         this._pending.clear();
         this._refreshToken++;
@@ -233,9 +234,24 @@ export class ProjectDock {
         this._queueReconcile();
         if (!owner)
             return;
-        this._projectSignal = this._bus.signal_subscribe(owner, INTERFACE, 'ProjectsChanged',
-            this._path, null, Gio.DBusSignalFlags.NONE, () => this._refresh());
+        this._projectSignals = [
+            this._bus.signal_subscribe(owner, INTERFACE, 'ProjectsChanged',
+                this._path, null, Gio.DBusSignalFlags.NONE, () => this._refresh()),
+            this._bus.signal_subscribe(owner, INTERFACE, 'ProjectPresented',
+                this._path, null, Gio.DBusSignalFlags.NONE, (_bus, sender, _path, _interface, _signal, parameters) => {
+                    if (sender === this._owner && !this._locked())
+                        this._focusStudio(...parameters.deep_unpack());
+                }),
+        ];
         this._refresh();
+    }
+
+    _focusStudio(owner, timestamp) {
+        // Each project has its own Studio instance, even when several titles match.
+        const window = global.get_window_actors().map(actor => actor.meta_window).find(window =>
+            window?.get_gtk_unique_bus_name() === owner && window.get_gtk_application_id() === STUDIO_ID);
+        if (window)
+            Main.activateWindow(window, timestamp);
     }
 
     _refresh() {
@@ -258,23 +274,34 @@ export class ProjectDock {
             });
     }
 
-    _act(id, action) {
+    _act(id, action, timestamp = 0) {
         if (!this._owner || this._locked() || this._pending.has(id))
             return;
         const owner = this._owner;
         this._pending.add(id);
-        this._bus.call(owner, this._path, INTERFACE, 'ProjectAction', new GLib.Variant('(ss)', [id, action]),
-            null, Gio.DBusCallFlags.NO_AUTO_START, 3000, this._cancellable, (bus, result) => {
-                try {
-                    bus.call_finish(result);
-                } catch {
-                    // A project can close or the history process can exit before this call arrives.
-                }
-                if (owner === this._owner) {
-                    this._pending.delete(id);
-                    this._refresh();
-                }
-            });
+        const legacyParameters = new GLib.Variant('(ss)', [id, action]);
+        const request = (method, parameters) => {
+            this._bus.call(owner, this._path, INTERFACE, method, parameters,
+                null, Gio.DBusCallFlags.NO_AUTO_START, 3000, this._cancellable, (bus, result) => {
+                    try {
+                        bus.call_finish(result);
+                    } catch (error) {
+                        if (method === 'OpenProject' && owner === this._owner && !this._locked() &&
+                            error.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD)) {
+                            request('ProjectAction', legacyParameters);
+                            return;
+                        }
+                    }
+                    if (owner === this._owner) {
+                        this._pending.delete(id);
+                        this._refresh();
+                    }
+                });
+        };
+        if (action === 'open')
+            request('OpenProject', new GLib.Variant('(su)', [id, timestamp]));
+        else
+            request('ProjectAction', legacyParameters);
     }
 
     _queueReconcile() {
@@ -323,7 +350,8 @@ export class ProjectDock {
             const group = this._groups.get(host.key) ?? this._addGroup(host);
             const current = new Map(group.get_children().map(item => [item.projectId, item]));
             this._projects.forEach(([id, title, recording], index) => {
-                const item = current.get(id) ?? new ProjectItem(id, host.dash, host.side, (key, action) => this._act(key, action));
+                const item = current.get(id) ?? new ProjectItem(id, host.dash, host.side,
+                    (key, action, timestamp) => this._act(key, action, timestamp));
                 item.projectId = id;
                 item.update(title, recording);
                 if (!item.get_parent()) {

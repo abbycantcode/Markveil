@@ -30,7 +30,15 @@ IPC_XML = """
       <arg name="project" type="s" direction="in"/>
       <arg name="action" type="s" direction="in"/>
     </method>
+    <method name="OpenProject">
+      <arg name="project" type="s" direction="in"/>
+      <arg name="timestamp" type="u" direction="in"/>
+    </method>
     <signal name="ProjectsChanged"/>
+    <signal name="ProjectPresented">
+      <arg name="studio_owner" type="s"/>
+      <arg name="timestamp" type="u"/>
+    </signal>
     <method name="Admit">
       <arg type="s" direction="in"/>
       <arg type="b" direction="in"/>
