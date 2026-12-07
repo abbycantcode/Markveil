@@ -15,6 +15,7 @@ from unittest import mock
 import pytest
 
 from mdviewer import agent_cli, cli, clipboard, config, context_inspector, diff_engine, review_comments
+from mdviewer.session import SessionSnapshot, SessionStore, TabSnapshot
 
 
 # ---------------------------------------------------------------------------
@@ -75,6 +76,28 @@ class TestConfig:
         with mock.patch("mdviewer.config.os.fsync") as fsync_mock:
             config.save_config(cfg, target, fsync=True)
             fsync_mock.assert_called_once()
+
+    def test_save_window_config_while_session_restore_is_locked(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+        snapshot = SessionSnapshot([TabSnapshot("Draft.md", text="draft", dirty=True)], 0)
+
+        store = SessionStore()
+        try:
+            store.save(snapshot)
+            assert store.restore() == [snapshot]
+            subprocess.run(
+                [
+                    sys.executable, "-c",
+                    "from mdviewer.config import AppConfig, save_window_config; "
+                    "save_window_config(AppConfig(vim_editing=True), AppConfig())",
+                ],
+                check=True,
+                timeout=3,
+            )
+            assert config.load_config().vim_editing
+        finally:
+            store.close()
 
     def test_load_corrupt_and_invalid_fields_fall_back_safely(self, tmp_path):
         cfg_file = tmp_path / "config.json"

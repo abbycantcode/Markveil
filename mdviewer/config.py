@@ -199,8 +199,8 @@ def save_window_config(current: AppConfig, previous: AppConfig) -> None:
     if not changes and target.is_file():
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    # Lock the directory because save_config replaces the file on each write.
-    lock = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+    # Keep the lock separate from both the replaced config and the session lock.
+    lock = os.open(target.with_name(".config.lock"), os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         save_config(replace(load_config(), **changes), target)

@@ -1434,6 +1434,54 @@ def test_project_append_preserves_the_tab_through_edits_saving_and_recovery(
     assert _PROJECT_TOKEN.encode() not in session.read_bytes()
 
 
+def test_saved_project_preserves_line_endings_through_restore_reload_and_watch(
+    project_service, tmp_path,
+):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    history_bus, _other_bus, calls = project_service
+    target = tmp_path / "Mixed line endings.md"
+    original = "café\r\nsecond line\rthird line\nlast line\r\n"
+
+    studio = MarkdownViewerApp(LaunchOptions(files=[], clipboard_project=_PROJECT_TOKEN))
+
+    def save_project(app):
+        _wait_for(lambda: len(calls) >= 2, "Studio did not start the project")
+        assert _call_project(history_bus, calls[-1][1], text=original) is None
+        tab = app.get_active_tab()
+        assert tab.save(str(target))
+        assert target.read_bytes() == original.encode()
+        app.window.close()
+        _wait_for(lambda: len(calls) == 3, "Studio did not release the saved project")
+
+    _run_app_scenario(studio, save_project)
+
+    def verify_restored_project(app):
+        tab = app.get_active_tab()
+        assert tab is not None
+        assert tab.clipboard_project and not tab.dirty
+        assert tab.get_text() == original
+
+        reloaded = original + "manual edit\r\n"
+        target.write_bytes(reloaded.encode())
+        app.action_reload()
+        assert tab.get_text() == reloaded
+
+        tab.set_watch_enabled(True)
+        watched = reloaded + "watched edit\r"
+        target.write_bytes(watched.encode())
+        _wait_for(
+            lambda: tab.get_text().splitlines() == watched.splitlines(),
+            "Watch did not load the project document change",
+        )
+        assert tab.get_text() == watched
+        assert tab.save()
+        assert target.read_bytes() == watched.encode()
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[])), verify_restored_project)
+
+
 @pytest.mark.parametrize("reason", ["navigation", "close", "detach", "owner loss"])
 def test_project_route_is_removed_when_the_binding_ends(project_service, tmp_path, reason):
     from mdviewer.app import MarkdownViewerApp

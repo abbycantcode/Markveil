@@ -765,9 +765,14 @@ class DocumentTab(Gtk.Box):
         finally:
             self._suppress_buffer_changed = False
 
+    def _read_file_text(self, path: str | Path) -> str:
+        newline = "" if self.clipboard_project else None
+        with Path(path).open(encoding="utf-8", errors="replace", newline=newline) as stream:
+            return stream.read()
+
     def _read_disk_file(self, path: str) -> str:
         try:
-            return Path(path).read_text(encoding="utf-8", errors="replace")
+            return self._read_file_text(path)
         except OSError as exc:
             self.show_notice(f"Could not read {Path(path).name}: {exc}", Gtk.MessageType.ERROR)
             return ""
@@ -1806,7 +1811,7 @@ class DocumentTab(Gtk.Box):
         if not path.is_file():
             return False
         try:
-            disk_text = path.read_text(encoding="utf-8", errors="replace")
+            disk_text = self._read_file_text(path)
         except OSError:
             return False
 
