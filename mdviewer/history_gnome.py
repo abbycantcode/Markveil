@@ -7,7 +7,7 @@ from gi.repository import Gio, GLib
 from mdviewer.history import payload_size
 
 BRIDGE = "dev.abby.markveil.GnomeClipboard"
-BRIDGE_UNAVAILABLE = "Enable the Markveil GNOME Shell extension for background capture. A new install requires signing out and back in."
+BRIDGE_UNAVAILABLE = "Install or update the Markveil GNOME extension for background capture, then sign out and back in."
 _TRANSFER_STATUS = {
     "oversize": "The last clipboard item exceeded the size limit.",
     "timeout": "The last clipboard offer timed out.",
@@ -29,6 +29,7 @@ class GnomeCapture:
         self.available = False
         self.locked = None
         self._wanted = False
+        self._project_consent = False
         self._generation = 0
         self._configured = None
         self._lock_subscription = bus.signal_subscribe(
@@ -82,11 +83,12 @@ class GnomeCapture:
         if not self.owner:
             return
         values = (self._wanted, self.item_limit(), self._generation)
-        if self._configured == values:
+        method = "ConfigureProject" if self._project_consent else "Configure"
+        if self._configured == (method, values):
             return
-        self._configured = values
+        self._configured = (method, values)
         previous = (self.available, self.locked)
-        reply = self._call("Configure", "(buu)", values, "(b)")
+        reply = self._call(method, "(buu)", values, "(b)")
         self.available = reply is not None
         self.locked = reply.get_child_value(0).get_boolean() if self.available else None
         if (self.available, self.locked) != previous:
@@ -99,9 +101,9 @@ class GnomeCapture:
                 self.on_change()
             self.on_state()
 
-    def observe(self, enabled: bool):
-        if enabled != self._wanted:
-            self._wanted = enabled
+    def observe(self, enabled: bool, *, project: bool = False):
+        if (enabled, project) != (self._wanted, self._project_consent):
+            self._wanted, self._project_consent = enabled, project
             self.discard_pending()
 
     def discard_pending(self):

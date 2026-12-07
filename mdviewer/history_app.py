@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from dataclasses import replace
 
 import gi
 
@@ -14,14 +15,15 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from mdviewer.history import (  # noqa: E402
-    MAX_ITEM_BYTES, History, HistoryEntry, HistoryLimits, HistoryPreferences, load_preferences,
-    picker_id, save_limits, set_autostart,
+    MAX_ITEM_BYTES, History, HistoryEntry, HistoryLimits, load_preferences,
+    picker_id, save_preferences, set_autostart,
 )
 from mdviewer.history_gnome import BRIDGE_UNAVAILABLE, GnomeCapture  # noqa: E402
 from mdviewer.history_ipc import (  # noqa: E402
     IMPORT_BYTES, INTERFACE, IPC_XML, launch, object_path, send_entry,
 )
 from mdviewer.history_picker import Picker  # noqa: E402
+from mdviewer.history_projects import ProjectSession  # noqa: E402
 from mdviewer.history_shortcut import is_gnome  # noqa: E402
 from mdviewer.history_x11 import X11Capture  # noqa: E402
 
@@ -67,9 +69,15 @@ class HistoryApplication(Gtk.Application):
         self._owned_text = ""
         self._login_session: Gio.DBusProxy | None = None
         self._ipc_registration = 0
+        self.project_session = ProjectSession(self.get_dbus_connection, self._project_changed, self.report)
+        self._published_projects = ()
 
     def do_startup(self) -> None:
         Gtk.Application.do_startup(self)
+        # GNOME matches the window to a single launcher across display-specific D-Bus IDs.
+        desktop_id = "dev.abby.markveil.history"
+        GLib.set_prgname(desktop_id)
+        Gdk.set_program_class(desktop_id)
         bus = self.get_dbus_connection()
         if bus is not None:
             interface = Gio.DBusNodeInfo.new_for_xml(IPC_XML).lookup_interface(INTERFACE)
@@ -109,6 +117,7 @@ class HistoryApplication(Gtk.Application):
         self._update_hold()
 
     def do_shutdown(self) -> None:
+        self.project_session.shutdown()
         if self._ipc_registration:
             self.get_dbus_connection().unregister_object(self._ipc_registration)
             self._ipc_registration = 0
@@ -176,11 +185,12 @@ class HistoryApplication(Gtk.Application):
         return "GNOME Wayland" if isinstance(self.capture, GnomeCapture) else "X11"
 
     def _refresh_capture(self) -> None:
+        wanted = self.active_project is not None or (self.preferences.enabled and not self.paused)
         if isinstance(self.capture, GnomeCapture):
             self.capture_error = (
-                BRIDGE_UNAVAILABLE if self.preferences.enabled and not self.capture.available else ""
+                BRIDGE_UNAVAILABLE if wanted and not self.capture.available else ""
             )
-        if self.preferences.enabled and self.capture is None and not self.capture_error:
+        if wanted and self.capture is None and not self.capture_error:
             if not native_x11():
                 self.capture_error = "Background observation is unavailable in this session."
             else:
@@ -191,15 +201,21 @@ class HistoryApplication(Gtk.Application):
                     )
                 except OSError as error:
                     self.capture_error = str(error)
-        if self.capture is not None:
-            self.capture.observe(self.preferences.enabled and not self.paused and not self.locked)
+        if isinstance(self.capture, GnomeCapture):
+            self.capture.observe(
+                wanted and not self.locked,
+                project=self.active_project is not None and not self.preferences.enabled,
+            )
+        elif self.capture is not None:
+            self.capture.observe(wanted and not self.locked)
         self._update_hold()
         self._notify()
+        self._notify_projects()
 
     def _update_hold(self) -> None:
         hold = bool(
             (self.preferences.enabled and self.capture is not None)
-            or self.history.entries or self._owned_text or self.disable_pending
+            or self.history.entries or self.projects or self._owned_text or self.disable_pending
         )
         if hold != self._held:
             self._held = hold
@@ -230,6 +246,12 @@ class HistoryApplication(Gtk.Application):
     def _captured(self, text: str, explicit: bool) -> None:
         if self.locked or not (explicit or self.observing):
             return
+        if self.active_project:
+            self.project_session.append(text)
+            if not (self.preferences.mirror_project_clips and self.preferences.enabled and not self.paused):
+                self.current = None
+                self.report("")
+                return
         entry = self.history.add(text, "Manual · Text" if not self.observing else "Text")
         self.current = entry if self.observing else None
         self.report("Captured manually." if not self.observing else "")
@@ -237,15 +259,45 @@ class HistoryApplication(Gtk.Application):
 
     def _ipc_call(self, _bus, sender, _path, _interface, method, value, invocation) -> None:
         if method == "BridgeOffer":
-            if isinstance(self.capture, GnomeCapture) and self.preferences.enabled and not self.locked:
+            if isinstance(self.capture, GnomeCapture) and (self.active_project or self.preferences.enabled) and not self.locked:
                 self.capture.receive(sender, value)
             invocation.return_value(None)
+            return
+        if method == "AttachProject":
+            name = self.project_session.attach(value.unpack()[0], sender) if not self.locked else ""
+            invocation.return_value(GLib.Variant("(s)", (name,)))
+            return
+        if method == "ReadyProject":
+            self.project_session.ready(value.unpack()[0], sender, locked=self.locked)
+            invocation.return_value(None)
+            return
+        if method == "ReleaseProject":
+            self.project_session.release(value.unpack()[0], sender)
+            invocation.return_value(None)
+            return
+        if method in ("GetProjects", "ProjectAction"):
+            # The picker acts in-process. Only the user's Shell controls the dock.
+            try:
+                owner = _bus.call_sync(
+                    "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                    "GetNameOwner", GLib.Variant("(s)", ("org.gnome.Shell",)),
+                    GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NO_AUTO_START, 500, None,
+                ).unpack()[0]
+            except GLib.Error:
+                owner = None
+            if sender != owner:
+                invocation.return_dbus_error(INTERFACE + ".Denied", "Only the desktop shell can control the dock.")
+            elif method == "GetProjects":
+                invocation.return_value(GLib.Variant("(a(ssb))", (self._dock_projects(),)))
+            else:
+                self.project_action(*value.unpack())
+                invocation.return_value(None)
             return
         accepted = value.get_size() <= MAX_ITEM_BYTES + 16 and self.admit(*value.unpack())
         invocation.return_value(GLib.Variant("(b)", (accepted,)))
 
     def admit(self, text: str, was_html: bool, explicit: bool) -> bool:
-        if self.locked or ((self.paused or self.observing) and not explicit):
+        if self.locked or (not explicit and (self.paused or self.observing or self.active_project)):
             return False
         if was_html:
             source = "HTML → Markdown" if self.observing else "Manual · HTML → Markdown"
@@ -266,7 +318,7 @@ class HistoryApplication(Gtk.Application):
             except OSError:
                 self.report("Could not save the capture preference.")
                 return
-        self.preferences = HistoryPreferences(enabled, self.history.limits)
+        self.preferences = replace(self.preferences, enabled=enabled)
         self.status = ""
         self.paused = False
         self.disable_pending = False
@@ -274,7 +326,7 @@ class HistoryApplication(Gtk.Application):
             if self.capture is not None:
                 self.capture.observe(False)
                 self.capture.discard_pending()
-                if not isinstance(self.capture, GnomeCapture):
+                if not isinstance(self.capture, GnomeCapture) and not self.active_project:
                     self.capture.close()
                     self.capture = None
             self.history.clear()
@@ -304,8 +356,64 @@ class HistoryApplication(Gtk.Application):
             self.status = ""
             self._refresh_capture()
 
+    @property
+    def projects(self):
+        return self.project_session.items
+
+    @property
+    def active_project(self):
+        return self.project_session.active
+
+    def create_project(self, title: str) -> bool:
+        if self.locked:
+            return False
+        if not self.capture_available and not native_x11():
+            self.report(BRIDGE_UNAVAILABLE if gnome_wayland() else "Background capture is unavailable on this desktop.")
+            return False
+        self.status = ""
+        return self.project_session.create(title)
+
+    def project_action(self, token: str, action: str) -> None:
+        if not self.locked:
+            self.status = ""
+            self.project_session.action(token, action)
+
+    def _project_changed(self, route_changed: bool) -> None:
+        if route_changed:
+            self.current = None
+            if self.capture:
+                self.capture.discard_pending()
+        self._refresh_capture()
+
+    def _dock_projects(self):
+        if self.locked:
+            return ()
+        return tuple(
+            (token, project.title, token == self.active_project and self.observing)
+            for token, project in self.projects.items() if project.ready
+        )
+
+    def _notify_projects(self) -> None:
+        rows = self._dock_projects()
+        if rows != self._published_projects and self._ipc_registration:
+            self._published_projects = rows
+            self.get_dbus_connection().emit_signal(
+                None, object_path(self.get_application_id()), INTERFACE, "ProjectsChanged", None,
+            )
+
+    def set_project_mirroring(self, enabled: bool) -> bool:
+        preferences = replace(self.preferences, mirror_project_clips=enabled)
+        try:
+            save_preferences(preferences)
+        except OSError:
+            self.report("Could not save the project history preference.")
+            return False
+        self.preferences = preferences
+        self._notify()
+        return True
+
     def clear(self) -> None:
-        if self.capture is not None:
+        if self.capture is not None and (not self.active_project or self.preferences.mirror_project_clips):
             self.capture.discard_pending()
         self.history.clear()
         self._forget_current()
@@ -324,11 +432,12 @@ class HistoryApplication(Gtk.Application):
         self.report("Entry removed.")
 
     def apply_limits(self, limits: HistoryLimits) -> bool:
+        preferences = replace(self.preferences, limits=limits)
         try:
-            save_limits(limits)
+            save_preferences(preferences)
         except OSError:
             return False
-        self.preferences = HistoryPreferences(self.preferences.enabled, limits)
+        self.preferences = preferences
         self.history.set_limits(limits)
         if self.capture is not None:
             self.capture.discard_pending()
@@ -342,7 +451,7 @@ class HistoryApplication(Gtk.Application):
     def capture_current(self) -> None:
         if self.locked:
             return
-        if self.capture_available and self.preferences.enabled:
+        if self.capture_available and (self.preferences.enabled or self.active_project):
             self._forget_current()
             self.capture.capture_current()
             return
@@ -376,7 +485,7 @@ class HistoryApplication(Gtk.Application):
         if entry is None:
             self.report("This entry is no longer in history.")
             return
-        if self.preferences.enabled and isinstance(self.capture, GnomeCapture) and self.capture.available:
+        if (self.preferences.enabled or self.active_project) and isinstance(self.capture, GnomeCapture) and self.capture.available:
             if self.capture.restore(entry.text):
                 self._complete_restore(entry)
             else:

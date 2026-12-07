@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from dataclasses import dataclass
 from typing import TextIO
@@ -37,6 +38,8 @@ class LaunchOptions:
     clipboard_history_record: bool = False
     clipboard_history_draft: bool = False
     clipboard_history_converted: bool = False
+    clipboard_project: str | None = None
+    install_project_dock: bool = False
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -103,6 +106,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Install the GNOME Wayland extension and enable background capture at login.",
     )
+    clipboard_group.add_argument(
+        "--install-project-dock",
+        action="store_true",
+        help="Install the Clipboard Projects dock on GNOME.",
+    )
+    clipboard_group.add_argument("--clipboard-project", metavar="TOKEN", help=argparse.SUPPRESS)
     for flag in ("service", "record", "draft"):
         clipboard_group.add_argument(
             f"--clipboard-history-{flag}", action="store_true", help=argparse.SUPPRESS,
@@ -179,11 +188,20 @@ def parse_args(
     history_command = any((
         ns.clipboard_history, ns.clipboard_history_service, ns.clipboard_history_record,
         ns.clipboard_history_shortcut, ns.clipboard_history_install_gnome,
+        ns.install_project_dock,
     ))
     if (history_command or ns.clipboard_history_draft) and (raw_files or ns.diff or ns.git_diff):
         parser.error("clipboard history commands cannot be combined with files or diffs")
 
-    if ns.clipboard_history_draft:
+    if ns.clipboard_project is not None:
+        if not re.fullmatch(r"[0-9a-f]{32}", ns.clipboard_project):
+            parser.error("invalid clipboard project token")
+        if any((
+            raw_files, ns.diff, ns.git_diff, ns.edit, ns.split, ns.watch,
+            ns.readonly, ns.quick, ns.line is not None, ns.section is not None,
+        )):
+            parser.error("a clipboard project opens in its own editable Preview window")
+    elif ns.clipboard_history_draft:
         # This private entry point receives text through a pipe, with no newline
         # normalization and no clipboard payload in the process arguments.
         limit = 1024 * 1024
@@ -240,6 +258,8 @@ def parse_args(
         clipboard_history_record=ns.clipboard_history_record,
         clipboard_history_draft=ns.clipboard_history_draft,
         clipboard_history_converted=ns.clipboard_history_converted,
+        clipboard_project=ns.clipboard_project,
+        install_project_dock=ns.install_project_dock,
     )
 
 
@@ -249,17 +269,24 @@ def main(argv: list[str] | None = None) -> int:
     prog = full_argv[0] if full_argv else "markveil"
     options = parse_args(full_argv[1:])
 
-    if options.clipboard_history_install_gnome:
+    if options.install_project_dock or options.clipboard_history_install_gnome:
         from gi.repository import GLib
 
         from mdviewer.history_gnome_setup import install_gnome_clipboard
 
+        component = (
+            "GNOME Clipboard Projects dock" if options.install_project_dock
+            else "GNOME clipboard extension"
+        )
         try:
-            install_gnome_clipboard()
+            if options.install_project_dock:
+                install_gnome_clipboard(projects_only=True)
+            else:
+                install_gnome_clipboard()
         except (OSError, RuntimeError, GLib.Error) as exc:
-            print(f"Could not install the GNOME clipboard extension: {exc}", file=sys.stderr)
+            print(f"Could not install the {component}: {exc}", file=sys.stderr)
             return 1
-        print("GNOME clipboard extension installed. Sign out of GNOME and back in to load it.")
+        print(f"{component} installed. Sign out of GNOME and back in to load it.")
         return 0
 
     if options.clipboard_history_shortcut:

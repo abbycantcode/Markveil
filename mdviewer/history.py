@@ -15,6 +15,7 @@ from mdviewer.config import get_config_dir
 
 HARD_BYTES = 16 * 1024 * 1024
 MAX_ITEM_BYTES = 1024 * 1024
+MAX_PROJECTS = 4
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,7 @@ class HistoryLimits:
 class HistoryPreferences:
     enabled: bool = False
     limits: HistoryLimits = HistoryLimits()
+    mirror_project_clips: bool = False
 
 
 def payload_size(text: str, limit: int = MAX_ITEM_BYTES) -> int | None:
@@ -130,13 +132,15 @@ def _autostart_path() -> Path:
 
 def load_preferences() -> HistoryPreferences:
     path = get_config_dir() / "clipboard-history.json"
+    mirror = False
     try:
         with path.open(encoding="utf-8") as stream:
             data = json.loads(stream.read(4096))
         limits = HistoryLimits(data.get("count", 100), data.get("size_kib", 64))
+        mirror = data.get("mirror_project_clips") is True
     except (OSError, AttributeError, TypeError, ValueError):
         limits = HistoryLimits()
-    return HistoryPreferences(_autostart_path().is_file(), limits)
+    return HistoryPreferences(_autostart_path().is_file(), limits, mirror)
 
 
 def _atomic_write(path: Path, content: str) -> None:
@@ -151,9 +155,14 @@ def _atomic_write(path: Path, content: str) -> None:
             Path(stream.name).unlink(missing_ok=True)
 
 
-def save_limits(limits: HistoryLimits) -> None:
+def save_preferences(preferences: HistoryPreferences) -> None:
     path = get_config_dir() / "clipboard-history.json"
-    _atomic_write(path, json.dumps(asdict(limits)) + "\n")
+    data = {**asdict(preferences.limits), "mirror_project_clips": preferences.mirror_project_clips}
+    _atomic_write(path, json.dumps(data) + "\n")
+
+
+def save_limits(limits: HistoryLimits) -> None:
+    save_preferences(HistoryPreferences(limits=limits, mirror_project_clips=load_preferences().mirror_project_clips))
 
 
 def launch_command() -> list[str]:

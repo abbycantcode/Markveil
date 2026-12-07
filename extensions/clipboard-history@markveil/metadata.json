@@ -1,9 +1,9 @@
 {
     "uuid": "clipboard-history@markveil",
     "name": "Markveil Clipboard History",
-    "description": "Feeds bounded plain-text clipboard changes to Markveil on GNOME Wayland when capture is enabled.",
+    "description": "Shows Markveil clipboard projects in the dock and provides opt-in clipboard capture on GNOME Wayland.",
     "shell-version": ["46"],
     "session-modes": ["user", "unlock-dialog"],
     "url": "https://github.com/abbycantcode/Markveil",
-    "version": 1
+    "version": 3
 }

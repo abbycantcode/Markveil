@@ -155,6 +155,16 @@ Search or scroll to a clip, then select it with a click or the arrow keys. Press
 
 History stays in memory and starts empty at each login. The defaults are 100 distinct clips of up to 64 KiB each. **History limits…** adjusts both within an overall 16 MiB cap. Use **Pause capture** before copying private text. **Clear history…** removes retained clips, and **Disable capture…** clears history and turns off capture at future logins. See the [desktop verification matrix](docs/clipboard-history-verification.md) for tested combinations.
 
+### Clipboard projects
+
+Open **Super+V → +**, name a project, and start copying when its recording indicator appears. Each new text clip appends to a Markdown document in Preview. Clips keep their order, repeated copies, and internal line breaks. Switch to Edit to revise the note or press **Ctrl+S** to save it. Saving keeps capture attached to that document.
+
+Keep up to four projects open. Click a project in the GNOME dock to pause or resume recording. Selecting another project switches the destination. Right-click for **Open document** or **Close project**. Closing a project frees its slot and leaves the note open. The picker also provides all three controls.
+
+By default, project copies go only to the recording document. To keep them in ordinary history too, turn on **Also save project clips to clipboard history** in the picker menu and enable ordinary history capture. Pausing a project restores the previous history behavior. Starting a project never enables capture at future logins.
+
+On GNOME 46, run `mdv --install-project-dock` and sign out and back in to load the bundled extension. This installs or updates desktop dock controls and the GNOME Wayland capture bridge while preserving your history-at-login preference. With Dash to Panel, look for the red stop button beside the panel indicators. Ubuntu Dock shows project controls alongside apps. Stock GNOME shows them in the Activities dash. You can also pause a recording from **Super+V → Projects**.
+
 ### Technical & source file views
 Open structured data, diagrams, agentic rules, and source code directly in Markveil:
 - **Structured & diagram files:** `.json`, `.jsonc`, `.yaml`, `.yml`, `.toml`, `.diff`, `.patch`, `.mmd`, `.mermaid`, `.txt`, `.log`, `.csv`, and `.tsv`. JSON, JSONC, YAML, and TOML views display parse validity badges alongside syntax-highlighted or collapsible tree output.
@@ -249,6 +259,7 @@ mdv --clipboard --theme obsidian
 | `--readonly` | Disable editing and saving |
 | `--clipboard` | Open system clipboard with HTML-to-Markdown conversion |
 | `--clipboard-history` | Open the session clipboard history picker |
+| `--install-project-dock` | Install or update the Clipboard Projects extension on GNOME 46 |
 | `--clipboard-history-shortcut` | Assign Super+V to History on GNOME if the chord is free |
 | `--diff FILE_A FILE_B` | Compare two files in diff view |
 | `--git-diff FILE` | Compare working-tree file against `git HEAD` |
@@ -287,6 +298,24 @@ mdv --clipboard --theme obsidian
 | Copy file path | `Ctrl+Shift+C` |
 | Shortcuts | `Ctrl+?` / `F1` |
 | Quit | `Ctrl+Q` |
+
+### Vim editing
+
+Open **☰ → Preferences…**, turn on **Vim editing (Normal / Insert)**, and click **Apply**. Click the source pane in **Edit** or **Split** view. The status bar shows **NORMAL** when keys are commands and **INSERT** when you can type text. Press `i` to start typing and `Esc` to return to Normal. Turn the preference off to return to ordinary editing. Preview Vim navigation has its own switch.
+
+| Normal-mode keys | Action |
+|---|---|
+| `h` / `j` / `k` / `l` | Move left / down / up / right |
+| `w` / `b` | Move to the next / previous word |
+| `0` / `$` | Move to the beginning / end of the line |
+| `gg` / `G` | Jump to the first / last line |
+| `i` / `a` | Insert before / after the cursor |
+| `I` / `A` | Insert at the first nonblank character / end of the line |
+| `o` / `O` | Open a line below / above and enter Insert mode |
+| `x` / `dd` / `ciw` | Delete the character / delete the line / change the word under the cursor |
+| `u` | Undo |
+
+Use **Ctrl+S** to save and **Ctrl+F** to find text in either mode.
 
 ### Preview Vim navigation
 

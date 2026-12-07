@@ -34,6 +34,7 @@ class TestConfig:
         loaded = config.load_config()
         assert loaded.theme == "nordic"
         assert loaded.zoom_level == 1.4
+        assert loaded.vim_editing is False
 
     def test_atomic_save_and_load_roundtrip(self, monkeypatch, tmp_path):
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
@@ -52,6 +53,7 @@ class TestConfig:
             recent_files=["/a.md", "/b.md"],
             preferred_agent="claude",
             status_bar_visible=False,
+            vim_editing=True,
         )
         saved_path = config.save_config(cfg)
         assert saved_path.is_file()
@@ -87,6 +89,7 @@ class TestConfig:
                     "window_width": 50,
                     "split_ratio": -5,
                     "vim_navigation": "yes",
+                    "vim_editing": "yes",
                     "recent_files": ["/x.md", 123, "/x.md", ""],
                     "extra_unknown": True,
                 }
@@ -99,6 +102,7 @@ class TestConfig:
         assert loaded.window_width == 400
         assert loaded.split_ratio == 0.15
         assert loaded.vim_navigation is True
+        assert loaded.vim_editing is False
         assert loaded.recent_files == ["/x.md"]
 
     def test_add_recent_file_dedup_and_limit(self, tmp_path):

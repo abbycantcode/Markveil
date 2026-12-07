@@ -29,6 +29,7 @@ class TabSnapshot:
     disk_digest: str | None = None
     comments: list[ReviewComment] | None = None
     comments_dirty: bool = False
+    clipboard_project: bool = False
 
 
 @dataclass

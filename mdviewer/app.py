@@ -40,6 +40,7 @@ from mdviewer.dialogs import (  # noqa: E402
 from mdviewer.diff_engine import diff_files, diff_git_head  # noqa: E402
 from mdviewer.gtk_styles import build_gtk_css, detect_system_dark  # noqa: E402
 from mdviewer.markdown_engine import HeadingItem  # noqa: E402
+from mdviewer.project_document import ProjectDocument  # noqa: E402
 from mdviewer.review_comments import ReviewComment  # noqa: E402
 from mdviewer.sidebar import DocumentSidebar  # noqa: E402
 from mdviewer.tab import DocumentTab  # noqa: E402
@@ -151,6 +152,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._pending_clipboard_focus_hid: int = 0
         self._tab_labels: dict[DocumentTab, list[tuple[Gtk.Label, Gtk.Label]]] = {}
         self._document_rows: dict[DocumentTab, Gtk.ListBoxRow] = {}
+        self._project_document: ProjectDocument | None = None
 
     # ------------------------------------------------------------------
     # Gtk.Application Lifecycle
@@ -554,6 +556,11 @@ class MarkdownViewerApp(Gtk.Application):
     def _process_launch_options(self) -> None:
         opts = self.launch_options
 
+        if opts.clipboard_project is not None:
+            token, opts.clipboard_project = opts.clipboard_project, None
+            self._open_clipboard_project(token)
+            return
+
         if opts.diff_files:
             file_a, file_b = opts.diff_files
             tab = self.open_file(file_b, mode="preview", readonly=opts.readonly)
@@ -616,6 +623,34 @@ class MarkdownViewerApp(Gtk.Application):
 
         if not (opts.quick or opts.readonly):
             self._restore_session()
+
+    def _open_clipboard_project(self, token: str) -> None:
+        def unavailable() -> None:
+            self.show_status_toast("Could not connect to the clipboard project.")
+
+        connection = self.get_dbus_connection()
+        if connection is None:
+            unavailable()
+            return
+        self._project_document = ProjectDocument(
+            connection, token,
+            lambda filename: self._add_tab(self._create_document_tab(
+                display_name=filename, clipboard_project=True,
+            )),
+            self._present_project_document,
+            unavailable,
+        )
+
+    def _present_project_document(self, tab: DocumentTab) -> None:
+        if self.window is not None and self.notebook is not None:
+            page = self.notebook.page_num(tab)
+            if page >= 0:
+                self.notebook.set_current_page(page)
+                self.window.present()
+
+    def _release_project_document(self, tab: DocumentTab | None = None) -> None:
+        if self._project_document is not None:
+            self._project_document.release(tab)
 
     def _restore_session(self) -> None:
         assert self.notebook is not None
@@ -878,6 +913,7 @@ class MarkdownViewerApp(Gtk.Application):
             zoom_level=self.config.zoom_level,
             allow_remote_images=self.config.allow_remote_images,
             vim_enabled=self.config.vim_navigation,
+            vim_editing=self.config.vim_editing,
             custom_css=self.custom_css,
             split_ratio=self.config.split_ratio,
             on_state_changed=self._on_tab_state_changed,
@@ -888,6 +924,7 @@ class MarkdownViewerApp(Gtk.Application):
             on_status_message=self.show_status_toast,
             on_confirm_leave=self._confirm_leave_tab,
             on_file_navigated=self._on_tab_file_navigated,
+            on_document_replaced=self._release_project_document,
             **document_options,
         )
 
@@ -947,6 +984,7 @@ class MarkdownViewerApp(Gtk.Application):
             return False
         if tab is self._pending_clipboard_tab:
             self._cancel_pending_clipboard()
+        self._release_project_document(tab)
         tab.cleanup()
         self._tab_labels.pop(tab, None)
         self.sidebar.documents.remove(self._document_rows.pop(tab))
@@ -1059,7 +1097,9 @@ class MarkdownViewerApp(Gtk.Application):
 
     def _sync_cursor_label(self, tab: DocumentTab | None) -> None:
         if tab is not None and tab.view_mode in ("edit", "split") and not tab.diff_active:
-            self._cursor_lbl.set_text(f"Ln {tab.cursor_line}, Col {tab.cursor_col}")
+            position = f"Ln {tab.cursor_line}, Col {tab.cursor_col}"
+            mode = tab.vim_editor.mode
+            self._cursor_lbl.set_text(f"{mode.upper()}  ·  {position}" if mode else position)
         else:
             self._cursor_lbl.set_text("")
         self._sync_statusbar_visibility()
@@ -1449,6 +1489,7 @@ class MarkdownViewerApp(Gtk.Application):
             self.config.theme = str(vals["theme"])
             self.config.preferred_agent = str(vals.get("preferred_agent", "auto"))
             self.config.vim_navigation = bool(vals["vim_navigation"])
+            self.config.vim_editing = bool(vals["vim_editing"])
             self.config.allow_remote_images = bool(vals["allow_remote_images"])
             self.config.status_bar_visible = bool(vals["status_bar_visible"])
             self.config.custom_css_path = str(vals["custom_css_path"])
@@ -1472,6 +1513,7 @@ class MarkdownViewerApp(Gtk.Application):
                 tab.apply_theme(self.resolved_theme, rerender=False)
                 prefs_changed = tab.apply_preferences(
                     vim_enabled=self.config.vim_navigation,
+                    vim_editing=self.config.vim_editing,
                     allow_remote_images=self.config.allow_remote_images,
                     custom_css=self.custom_css,
                     rerender=False,
@@ -1702,6 +1744,7 @@ class MarkdownViewerApp(Gtk.Application):
         Gtk.Application.do_shutdown(self)
 
     def _cleanup_and_save(self) -> None:
+        self._release_project_document()
         self._cancel_pending_clipboard()
         if self._status_toast_timer:
             GLib.source_remove(self._status_toast_timer)
@@ -1754,6 +1797,12 @@ class MarkdownViewerApp(Gtk.Application):
         alt = bool(state & Gdk.ModifierType.MOD1_MASK)
         keyval = event.keyval
         key_lower = Gdk.keyval_to_lower(keyval)
+
+        # Studio handles shortcuts here before the focused source view sees them.
+        if ctrl or alt or state & Gdk.ModifierType.SUPER_MASK:
+            tab = self.get_active_tab()
+            if tab is not None and tab.source_view.has_focus():
+                tab.vim_editor.interrupt()
 
         # Function keys (no modifier)
         if not ctrl and not alt:

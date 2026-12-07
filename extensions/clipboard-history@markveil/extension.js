@@ -4,6 +4,7 @@ import Meta from 'gi://Meta';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {ProjectDock, projectPickerName} from './projectDock.js';
 
 const CLIPBOARD = Meta.SelectionType.SELECTION_CLIPBOARD;
 const BRIDGE = 'dev.abby.markveil.GnomeClipboard';
@@ -25,6 +26,12 @@ const XML = `
       <arg type="u" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="ConfigureProject">
+      <arg type="b" direction="in"/>
+      <arg type="u" direction="in"/>
+      <arg type="u" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
     <method name="CaptureCurrent">
       <arg type="u" direction="in"/>
     </method>
@@ -35,18 +42,6 @@ const XML = `
     <signal name="LockChanged"><arg type="b"/></signal>
   </interface>
 </node>`;
-
-function sessionSuffix() {
-    const display = GLib.getenv('WAYLAND_DISPLAY');
-    const runtime = GLib.getenv('XDG_RUNTIME_DIR');
-    if (!display || !runtime)
-        return null;
-    const endpoint = GLib.path_is_absolute(display) ? display : GLib.build_filenamev([runtime, display]);
-    const seat = GLib.getenv('XDG_SEAT') || 'seat0';
-    const identity = new TextEncoder().encode([seat, endpoint].join('\0'));
-    const hash = GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA256, new GLib.Bytes(identity));
-    return 's' + hash.slice(0, 24);
-}
 
 function plainTarget(types) {
     if (types.length > 256)
@@ -59,20 +54,22 @@ function plainTarget(types) {
 
 export default class MarkveilClipboard extends Extension {
     enable() {
-        const suffix = Meta.is_wayland_compositor() ? sessionSuffix() : null;
-        if (!suffix)
+        const pickerName = projectPickerName();
+        this._projectDock = new ProjectDock(pickerName);
+        if (!Meta.is_wayland_compositor() || !GLib.getenv('WAYLAND_DISPLAY'))
             return;
         this._selection = global.display.get_selection();
         this._bus = Gio.DBus.session;
         this._consent = Gio.File.new_for_path(GLib.build_filenamev([
             GLib.get_user_config_dir(), 'autostart', 'dev.abby.markveil.history.desktop',
         ]));
-        this._bridgeName = `${BRIDGE}.${suffix}`;
-        this._pickerName = `dev.abby.markveil.History.${suffix}`;
+        this._bridgeName = `${BRIDGE}.${pickerName.split('.').pop()}`;
+        this._pickerName = pickerName;
         this._pickerPath = '/' + this._pickerName.replaceAll('.', '/') + '/Clipboard';
         this._bridgePath = '/' + this._bridgeName.replaceAll('.', '/');
         this._client = null;
         this._enabled = false;
+        this._projectConsent = false;
         this._locked = this._isLocked();
         this._limit = 65536;
         this._generation = 0;
@@ -98,6 +95,8 @@ export default class MarkveilClipboard extends Extension {
     }
 
     disable() {
+        this._projectDock?.destroy();
+        this._projectDock = null;
         if (!this._bus)
             return;
         this._disconnectClient();
@@ -136,10 +135,23 @@ export default class MarkveilClipboard extends Extension {
         return true;
     }
 
-    ConfigureAsync([enabled, limit, generation], invocation) {
+    _hasConsent() {
+        return this._projectConsent || this._consent.query_exists(null);
+    }
+
+    ConfigureAsync(params, invocation) {
+        this._configure(params, invocation, false);
+    }
+
+    ConfigureProjectAsync(params, invocation) {
+        this._configure(params, invocation, true);
+    }
+
+    _configure([enabled, limit, generation], invocation, project) {
         if (!this._checkClient(invocation))
             return;
-        if (enabled && !this._consent.query_exists(null)) {
+        this._projectConsent = project && enabled;
+        if (enabled && !this._hasConsent()) {
             this._disconnectClient();
             invocation.return_dbus_error(`${BRIDGE}.Disabled`, 'Markveil capture is disabled.');
             return;
@@ -156,7 +168,7 @@ export default class MarkveilClipboard extends Extension {
     CaptureCurrentAsync([generation], invocation) {
         if (!this._checkClient(invocation))
             return;
-        if (!this._isLocked() && this._consent.query_exists(null) && generation === this._generation) {
+        if (!this._isLocked() && this._hasConsent() && generation === this._generation) {
             this._cancel();
             this._enqueue(true, this._owner, this._selection.get_mimetypes(CLIPBOARD));
             this._setObserver();
@@ -168,7 +180,7 @@ export default class MarkveilClipboard extends Extension {
         if (!this._checkClient(invocation))
             return;
         let restored = false;
-        if (!this._isLocked() && this._consent.query_exists(null) &&
+        if (!this._isLocked() && this._hasConsent() &&
             bytes.length > 0 && bytes.length <= MAX_BYTES && !bytes.includes(0)) {
             try {
                 const source = Meta.SelectionSourceMemory.new(
@@ -207,6 +219,7 @@ export default class MarkveilClipboard extends Extension {
 
     _disconnectClient() {
         this._client = null;
+        this._projectConsent = false;
         this._enabled = false;
         this._cancel();
         this._setObserver();
@@ -251,7 +264,7 @@ export default class MarkveilClipboard extends Extension {
     _pump() {
         if (this._pending || this._delivery || !this._queued || !this._client || this._isLocked())
             return;
-        if (!this._consent.query_exists(null)) {
+        if (!this._hasConsent()) {
             this._disconnectClient();
             return;
         }
@@ -294,7 +307,7 @@ export default class MarkveilClipboard extends Extension {
         if (this._pending !== request)
             return;
         this._pending = null;
-        const valid = this._client && !this._isLocked() && this._consent.query_exists(null) &&
+        const valid = this._client && !this._isLocked() && this._hasConsent() &&
             request.generation === this._generation &&
             request.owner === this._owner &&
             (!request.cancellable.is_cancelled() || request.timedOut);

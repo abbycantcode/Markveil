@@ -60,6 +60,7 @@ from mdviewer.review_comments import (  # noqa: E402
     ReviewSession,
     find_sidecar_review_path,
 )
+from mdviewer.vim_editor import VimEditor  # noqa: E402
 
 _MAX_REVISIONS = 25
 _WATCH_DEBOUNCE_MS = 150
@@ -124,10 +125,12 @@ class DocumentTab(Gtk.Box):
         watch_enabled: bool = False,
         allow_remote_images: bool = False,
         vim_enabled: bool = True,
+        vim_editing: bool = False,
         custom_css: str = "",
         split_ratio: float = 0.5,
         clipboard_mode: bool = False,
         clipboard_was_html: bool = False,
+        clipboard_project: bool = False,
         initial_line: int | None = None,
         initial_section: str | None = None,
         restored: TabSnapshot | None = None,
@@ -139,6 +142,7 @@ class DocumentTab(Gtk.Box):
         on_status_message: Callable[[str], None] | None = None,
         on_confirm_leave: Callable[[DocumentTab], bool] | None = None,
         on_file_navigated: Callable[[str], None] | None = None,
+        on_document_replaced: Callable[[DocumentTab], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
@@ -152,6 +156,7 @@ class DocumentTab(Gtk.Box):
             watch_enabled = restored.watch_enabled
             clipboard_mode = restored.clipboard_mode
             clipboard_was_html = restored.clipboard_was_html
+            clipboard_project = restored.clipboard_project
 
         self.current_file: str | None = file_path or None
         if self.current_file and restored is None:
@@ -168,11 +173,14 @@ class DocumentTab(Gtk.Box):
 
         self.theme_id: str = theme_id
         self.zoom_level: float = max(0.5, min(3.0, float(zoom_level)))
-        self.allow_remote_images: bool = bool(allow_remote_images) and not clipboard_mode
+        self.allow_remote_images: bool = (
+            bool(allow_remote_images) and not (clipboard_mode or clipboard_project)
+        )
         self.vim_enabled: bool = bool(vim_enabled)
         self.custom_css: str = custom_css or ""
         self.split_ratio: float = max(0.15, min(0.85, float(split_ratio)))
         self.clipboard_mode: bool = bool(clipboard_mode)
+        self.clipboard_project: bool = bool(clipboard_project)
         self._clipboard_was_html = bool(clipboard_was_html)
 
         # Document metadata & analysis
@@ -216,7 +224,7 @@ class DocumentTab(Gtk.Box):
         # Internal guards
         self._suppress_buffer_changed: bool = False
         self._suppress_scroll_sync: bool = False
-        self._split_debounce_id: int = 0
+        self._preview_update_id: int = 0
         self._expected_base_uri: str = "about:blank"
         self._replace_mode: bool = False
         self._pending_split_ratio: bool = False
@@ -232,6 +240,7 @@ class DocumentTab(Gtk.Box):
         self._on_status_message = on_status_message
         self._on_confirm_leave = on_confirm_leave
         self._on_file_navigated = on_file_navigated
+        self._on_document_replaced = on_document_replaced
 
         # Build UI components
         self._build_infobars()
@@ -240,6 +249,8 @@ class DocumentTab(Gtk.Box):
         self._build_diff_bar()
         self._build_search_bar()
         self._build_editor_and_preview()
+        self.vim_editor = VimEditor(self.source_view, self._notify_cursor_changed)
+        self.vim_editor.set_enabled(vim_editing and not self.readonly)
 
         # Load initial content
         if initial_text is not None:
@@ -326,8 +337,10 @@ class DocumentTab(Gtk.Box):
         self._remote_img_infobar.get_content_area().pack_start(
             self._remote_img_label, True, True, 0
         )
-        self._remote_img_infobar.add_button("Load images", 1)
-        self._remote_img_infobar.add_button("Always allow", 2)
+        self._remote_img_allow_buttons = (
+            self._remote_img_infobar.add_button("Load images", 1),
+            self._remote_img_infobar.add_button("Always allow", 2),
+        )
         self._remote_img_infobar.connect("response", self._on_remote_img_response)
         self._remote_img_infobar.show_all()
         self._remote_img_infobar.set_no_show_all(True)
@@ -687,6 +700,34 @@ class DocumentTab(Gtk.Box):
             True,
         )
 
+    def append_project_clip(self, text: str) -> None:
+        """Append verbatim, adding only a missing line break between clips."""
+        if not text:
+            return
+        # A captured clip is its own undo step, even while the user is typing.
+        self.vim_editor.interrupt()
+        buffer = self.source_buffer
+        end = buffer.get_end_iter()
+        separator = ""
+        if not end.is_start() and text[0] not in "\r\n":
+            tail_iter = end.copy()
+            tail_iter.backward_char()
+            if tail_iter.get_char() not in "\r\n":
+                separator = "\n"
+
+        cursor = buffer.get_iter_at_mark(buffer.get_insert()).get_offset()
+        selection = buffer.get_iter_at_mark(buffer.get_selection_bound()).get_offset()
+        old_end = end.get_offset()
+        buffer.begin_user_action()
+        try:
+            buffer.insert(end, separator + text)
+            if cursor == old_end or selection == old_end:
+                buffer.select_range(
+                    buffer.get_iter_at_offset(cursor), buffer.get_iter_at_offset(selection),
+                )
+        finally:
+            buffer.end_user_action()
+
     def snapshot(self) -> TabSnapshot:
         comments_dirty = self.has_unexported_comments()
         keep_comments = comments_dirty or not self.current_file
@@ -708,9 +749,11 @@ class DocumentTab(Gtk.Box):
             disk_digest=disk_digest,
             comments=self.review_session.list() if keep_comments else None,
             comments_dirty=comments_dirty,
+            clipboard_project=self.clipboard_project,
         )
 
     def _set_buffer_text(self, text: str, *, mark_clean: bool = False) -> None:
+        self.vim_editor.reset()
         self._suppress_buffer_changed = True
         try:
             self.source_buffer.begin_not_undoable_action()
@@ -757,6 +800,7 @@ class DocumentTab(Gtk.Box):
         if not dest:
             return False
 
+        self.vim_editor.interrupt()
         text = self.get_text()
         try:
             self._ignore_monitor_until = time.monotonic() + 0.6
@@ -863,6 +907,8 @@ class DocumentTab(Gtk.Box):
             file_path=self.current_file,
             theme=self.theme_id,
             allow_remote_images=self.allow_remote_images,
+            hard_breaks=self.clipboard_project,
+            literal_domain_wildcards=self.clipboard_project,
             custom_css=self.custom_css,
             changed_lines=changed_lines,
             vim_enabled=self.vim_enabled,
@@ -882,6 +928,9 @@ class DocumentTab(Gtk.Box):
                 f"{n} remote {noun} blocked for privacy."
             )
             self._remote_img_infobar.show_all()
+            if self.clipboard_project:
+                for button in self._remote_img_allow_buttons:
+                    button.hide()
             self._remote_img_infobar.show()
         else:
             self._remote_img_infobar.hide()
@@ -927,11 +976,16 @@ class DocumentTab(Gtk.Box):
         self,
         *,
         vim_enabled: bool,
+        vim_editing: bool | None = None,
         allow_remote_images: bool,
         custom_css: str,
         rerender: bool = True,
     ) -> bool:
-        if self.clipboard_mode:
+        if vim_editing is not None:
+            self.vim_editor.set_enabled(vim_editing and not self.readonly)
+        if self.clipboard_project:
+            allow_remote_images = False
+        elif self.clipboard_mode:
             allow_remote_images = self.allow_remote_images
         changed = (
             self.vim_enabled != vim_enabled
@@ -962,6 +1016,8 @@ class DocumentTab(Gtk.Box):
             mode = "preview"
         prev_mode = self.view_mode
         self.view_mode = mode
+        if mode == "preview":
+            self.vim_editor.reset()
 
         if self.diff_active:
             self._source_scrolled.hide()
@@ -1035,16 +1091,23 @@ class DocumentTab(Gtk.Box):
         self.dirty = True
         self._notify_state_changed()
 
-        if self.view_mode == "split" and not self.diff_active:
-            if self._split_debounce_id:
-                GLib.source_remove(self._split_debounce_id)
-            self._split_debounce_id = GLib.timeout_add(
-                _SPLIT_DEBOUNCE_MS, self._flush_split_preview
+        if self.diff_active:
+            return
+        if self.view_mode == "split":
+            if self._preview_update_id:
+                GLib.source_remove(self._preview_update_id)
+            self._preview_update_id = GLib.timeout_add(
+                _SPLIT_DEBOUNCE_MS, self._flush_preview_update,
             )
+        elif self.clipboard_project and self.view_mode == "preview" and not self._preview_update_id:
+            self._preview_update_id = GLib.idle_add(self._flush_preview_update)
 
-    def _flush_split_preview(self) -> bool:
-        self._split_debounce_id = 0
-        if not self._cleaned_up and self.view_mode == "split" and not self.diff_active:
+    def _flush_preview_update(self) -> bool:
+        self._preview_update_id = 0
+        visible_preview = self.view_mode == "split" or (
+            self.clipboard_project and self.view_mode == "preview"
+        )
+        if not self._cleaned_up and visible_preview and not self.diff_active:
             self.render_preview(initial_scroll_ratio=self.scroll_ratio)
         return False
 
@@ -1056,6 +1119,9 @@ class DocumentTab(Gtk.Box):
         it = buf.get_iter_at_mark(mark)
         self.cursor_line = it.get_line() + 1
         self.cursor_col = it.get_line_offset() + 1
+        self._notify_cursor_changed()
+
+    def _notify_cursor_changed(self) -> None:
         if not self._cleaned_up and self._on_cursor_changed:
             self._on_cursor_changed(self)
 
@@ -1587,6 +1653,9 @@ class DocumentTab(Gtk.Box):
             self.history_back.append(self.current_file)
             self.history_forward.clear()
 
+        if self._on_document_replaced:
+            self._on_document_replaced(self)
+        self.clipboard_project = False
         self.current_file = resolved
         self.display_name = Path(resolved).name
         self.diff_active = False
@@ -1800,6 +1869,7 @@ class DocumentTab(Gtk.Box):
             return
 
         self.diff_active = True
+        self.vim_editor.reset()
         self._diff_source_kind = source_kind
         self._diff_mode = mode if mode in ("unified", "split") else "unified"
         self._diff_regen_fn = regenerate_fn
@@ -1953,7 +2023,9 @@ class DocumentTab(Gtk.Box):
 
     def _on_remote_img_response(self, bar: Gtk.InfoBar, response_id: int) -> None:
         bar.hide()
-        if response_id == 1:  # Load Remote Images (this tab)
+        if self.clipboard_project:
+            self._remote_img_banner_dismissed = True
+        elif response_id == 1:  # Load Remote Images (this tab)
             self.allow_remote_images = True
             self.render_preview(initial_scroll_ratio=self.scroll_ratio)
         elif response_id == 2:  # Always Allow
@@ -2180,6 +2252,6 @@ class DocumentTab(Gtk.Box):
         """Stop file monitors and cancel pending GLib timers before tab destruction."""
         self._cleaned_up = True
         self._stop_file_monitor()
-        if self._split_debounce_id:
-            GLib.source_remove(self._split_debounce_id)
-            self._split_debounce_id = 0
+        if self._preview_update_id:
+            GLib.source_remove(self._preview_update_id)
+            self._preview_update_id = 0

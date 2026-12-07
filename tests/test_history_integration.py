@@ -33,7 +33,7 @@ def until(predicate, timeout=3):
 def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     from mdviewer.history import HistoryLimits
     from mdviewer.history_app import HistoryApplication
-    from gi.repository import Gdk, Gio, Gtk
+    from gi.repository import Gdk, Gio, GLib, Gtk
 
     assert Gtk.init_check([])[0]
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
@@ -48,6 +48,11 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     app.activate()
     assert app.picker is not None
     picker = app.picker
+    desktop_file = Path(__file__).resolve().parents[1] / "dev.abby.markveil.history.desktop"
+    launcher = GLib.KeyFile()
+    launcher.load_from_file(str(desktop_file), GLib.KeyFileFlags.NONE)
+    assert GLib.get_prgname() == Gdk.get_program_class() == desktop_file.stem
+    assert launcher.get_string("Desktop Entry", "StartupWMClass") == desktop_file.stem
     display = picker.get_display()
     clipboard = Gtk.Clipboard.get_for_display(display, Gdk.SELECTION_CLIPBOARD)
     clipboard.set_text("before enabling", -1)
@@ -201,7 +206,6 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     assert app.history.entries[0].text == big
 
     # A confidential offer is skipped even if its UTF-8 text is readable.
-    from gi.repository import GLib
     sensitive = Gtk.Invisible.new()
     selection_reads = []
     sensitive.realize()

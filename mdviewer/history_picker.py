@@ -1,4 +1,4 @@
-"""Searchable native clipboard history picker."""
+"""Searchable native clipboard history picker and live project controls."""
 
 from __future__ import annotations
 
@@ -8,12 +8,61 @@ from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
 from mdviewer.config import load_config
 from mdviewer.gtk_styles import build_gtk_css, detect_system_dark
-from mdviewer.history import HistoryEntry, HistoryLimits
+from mdviewer.history import MAX_PROJECTS, HistoryEntry, HistoryLimits
 from mdviewer.history_shortcut import is_gnome, set_gnome_shortcut
 from mdviewer.themes import resolve_theme_id
 
 if TYPE_CHECKING:
     from mdviewer.history_app import HistoryApplication
+
+
+class _ProjectRow(Gtk.Box):
+    def __init__(self, token: str, title: str, action) -> None:
+        super().__init__(spacing=6)
+        self.get_style_context().add_class("clipboard-project-row")
+        self.title = title
+        name = Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.END, tooltip_text=title)
+        self.pack_start(name, True, True, 0)
+        self.state = Gtk.Label(xalign=1)
+        self.state.get_style_context().add_class("muted-label")
+        self.pack_start(self.state, False, False, 4)
+
+        self.toggle = Gtk.Button.new_from_icon_name("media-playback-start-symbolic", Gtk.IconSize.MENU)
+        self.open = Gtk.Button.new_from_icon_name("document-open-symbolic", Gtk.IconSize.MENU)
+        close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
+        self._name_button(self.open, f"Open {title} in Markveil")
+        self._name_button(close, f"Close project {title}")
+        for button, verb in ((self.toggle, "toggle"), (self.open, "open"), (close, "close")):
+            button.connect("clicked", lambda _button, verb=verb: action(token, verb))
+            self.pack_start(button, False, False, 0)
+
+    @staticmethod
+    def _name_button(button: Gtk.Button, name: str) -> None:
+        button.set_tooltip_text(name)
+        button.get_accessible().set_name(name)
+
+    def update(self, *, ready: bool, active: bool, observing: bool) -> None:
+        state = "Paused"
+        if not ready:
+            state = "Starting…"
+        elif active:
+            state = "Recording" if observing else "Waiting for capture"
+        self.state.set_text(state)
+        style = self.state.get_style_context()
+        toggle_style = self.toggle.get_style_context()
+        icon = "media-playback-pause-symbolic" if active else "media-playback-start-symbolic"
+        if active and observing:
+            style.add_class("project-recording")
+            toggle_style.add_class("recording-stop")
+            icon = "media-playback-stop-symbolic"
+        else:
+            style.remove_class("project-recording")
+            toggle_style.remove_class("recording-stop")
+        self.toggle.set_sensitive(ready)
+        self.open.set_sensitive(ready)
+        self.toggle.get_image().set_from_icon_name(icon, Gtk.IconSize.MENU)
+        verb = "Pause" if active else "Resume"
+        self._name_button(self.toggle, f"{verb} recording for {self.title}")
 
 
 class Picker(Gtk.ApplicationWindow):
@@ -49,6 +98,16 @@ class Picker(Gtk.ApplicationWindow):
         self.search.connect("key-press-event", self._search_key)
         self.search.connect("activate", self._activate_search)
         history.pack_start(self.search, False, False, 0)
+
+        self.project_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        self.project_list.get_accessible().set_name("Clipboard projects")
+        self.project_list.set_no_show_all(True)
+        heading = Gtk.Label(label="Projects", xalign=0)
+        heading.get_style_context().add_class("sidebar-section-title")
+        heading.show()
+        self.project_list.pack_start(heading, False, False, 0)
+        history.pack_start(self.project_list, False, False, 0)
+        self._project_rows: dict[str, _ProjectRow] = {}
 
         self.rows = Gtk.ListStore(str, str, object)
         self.results = Gtk.TreeView(model=self.rows, headers_visible=False, enable_search=False, tooltip_column=1)
@@ -112,9 +171,17 @@ class Picker(Gtk.ApplicationWindow):
         )
         self.menu_button.get_accessible().set_name("Clipboard actions")
         header.pack_end(self.menu_button)
+        self.add_project = Gtk.Button.new_from_icon_name("list-add-symbolic", Gtk.IconSize.BUTTON)
+        self.add_project.get_style_context().add_class("new-clipboard-project")
+        self.add_project.get_accessible().set_name("New clipboard project")
+        self.add_project.set_no_show_all(True)
+        self.add_project.connect("clicked", self._show_new_project)
+        header.pack_end(self.add_project)
+        self.add_project.show()
         self.menu = Gtk.Popover.new(self.menu_button)
         self.menu.get_style_context().add_class("markveil-popover")
         self.menu.get_style_context().add_class("app-menu")
+        self.menu.get_style_context().add_class("clipboard-actions")
         items = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=5)
         self.menu.add(items)
         self.menu_button.set_popover(self.menu)
@@ -132,6 +199,10 @@ class Picker(Gtk.ApplicationWindow):
         self.clear = self._menu_action(items, "Clear history…", self._confirm_clear)
         items.pack_start(Gtk.Separator(), False, False, 3)
         self._menu_action(items, "History limits…", self._show_limits)
+        self.mirror_project_clips = Gtk.CheckButton(label="Also save project clips to clipboard history")
+        self.mirror_project_clips.set_tooltip_text("Applies while clipboard history capture is on and unpaused.")
+        self.mirror_project_clips.connect("toggled", self._toggle_project_mirroring)
+        items.pack_start(self.mirror_project_clips, False, False, 0)
         if is_gnome():
             self._menu_action(items, "Set Super+V…", self._set_shortcut)
         items.show_all()
@@ -204,15 +275,23 @@ class Picker(Gtk.ApplicationWindow):
             if matches:
                 selection = selected_path or Gtk.TreePath.new_from_indices([0])
                 self.results.set_cursor(selection, None, False)
+        self._refresh_projects()
+        has_projects = bool(self.app.projects)
         enabled = self.app.preferences.enabled
-        self.enable.get_child().set_text("Disable capture…" if enabled else "Enable capture…")
+        capture_label = "history capture" if has_projects else "capture"
+        self.enable.get_child().set_text(f"{'Disable' if enabled else 'Enable'} {capture_label}…")
         self.pause.set_visible(enabled and self.app.capture_available)
-        self.pause.get_child().set_text("Resume capture" if self.app.paused else "Pause capture")
+        self.pause.get_child().set_text(f"{'Resume' if self.app.paused else 'Pause'} {capture_label}")
         self.retry.set_visible(bool(self.app.capture_error) or self.app.disable_pending)
         self.retry.get_child().set_text("Retry saving opt-out" if self.app.disable_pending else "Retry observation")
-        self.capture.get_child().set_text(
-            "Capture current clipboard" if enabled and self.app.capture_available else "Capture in Studio"
-        )
+        capture_action = "Capture in Studio"
+        if self.app.capture_available:
+            if self.app.active_project is not None:
+                capture_action = "Capture current for project"
+            elif enabled:
+                capture_action = "Capture current clipboard"
+        self.capture.get_child().set_text(capture_action)
+        self.mirror_project_clips.set_active(self.app.preferences.mirror_project_clips)
         total = len(self.app.history.entries)
         self.clear.set_sensitive(bool(total) or self.app.capture is not None)
         query = self.search.get_text()
@@ -224,16 +303,46 @@ class Picker(Gtk.ApplicationWindow):
         self._update_notice()
         self._selection_changed(self.results.get_selection())
 
+    def _refresh_projects(self) -> None:
+        projects = self.app.projects
+        at_limit = len(projects) >= MAX_PROJECTS
+        self.add_project.set_sensitive(not at_limit)
+        limit_message = f"Close a project to start another ({MAX_PROJECTS} maximum)."
+        self.add_project.set_tooltip_text(limit_message if at_limit else "New clipboard project")
+        self.add_project.get_accessible().set_description(limit_message if at_limit else "")
+        focus = self.get_focus()
+        for token in self._project_rows.keys() - projects.keys():
+            row = self._project_rows.pop(token)
+            if focus is not None and focus.is_ancestor(row):
+                self.search.grab_focus()
+            row.destroy()
+        for token, project in projects.items():
+            row = self._project_rows.get(token)
+            if row is None:
+                row = _ProjectRow(token, project.title, self.app.project_action)
+                self._project_rows[token] = row
+                self.project_list.pack_start(row, False, False, 0)
+                row.show_all()
+            row.update(
+                ready=project.ready,
+                active=token == self.app.active_project,
+                observing=self.app.observing and not self.app.locked,
+            )
+        self.project_list.set_visible(bool(projects))
+        self.list_area.set_size_request(-1, 96 if projects else -1)
+
     def _update_notice(self) -> None:
         notices = []
+        capture = "Clipboard history capture" if self.app.projects else "Capture"
         if self.app.capture_error:
             notices.append(self.app.capture_error)
-        elif self.app.paused:
-            notices.append("Capture paused.")
-        elif not self.app.preferences.enabled:
-            notices.append("Capture is off.")
-        elif self.app.capture_available and not self.app.lock_known:
-            notices.append("Screen lock detection is unavailable.")
+        if not self.app.capture_error or self.app.projects:
+            if self.app.paused:
+                notices.append(f"{capture} is paused." if self.app.projects else "Capture paused.")
+            elif not self.app.preferences.enabled:
+                notices.append(f"{capture} is off.")
+            elif self.app.capture_available and not self.app.lock_known:
+                notices.append("Screen lock detection is unavailable.")
         if self.app.status:
             notices.append(self.app.status)
         self.notice.set_text(" ".join(notices))
@@ -269,6 +378,7 @@ class Picker(Gtk.ApplicationWindow):
         self._preview_entry = entry
         self.preview_text.get_buffer().set_text(entry.text)
         self.preview_back.show()
+        self.add_project.hide()
         self.menu_button.hide()
         self.title_label.set_text("Preview")
         self.state.hide()
@@ -279,6 +389,7 @@ class Picker(Gtk.ApplicationWindow):
         self._preview_entry = None
         self.preview_text.get_buffer().set_text("")
         self.preview_back.hide()
+        self.add_project.show()
         self.menu_button.show()
         self.title_label.set_text("Clipboard")
         self.state.show()
@@ -334,6 +445,58 @@ class Picker(Gtk.ApplicationWindow):
             self.results.set_cursor(Gtk.TreePath.new_from_indices([next_index]), None, False)
         return True
 
+    def _show_new_project(self, _button) -> None:
+        dialog = Gtk.Dialog(
+            title="New Clipboard Project", transient_for=self, modal=True, destroy_with_parent=True,
+        )
+        dialog.get_style_context().add_class("markveil-window")
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        create = dialog.add_button("Create project", Gtk.ResponseType.OK)
+        create.get_style_context().add_class("suggested-action")
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        dialog.set_response_sensitive(Gtk.ResponseType.OK, False)
+        form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
+        dialog.get_content_area().add(form)
+        label = Gtk.Label(label="Project name", xalign=0)
+        entry = Gtk.Entry(activates_default=True)
+        entry.get_accessible().set_name("Project name")
+        label.set_mnemonic_widget(entry)
+        form.pack_start(label, False, False, 0)
+        form.pack_start(entry, False, False, 0)
+        detail = Gtk.Label(
+            label="While recording, copied text is appended to the project document in Markveil.",
+            xalign=0, wrap=True, max_width_chars=45,
+        )
+        detail.get_style_context().add_class("muted-label")
+        form.pack_start(detail, False, False, 0)
+        error = Gtk.Label(wrap=True, xalign=0, max_width_chars=45)
+        error.get_accessible().set_role(Atk.Role.STATUSBAR)
+        form.pack_start(error, False, False, 0)
+
+        def respond(_dialog, response) -> None:
+            if response == Gtk.ResponseType.OK:
+                if self.app.create_project(entry.get_text().strip()):
+                    self.destroy()
+                else:
+                    error.set_text(self.app.status or "Could not start the project.")
+                    entry.grab_focus()
+                return
+            dialog.destroy()
+            self.focus_search()
+
+        entry.connect("changed", lambda _entry: dialog.set_response_sensitive(
+            Gtk.ResponseType.OK, bool(entry.get_text().strip()),
+        ))
+        dialog.connect("response", respond)
+        dialog.show_all()
+        entry.grab_focus()
+
+    def _toggle_project_mirroring(self, checkbox: Gtk.CheckButton) -> None:
+        saved = self.app.preferences.mirror_project_clips
+        enabled = checkbox.get_active()
+        if enabled != saved and not self.app.set_project_mirroring(enabled):
+            checkbox.set_active(saved)
+
     def _confirmation(self, title: str, detail: str, label: str, action) -> None:
         dialog = Gtk.MessageDialog(
             transient_for=self, modal=True, destroy_with_parent=True, text=title,
@@ -353,20 +516,28 @@ class Picker(Gtk.ApplicationWindow):
         dialog.show_all()
 
     def _toggle_capture(self) -> None:
+        has_projects = bool(self.app.projects)
         if self.app.preferences.enabled:
+            detail = "This clears clipboard history for this session. Your current clipboard stays available."
+            if self.app.active_project is not None:
+                detail += " The active project stays selected for recording."
             self._confirmation(
-                "Disable background capture?",
-                "This clears clipboard history for this session. Your current clipboard stays available.",
+                "Disable clipboard history capture?" if has_projects else "Disable background capture?",
+                detail,
                 "Disable and Clear", lambda: self.app.set_enabled(False),
             )
             return
         limits = self.app.history.limits
+        pause_hint = (
+            "Pause clipboard history and any active project before copying private text."
+            if has_projects else "Use Pause before copying private text."
+        )
         self._confirmation(
-            "Enable clipboard capture?",
+            "Enable clipboard history capture?" if has_projects else "Enable clipboard capture?",
             f"Markveil keeps up to {limits.count:,} items of {limits.size_kib:,} KiB each "
             "in memory for this session, up to 16 MiB total. Ordinary clipboard text can include "
             "passwords or other private information. Recognized exclusion hints are skipped. "
-            "Use Pause before copying private text. This preference applies to future logins.",
+            f"{pause_hint} This preference applies to future logins.",
             "Enable Capture", lambda: self.app.set_enabled(True),
         )
 

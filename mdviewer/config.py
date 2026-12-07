@@ -33,6 +33,7 @@ class AppConfig:
     recent_files: list[str] = field(default_factory=list)
     preferred_agent: str = "auto"
     status_bar_visible: bool = True
+    vim_editing: bool = False
 
 
 def get_config_dir() -> Path:
@@ -122,6 +123,7 @@ def _config_from_dict(raw: dict[str, Any]) -> AppConfig:
         recent_files=_normalize_recent_files(raw.get("recent_files")),
         preferred_agent=preferred_agent,
         status_bar_visible=_coerce_bool(raw.get("status_bar_visible"), defaults.status_bar_visible),
+        vim_editing=_coerce_bool(raw.get("vim_editing"), defaults.vim_editing),
     )
 
 
