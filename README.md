@@ -159,11 +159,11 @@ History stays in memory and starts empty at each login. The defaults are 100 dis
 
 Open **Super+V → +**, name a project, and start copying when its recording indicator appears. Each new text clip appends to a Markdown document in Preview. Clips keep their order, repeated copies, and internal line breaks. Switch to Edit to revise the note or press **Ctrl+S** to save it. Saving keeps capture attached to that document.
 
-Keep up to four projects open. Click a project in the GNOME dock to pause or resume recording. Selecting another project switches the destination. Right-click for **Open document** or **Close project**. Closing a project frees its slot and leaves the note open. The picker also provides all three controls.
+Keep up to four projects open in one GNOME dock stack. The badges use the project initials, so **google-workspace** and **test-workspace** show **G** and **T**. The red stop badge identifies the project receiving copies. With one project, click to pause or resume. With several, click the stack and choose a project by name to start or stop recording, open its document, or close it. Right-click also opens the menu. Closing a project frees its slot and leaves the note open. The picker provides the same controls.
 
 By default, project copies go only to the recording document. To keep them in ordinary history too, turn on **Also save project clips to clipboard history** in the picker menu and enable ordinary history capture. Pausing a project restores the previous history behavior. Starting a project never enables capture at future logins.
 
-On GNOME 46, run `mdv --install-project-dock` and sign out and back in to load the bundled extension. This installs or updates desktop dock controls and the GNOME Wayland capture bridge while preserving your history-at-login preference. With Dash to Panel, look for the red stop button beside the panel indicators. Ubuntu Dock shows project controls alongside apps. Stock GNOME shows them in the Activities dash. You can also pause a recording from **Super+V → Projects**.
+On GNOME 46, run `mdv --install-project-dock` and sign out and back in to load the bundled extension. This updates the dock controls and the GNOME Wayland capture bridge while preserving your history-at-login preference. Dash to Panel shows the stack beside the panel indicators, Ubuntu Dock shows it alongside apps, and stock GNOME shows it in the Activities dash. You can also pause a recording from **Super+V → Projects**.
 
 ### Technical & source file views
 Open structured data, diagrams, agentic rules, and source code directly in Markveil:

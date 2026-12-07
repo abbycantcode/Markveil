@@ -33,7 +33,7 @@ The Arch package built and installed in a clean Arch Linux container. Its instal
 
 ### Project recording controls
 
-On GNOME Shell 46 with Dash to Panel 74, open a project while another app has focus and the Activities overview is closed. Each enabled monitor should show a red stop control beside its panel indicators. Click to pause, then click the play control to resume. Opening the project note is a separate right-click action.
+On GNOME Shell 46 with Dash to Panel 74, open a project while another app has focus and the Activities overview is closed. Each enabled monitor should show one project stack beside its panel indicators. With one project, click the stack to pause or resume. With multiple projects, open the stack, select a project by name and choose its recording action. Opening the project note is a separate menu action.
 
 A private two-monitor Wayland session reproduced the missing control with extension version 2. Version 3 showed the red control on both panels with synthetic project state and handled mouse clicks from either monitor. Moving the panel, hiding its right indicator box, changing monitor count, and disabling or re-enabling Dash to Panel preserved one set of controls per visible panel. The Ubuntu Dock and stock Activities dash checks also passed.
 

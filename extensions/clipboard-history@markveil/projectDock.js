@@ -1,3 +1,4 @@
+import Atk from 'gi://Atk';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -32,35 +33,79 @@ export function projectPickerName() {
     return `dev.abby.markveil.History.s${digest.slice(0, 24)}`;
 }
 
-const ProjectItem = GObject.registerClass(
-class ProjectItem extends Dash.DashItemContainer {
-    _init(id, dash, side, action) {
+const recordingAction = recording => recording ? 'Stop recording' : 'Start recording';
+
+function projectInitial(title) {
+    const name = title.normalize('NFC').toUpperCase();
+    return name.match(/[\p{L}\p{N}]\p{M}*/u)?.[0] ?? name.match(/\P{M}\p{M}*|\p{M}+/u)?.[0] ?? '?';
+}
+
+function createMark() {
+    const actor = new St.BoxLayout({
+        name: 'markveil-clipboard-project-mark',
+        y_align: Clutter.ActorAlign.CENTER,
+    });
+    const label = new St.Label({
+        name: 'markveil-clipboard-project-initial',
+        x_expand: true,
+        y_align: Clutter.ActorAlign.CENTER,
+    });
+    const status = new St.Icon({
+        name: 'markveil-clipboard-project-status',
+        y_align: Clutter.ActorAlign.CENTER,
+    });
+    actor.add_child(label);
+    actor.add_child(status);
+    return {actor, label, status};
+}
+
+function updateMark({actor, label, status}, project, fontSize, iconSize, inStack = false) {
+    const color = project.recording ? '#c22137' : inStack ? 'transparent' : '#35363a';
+    actor.style = `background-color: ${color}; color: white; border-radius: 4px;
+        spacing: 1px; padding: 0 2px; font-weight: bold; font-size: ${fontSize}px;`;
+    label.text = project.mark;
+    status.icon_size = iconSize;
+    status.icon_name = project.recording ? 'media-playback-stop-symbolic' : 'media-playback-start-symbolic';
+}
+
+const ProjectStack = GObject.registerClass(
+class ProjectStack extends Dash.DashItemContainer {
+    _init(dash, side, action) {
         super._init();
-        this.name = 'markveil-clipboard-project';
+        this.name = 'markveil-clipboard-projects';
         this._side = side;
+        this._dash = dash;
+        this._action = action;
+        this._projects = [];
+        this._marks = [];
+        this._menuRows = [];
         this._hoverTimeout = 0;
-        this._document = new St.Icon({icon_name: 'text-x-generic-symbolic'});
-        this._state = new St.Icon();
-        this._badge = new St.Bin({
-            child: this._state,
-            x_align: Clutter.ActorAlign.END,
-            y_align: Clutter.ActorAlign.END,
+        this._markLayout = new Clutter.GridLayout({
+            column_spacing: 1,
+            row_spacing: 1,
+            column_homogeneous: true,
         });
-        const icon = new St.Widget({layout_manager: new Clutter.BinLayout()});
-        icon.add_child(this._document);
-        icon.add_child(this._badge);
+        this._markBox = new St.Widget({
+            layout_manager: this._markLayout,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
         const button = new St.Button({
+            name: 'markveil-clipboard-project-stack',
             style_class: dash ? 'app-well-app' : 'panel-button',
-            child: icon,
+            child: this._markBox,
             can_focus: true,
             track_hover: true,
         });
+        button.add_accessible_state(Atk.StateType.HAS_POPUP);
         this.setChild(button);
 
-        const manager = new PopupMenu.PopupMenuManager(button);
         button.connect('clicked', () => {
             this._hideTooltip();
-            action(id, 'toggle');
+            if (this._projects.length === 1)
+                this._action(this._projects[0].id, 'toggle');
+            else
+                this._openMenu();
         });
         button.connect('notify::hover', () => {
             this._hideTooltip();
@@ -72,34 +117,12 @@ class ProjectItem extends Dash.DashItemContainer {
                 });
             }
         });
-        const openMenu = () => {
-            this._hideTooltip();
-            if (!this._menu) {
-                // Use the non-reactive wrapper as the source. Enter and Space on the
-                // button remain the primary action even after the menu has been opened.
-                const menu = new PopupMenu.PopupMenu(this, 0.5, side);
-                menu.actor.add_style_class_name('app-menu');
-                menu.addAction('Open document', event => action(id, 'open', event?.get_time() ?? 0));
-                menu.addAction('Close project', () => action(id, 'close'));
-                menu.connect('open-state-changed', (_, opened) => {
-                    if (dash?.get_stage())
-                        dash._itemMenuStateChanged(this, opened);
-                });
-                Main.uiGroup.add_child(menu.actor);
-                menu.actor.hide();
-                manager.addMenu(menu);
-                this._menu = menu;
-            }
-            this._menu.open(BoxPointer.PopupAnimation.FADE);
-            this._menu.actor.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
-            return Clutter.EVENT_STOP;
-        };
         button.connect('button-press-event', (_, event) =>
-            event.get_button() === 3 ? openMenu() : Clutter.EVENT_PROPAGATE);
+            event.get_button() === 3 ? this._openMenu() : Clutter.EVENT_PROPAGATE);
         button.connect('key-press-event', (_, event) => {
             const key = event.get_key_symbol();
             const shiftF10 = key === Clutter.KEY_F10 && (event.get_state() & Clutter.ModifierType.SHIFT_MASK);
-            return key === Clutter.KEY_Menu || shiftF10 ? openMenu() : Clutter.EVENT_PROPAGATE;
+            return key === Clutter.KEY_Menu || shiftF10 ? this._openMenu() : Clutter.EVENT_PROPAGATE;
         });
         Main.overview.connectObject('hiding', () => {
             this._hideTooltip();
@@ -112,19 +135,138 @@ class ProjectItem extends Dash.DashItemContainer {
         this.setIconSize(dash?.iconSize ?? 24);
     }
 
-    update(title, recording) {
-        this.setLabelText(`${title} · ${recording ? 'Stop recording' : 'Start recording'}`);
-        this._state.icon_name = recording ? 'media-playback-stop-symbolic' : 'media-playback-start-symbolic';
-        // Keep the recording target as large as the document icon, including on a narrow panel.
-        this._document.opacity = recording ? 0 : 255;
-        this._badge.x_align = this._badge.y_align = recording ? Clutter.ActorAlign.FILL : Clutter.ActorAlign.END;
-        const color = recording ? '#c22137' : '#35363a';
-        this._badge.style = `background-color: ${color}; border-radius: 999px; padding: 3px; color: white;`;
+    update(projects) {
+        const changed = projects.length !== this._projects.length ||
+            projects.some(({id, title, mark}, index) => {
+                const previous = this._projects[index];
+                return id !== previous.id || title !== previous.title || mark !== previous.mark;
+            });
+        this._projects = projects;
+        const [first] = projects;
+        const active = projects.find(project => project.recording);
+        const activeName = active && (projects.some(project => project !== active && project.title === active.title)
+            ? `${active.title} (${active.mark})` : active.title);
+        this.setLabelText(projects.length === 1 ? `${first.title} · ${recordingAction(first.recording)}` :
+            `Clipboard projects · ${active ? `Recording ${activeName}` : 'Paused'}`);
+        if (this.label.visible)
+            this.showLabel();
+
+        if (changed) {
+            this._createMarks();
+            this._menu?.close();
+            this._menu?.removeAll();
+            this._menuRows = [];
+        }
+        this._updateMarks();
+        this._updateMenu();
     }
 
     setIconSize(size) {
-        this._document.icon_size = Math.min(size, 48);
-        this._state.icon_size = Math.max(10, Math.round(this._document.icon_size / 3));
+        size = Math.min(size, 48);
+        if (size === this._iconSize)
+            return;
+        this._iconSize = size;
+        if (this._projects.length && this._columns !== this._columnCount())
+            this._createMarks();
+        this._updateMarks();
+    }
+
+    _columnCount() {
+        const vertical = this._side === St.Side.LEFT || this._side === St.Side.RIGHT;
+        if (vertical)
+            return 1;
+        // One row leaves initials legible on panels too shallow for two lines of text.
+        if (this._iconSize < 36)
+            return this._projects.length;
+        return this._projects.length <= 2 ? 1 : 2;
+    }
+
+    _createMarks() {
+        this._markBox.destroy_all_children();
+        this._columns = this._columnCount();
+        this._markBox.style = this._projects.length > 1
+            ? 'padding: 1px; border: 1px solid #56585b; border-radius: 6px; background-color: #35363a;'
+            : 'padding: 0;';
+        this._marks = this._projects.map((_, index) => {
+            const mark = createMark();
+            this._markLayout.attach(mark.actor, index % this._columns, Math.floor(index / this._columns), 1, 1);
+            return mark;
+        });
+    }
+
+    _updateMarks() {
+        const single = this._projects.length === 1;
+        const fontSize = Math.max(10, Math.min(single ? 17 : 13, Math.round(this._iconSize * 0.36)));
+        const iconSize = Math.max(8, fontSize - (single ? 0 : 2));
+        this._marks.forEach((mark, index) => updateMark(mark, this._projects[index], fontSize, iconSize, !single));
+    }
+
+    _openMenu() {
+        this._hideTooltip();
+        if (!this._menu) {
+            // The non-reactive wrapper anchors the menu without taking Enter and Space from the button.
+            const menu = new PopupMenu.PopupMenu(this, 0.5, this._side);
+            menu.actor.name = 'markveil-clipboard-project-menu';
+            menu.actor.add_style_class_name('app-menu');
+            const button = this.child;
+            menu.connectObject('open-state-changed', (_, opened) => {
+                if (opened)
+                    button.add_accessible_state(Atk.StateType.EXPANDED);
+                else
+                    button.remove_accessible_state(Atk.StateType.EXPANDED);
+            }, button);
+            menu.connect('open-state-changed', (_, opened) => {
+                if (this._dash?.get_stage())
+                    this._dash._itemMenuStateChanged(this, opened);
+            });
+            Main.uiGroup.add_child(menu.actor);
+            menu.actor.hide();
+            const manager = new PopupMenu.PopupMenuManager(this.child);
+            manager.addMenu(menu);
+            this._menu = menu;
+        }
+        if (this._menu.isEmpty())
+            this._populateMenu();
+        this._menu.open(BoxPointer.PopupAnimation.FADE);
+        this._menu.actor.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
+        return Clutter.EVENT_STOP;
+    }
+
+    _populateMenu() {
+        const single = this._projects.length === 1;
+        this._menuRows = this._projects.map(project => {
+            const addAction = (menu, label, verb) => menu.addAction(label, event =>
+                this._action(project.id, verb, event?.get_time() ?? 0));
+            let menu = this._menu;
+            let toggle, mark, row;
+            if (!single) {
+                row = new PopupMenu.PopupSubMenuMenuItem(project.title);
+                mark = createMark();
+                row.insert_child_below(mark.actor, row.label);
+                this._menu.addMenuItem(row);
+                menu = row.menu;
+                toggle = addAction(menu, recordingAction(project.recording), 'toggle');
+            }
+            const open = addAction(menu, 'Open document', 'open');
+            const close = addAction(menu, 'Close project', 'close');
+            return {row, mark, toggle, open, close};
+        });
+        this._updateMenu();
+    }
+
+    _updateMenu() {
+        this._menuRows.forEach(({row, mark, toggle, open, close}, index) => {
+            const project = this._projects[index];
+            const name = row ? `${project.title} (${project.mark})` : project.title;
+            if (row) {
+                updateMark(mark, project, 12, 10);
+                row.accessible_name = `${name} · ${project.recording ? 'Recording' : 'Paused'}`;
+                toggle.label.text = recordingAction(project.recording);
+                toggle.accessible_name = `${toggle.label.text} · ${name}`;
+            }
+            open.accessible_name = `Open document · ${name}`;
+            close.accessible_name = `Close project · ${name}`;
+        });
     }
 
     showLabel() {
@@ -179,6 +321,7 @@ export class ProjectDock {
         this._projectSignals = [];
         this._refreshToken = 0;
         this._projects = [];
+        this._projectMarks = new Map();
         this._pending = new Set();
         this._groups = new Map();
         this._panelManager = null;
@@ -231,6 +374,7 @@ export class ProjectDock {
         this._pending.clear();
         this._refreshToken++;
         this._projects = [];
+        this._projectMarks.clear();
         this._queueReconcile();
         if (!owner)
             return;
@@ -340,45 +484,58 @@ export class ProjectDock {
 
     _reconcile() {
         const hosts = this._hosts();
-        const show = !this._locked() && this._projects.length > 0;
-        const targets = new Map(show ? hosts.filter(host => host.parent).map(host => [host.key, host]) : []);
+        const projects = this._locked() ? [] : this._projectsWithMarks();
+        const targets = new Map(projects.length ? hosts.filter(host => host.parent).map(host => [host.key, host]) : []);
         for (const [key, group] of this._groups) {
-            if (targets.get(key)?.parent !== group.get_parent())
+            const target = targets.get(key);
+            if (!target || target.parent !== group.get_parent() || target.side !== group._side)
                 group.destroy();
         }
         for (const host of targets.values()) {
             const group = this._groups.get(host.key) ?? this._addGroup(host);
-            const current = new Map(group.get_children().map(item => [item.projectId, item]));
-            this._projects.forEach(([id, title, recording], index) => {
-                const item = current.get(id) ?? new ProjectItem(id, host.dash, host.side,
-                    (key, action, timestamp) => this._act(key, action, timestamp));
-                item.projectId = id;
-                item.update(title, recording);
-                if (!item.get_parent()) {
-                    group.add_child(item);
-                    item.show(false);
-                }
-                if (group.get_child_at_index(index) !== item)
-                    group.set_child_at_index(item, index);
-                current.delete(id);
-            });
-            for (const item of current.values())
-                item.destroy();
+            group.update(projects);
         }
     }
 
+    _projectsWithMarks() {
+        // While locked, the picker publishes an empty list. Keep living IDs recognizable on unlock.
+        if (!this._projects.length)
+            return [];
+        const ids = new Set(this._projects.map(([id]) => id));
+        for (const id of this._projectMarks.keys()) {
+            if (!ids.has(id))
+                this._projectMarks.delete(id);
+        }
+        const used = new Set(this._projectMarks.values());
+        return this._projects.map(([id, title, recording]) => {
+            let mark = this._projectMarks.get(id);
+            if (!mark) {
+                const initial = projectInitial(title);
+                mark = initial;
+                for (let suffix = 2; used.has(mark); suffix++)
+                    mark = `${initial}${suffix}`;
+                this._projectMarks.set(id, mark);
+                used.add(mark);
+            }
+            return {id, title, recording, mark};
+        });
+    }
+
     _addGroup({key, dash, parent, side, boxes}) {
-        const vertical = side === St.Side.LEFT || side === St.Side.RIGHT;
-        const group = new St.BoxLayout({name: 'markveil-clipboard-projects', vertical});
+        const group = new ProjectStack(dash, side, (id, action, timestamp) => this._act(id, action, timestamp));
         if (dash) {
             parent.insert_child_above(group, dash._box);
-            dash.connectObject('icon-size-changed', () => {
-                for (const item of group.get_children())
-                    item.setIconSize(dash.iconSize);
-            }, group);
+            dash.connectObject('icon-size-changed', () => group.setIconSize(dash.iconSize), group);
         } else {
             // Use the panel's indicator area, outside its application sorting and drag targets.
             parent.insert_child_at_index(group, 0);
+            const vertical = side === St.Side.LEFT || side === St.Side.RIGHT;
+            const syncSize = () => {
+                const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+                group.setIconSize(key.geom?.iconSize / scale || 24);
+            };
+            key.connectObject(vertical ? 'notify::width' : 'notify::height', syncSize, group);
+            syncSize();
             for (const box of boxes)
                 box?.connectObject('notify::visible', () => this._queueReconcile(), group);
         }
@@ -386,6 +543,7 @@ export class ProjectDock {
         group.connect('destroy', () => {
             this._groups.delete(key);
         });
+        group.show(false);
         return group;
     }
 }
