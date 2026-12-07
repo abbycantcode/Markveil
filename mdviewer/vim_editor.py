@@ -30,6 +30,17 @@ def _last_character(cursor: Gtk.TextIter) -> Gtk.TextIter:
     return end
 
 
+def _last_line(buffer: Gtk.TextBuffer) -> Gtk.TextIter:
+    end = buffer.get_end_iter()
+    # GTK exposes an extra empty line after a trailing newline. Vim treats
+    # that newline as the terminator of the preceding logical line.
+    if end.starts_line() and not end.is_start():
+        end.backward_line()
+    else:
+        end.set_line_offset(0)
+    return end
+
+
 def _first_nonblank(cursor: Gtk.TextIter) -> None:
     cursor.set_line_offset(0)
     while not cursor.ends_line() and cursor.get_char() in (" ", "\t"):
@@ -69,7 +80,7 @@ def _next_word(cursor: Gtk.TextIter) -> Gtk.TextIter:
         if cursor.starts_line() and cursor.ends_line():
             break
         cursor.forward_cursor_position()
-    return _last_character(cursor) if cursor.is_end() else cursor
+    return _last_character(_last_line(cursor.get_buffer())) if cursor.is_end() else cursor
 
 
 def _previous_word(cursor: Gtk.TextIter) -> Gtk.TextIter:
@@ -208,8 +219,7 @@ class VimEditor:
             case "$":
                 cursor = _last_character(cursor)
             case "gg" | "G":
-                line = 0 if command == "gg" else buffer.get_line_count() - 1
-                cursor = buffer.get_iter_at_line(line)
+                cursor = buffer.get_start_iter() if command == "gg" else _last_line(buffer)
                 _first_nonblank(cursor)
             case "w":
                 cursor = _next_word(cursor)
@@ -238,7 +248,7 @@ class VimEditor:
     def _vertical_motion(self, cursor: Gtk.TextIter, step: int) -> Gtk.TextIter:
         buffer = self._view.get_buffer()
         line = cursor.get_line() + step
-        if not 0 <= line < buffer.get_line_count():
+        if not 0 <= line <= _last_line(buffer).get_line():
             return cursor
         if self._vertical_column is None:
             self._vertical_column = cursor.get_line_offset()
@@ -303,6 +313,6 @@ class VimEditor:
             cursor.backward_cursor_position()
         if not cursor.equal(end):
             self._delete(cursor, end)
-        cursor = buffer.get_iter_at_line(min(line, buffer.get_line_count() - 1))
+        cursor = buffer.get_iter_at_line(min(line, _last_line(buffer).get_line()))
         _first_nonblank(cursor)
         return cursor

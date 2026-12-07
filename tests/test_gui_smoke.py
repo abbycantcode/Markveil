@@ -1606,3 +1606,25 @@ def test_clip_arriving_during_vim_insert_has_its_own_undo_step(project_service):
         assert tab.get_text() == ""
 
     _run_app_scenario(app, verify)
+
+
+def test_project_window_save_preserves_other_windows_preferences(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.config import load_config
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    studio = MarkdownViewerApp()
+    project = MarkdownViewerApp(LaunchOptions(files=[], clipboard_project=_PROJECT_TOKEN))
+
+    studio.config.vim_editing = True
+    studio._save_config_safe()
+    project.config.window_width = 1500
+    project._save_config_safe()
+    assert load_config().vim_editing is True
+    assert load_config().window_width == 1500
+
+    studio.config.vim_editing = False
+    studio._save_config_safe()
+    assert load_config().vim_editing is False
+    assert load_config().window_width == 1500

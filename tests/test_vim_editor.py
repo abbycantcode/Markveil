@@ -168,6 +168,23 @@ def test_word_motions_include_punctuation_and_unicode_words(editor, vim):
         assert editor.cursor() == expected
 
 
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_normal_motions_treat_final_line_break_as_a_terminator(editor, vim, eol):
+    editor.load(f"one{eol}two{eol}")
+    editor.press("G", "j")
+    assert editor.cursor() == len("one" + eol)
+    editor.press("w")
+    assert editor.cursor() == len("one" + eol + "tw")
+    editor.press("d", "d")
+    assert editor.text() == "one" + eol and editor.cursor() == 0
+    editor.press("u")
+    assert editor.text() == f"one{eol}two{eol}"
+
+    editor.load(f"one{eol}{eol}")
+    editor.press("G", "d", "d")
+    assert editor.text() == "one" + eol
+
+
 def test_delete_characters_uses_graphemes_and_keeps_line_breaks(editor, vim):
     editor.load("a é\nlast", 2)
     editor.press("x")

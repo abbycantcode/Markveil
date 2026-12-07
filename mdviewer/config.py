@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import tempfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -185,6 +186,26 @@ def save_config(
                 pass
         raise
     return target
+
+
+def save_window_config(current: AppConfig, previous: AppConfig) -> None:
+    """Save this window's changes without overwriting preferences from other windows."""
+    target = get_config_path()
+    changes = {
+        item.name: getattr(current, item.name)
+        for item in fields(current)
+        if getattr(current, item.name) != getattr(previous, item.name)
+    }
+    if not changes and target.is_file():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Lock the directory because save_config replaces the file on each write.
+    lock = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        save_config(replace(load_config(), **changes), target)
+    finally:
+        os.close(lock)
 
 
 def add_recent_file(cfg: AppConfig, path: str, max_items: int = MAX_RECENT_FILES) -> list[str]:

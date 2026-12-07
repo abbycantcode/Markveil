@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from copy import deepcopy
 from dataclasses import replace
 from os.path import isfile
 from pathlib import Path
@@ -26,7 +27,7 @@ from mdviewer.config import (  # noqa: E402
     AppConfig,
     add_recent_file,
     load_config,
-    save_config,
+    save_window_config,
 )
 from mdviewer.context_inspector import SectionStats  # noqa: E402
 from mdviewer.dialogs import (  # noqa: E402
@@ -125,6 +126,7 @@ class MarkdownViewerApp(Gtk.Application):
         )
         self.launch_options: LaunchOptions = launch_options or LaunchOptions(files=[])
         self.config: AppConfig = load_config()
+        self._saved_config = deepcopy(self.config)
         self._session_store = SessionStore()
         self._session_saved_on_exit = False
         if self.launch_options.theme:
@@ -1783,7 +1785,8 @@ class MarkdownViewerApp(Gtk.Application):
 
     def _save_config_safe(self) -> None:
         try:
-            save_config(self.config)
+            save_window_config(self.config, self._saved_config)
+            self._saved_config = deepcopy(self.config)
         except Exception as exc:
             print(f"[markveil] Failed to save config: {exc}", file=sys.stderr)
 
