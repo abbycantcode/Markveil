@@ -9,6 +9,7 @@ from gi.repository import GLib
 
 from mdviewer.history import HistoryLimits, load_preferences
 from mdviewer.history_app import HistoryApplication
+from mdviewer.history_gnome import GnomeCapture
 from mdviewer.history_ipc import INTERFACE, object_path
 
 
@@ -115,10 +116,14 @@ def test_slots_pending_handshake_and_owner_loss(service):
     assert service.create_project("new")
 
 
-def test_clear_history_keeps_project_only_capture_in_flight(service):
+@pytest.mark.parametrize("mirror_configured", [False, True])
+def test_clear_history_keeps_project_only_capture_in_flight(service, mirror_configured):
     service.set_enabled(True)
     service._captured("previous", False)
     start(service, "Scope", ":1.7")
+    if mirror_configured:
+        assert service.set_project_mirroring(True)
+        service.toggle_pause()
     service.capture.discard_pending.reset_mock()
     service.clear()
     service.capture.discard_pending.assert_not_called()
@@ -127,11 +132,84 @@ def test_clear_history_keeps_project_only_capture_in_flight(service):
     assert service.project_session._send.call_args.args[2] == "project clip"
 
 
+@pytest.mark.parametrize("start_mirroring", ["enable history", "resume history", "enable mirroring"])
+def test_queued_project_only_clip_cannot_enter_history(service, start_mirroring):
+    bus = Mock()
+    bus.call_sync.return_value = GLib.Variant("(b)", (False,))
+    service.capture = capture = GnomeCapture(
+        bus, service.get_application_id(), service._captured, service.report,
+        lambda: service.history.limits.item_bytes, service._forget_current, service._capture_state,
+    )
+    capture.owner = ":1.2"
+    capture.retry()
+    if start_mirroring != "enable history":
+        service.set_enabled(True)
+    if start_mirroring != "enable mirroring":
+        assert service.set_project_mirroring(True)
+    if start_mirroring == "resume history":
+        service.toggle_pause()
+    token = start(service, "Scope", ":1.7")
+
+    def bridge_offer(text):
+        _, _, generation = bus.call_sync.call_args.args[4].unpack()
+        return GLib.Variant("(ubsay)", (generation, False, "utf-8", text.encode()))
+
+    pending = bridge_offer("copied before mirroring")
+    if start_mirroring == "enable history":
+        service.set_enabled(True)
+    elif start_mirroring == "resume history":
+        service.toggle_pause()
+    else:
+        assert service.set_project_mirroring(True)
+
+    capture.receive(capture.owner, pending)
+    assert service.history.entries == []
+    capture.receive(capture.owner, bridge_offer("copied while mirroring"))
+    assert service.history.entries[0].text == "copied while mirroring"
+    assert service.project_session._send.call_args.args == (token, "Append", "copied while mirroring")
+
+
+def test_enabling_history_discards_pending_x11_project_only_capture(service):
+    assert service.set_project_mirroring(True)
+    start(service, "Scope", ":1.7")
+    service.capture.discard_pending.reset_mock()
+    service.set_enabled(True)
+    service.capture.discard_pending.assert_called_once()
+
+
 def test_project_only_does_not_admit_implicit_studio_clip_on_backend_loss(service):
     start(service, "Scope", ":1.7")
     service.capture.observing = False
     assert not service.admit("clipboard preview", False, False)
     assert service.history.entries == []
+
+
+def test_failing_to_open_the_project_document_keeps_recording(project_app):
+    bus = project_app.project_session.connection()
+    token = start(project_app, "Scope", ":1.8")
+    project_app.project_action(token, "open")
+    finished = bus.call.call_args.args[-1]
+    bus.call_finish.side_effect = GLib.Error("Could not present the document")
+    finished(bus, None)
+
+    assert project_app.active_project == token
+    assert project_app.observing
+    assert "Could not open" in project_app.status
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_append_failure_only_pauses_the_recording_that_sent_the_clip(project_app, restarted):
+    bus = project_app.project_session.connection()
+    token = start(project_app, "Scope", ":1.8")
+    project_app._captured("clip", False)
+    finished = bus.call.call_args.args[-1]
+    if restarted:
+        project_app.project_action(token, "toggle")
+        project_app.project_action(token, "toggle")
+    bus.call_finish.side_effect = GLib.Error("Could not append to the document")
+    finished(bus, None)
+
+    assert project_app.active_project == (token if restarted else None)
 
 
 @pytest.mark.parametrize("end_before_reply", [None, "close", "lock"])

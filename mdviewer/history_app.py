@@ -83,6 +83,7 @@ class HistoryApplication(Gtk.Application):
         self.project_session = ProjectSession(
             self.get_dbus_connection, self._project_changed, self.report, self._project_presented,
         )
+        self._mirroring_project = False
         self._published_projects = ()
 
     def do_startup(self) -> None:
@@ -198,7 +199,15 @@ class HistoryApplication(Gtk.Application):
         return "GNOME Wayland" if isinstance(self.capture, GnomeCapture) else "X11"
 
     def _refresh_capture(self) -> None:
-        wanted = self.active_project is not None or (self.preferences.enabled and not self.paused)
+        recording_project = self.active_project is not None
+        recording_history = self.preferences.enabled and not self.paused
+        wanted = recording_project or recording_history
+        mirror = recording_project and recording_history and self.preferences.mirror_project_clips
+        started_mirroring = mirror and not self._mirroring_project
+        self._mirroring_project = mirror
+        if started_mirroring and self.capture is not None:
+            # An offer queued under project-only capture must stay out of history.
+            self.capture.discard_pending()
         if isinstance(self.capture, GnomeCapture):
             self.capture_error = (
                 BRIDGE_UNAVAILABLE if wanted and not self.capture.available else ""
@@ -261,7 +270,7 @@ class HistoryApplication(Gtk.Application):
             return
         if self.active_project:
             self.project_session.append(text)
-            if not (self.preferences.mirror_project_clips and self.preferences.enabled and not self.paused):
+            if not self._mirroring_project:
                 self.current = None
                 self.report("")
                 return
@@ -430,11 +439,11 @@ class HistoryApplication(Gtk.Application):
             self.report("Could not save the project history preference.")
             return False
         self.preferences = preferences
-        self._notify()
+        self._refresh_capture()
         return True
 
     def clear(self) -> None:
-        if self.capture is not None and (not self.active_project or self.preferences.mirror_project_clips):
+        if self.capture is not None and (not self.active_project or self._mirroring_project):
             self.capture.discard_pending()
         self.history.clear()
         self._forget_current()

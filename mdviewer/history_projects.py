@@ -29,6 +29,7 @@ class ProjectSession:
         self.presented = presented
         self.items: dict[str, Project] = {}
         self.active: str | None = None
+        self._route_generation = 0
         # Studio processes can finish loading in a different order from launch.
         self._requested: str | None = None
 
@@ -88,6 +89,7 @@ class ProjectSession:
     def _select(self, token: str | None) -> None:
         self._requested = None
         self.active = token
+        self._route_generation += 1
         self.changed(True)
 
     def action(self, token: str, action: str, *, timestamp: int = 0) -> None:
@@ -128,16 +130,21 @@ class ProjectSession:
 
     def _send(self, token: str, method: str, text: str | None = None, *, timestamp: int = 0) -> None:
         project = self.items[token]
+        route_generation = self._route_generation
         # D-Bus delivers messages on this connection in order. Capture the
         # destination now so a delayed reply can never redirect a clip.
         def finished(bus, result):
             try:
                 bus.call_finish(result)
             except GLib.Error:
-                if token in self.items and method != "Detach":
-                    if self.active == token:
+                if token not in self.items:
+                    return
+                if method == "Append":
+                    if self.active == token and self._route_generation == route_generation:
                         self._select(None)
-                    self.report(f"Could not reach {project.title}. Open its document before resuming.")
+                    self.report(f"Could not append a clip to {project.title}.")
+                elif method == "Present":
+                    self.report(f"Could not open {project.title}.")
             else:
                 if method == "Present" and self.items.get(token) is project and project.owner:
                     self.presented(project.owner, timestamp)
