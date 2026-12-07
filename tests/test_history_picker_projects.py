@@ -1,0 +1,217 @@
+"""GTK clipboard project picker tests on a disposable display."""
+
+from __future__ import annotations
+
+import os
+from types import SimpleNamespace
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("MARKVEIL_TEST_X11") != "1",
+    reason="requires an isolated GTK display",
+)
+
+
+@pytest.fixture(scope="module")
+def picker_application():
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("Atk", "1.0")
+    from gi.repository import Gio, Gtk
+
+    from mdviewer.history import History, HistoryLimits
+    assert Gtk.init_check([])[0]
+
+    class Application(Gtk.Application):
+        # Keep the picker fixture from exporting menus on the history integration test's bus.
+        def do_dbus_register(self, _connection, _object_path):
+            return True
+
+        def do_dbus_unregister(self, _connection, _object_path):
+            pass
+
+        def reset(self):
+            self.history = History(HistoryLimits())
+            self.preferences = SimpleNamespace(enabled=False, mirror_project_clips=False)
+            self.projects = {}
+            self.active_project = None
+            self.capture = None
+            self.capture_error = ""
+            self.capture_available = True
+            self.paused = False
+            self.disable_pending = False
+            self.lock_known = True
+            self.locked = False
+            self.observing = False
+            self.status = ""
+            self.actions = []
+
+        def capture_current(self):
+            self.actions.append("capture")
+
+        def toggle_pause(self):
+            self.paused = not self.paused
+
+        def retry(self):
+            pass
+
+        def create_project(self, title):
+            self.projects[title] = SimpleNamespace(title=title, ready=False, owner=None)
+            return True
+
+        def project_action(self, token, action, *, timestamp=0):
+            self.actions.append((token, action, timestamp))
+
+        def set_project_mirroring(self, enabled):
+            self.preferences.mirror_project_clips = enabled
+            return True
+
+    app = Application(application_id="dev.abby.markveil.picker.test", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    assert app.register(None)
+    yield app, Gtk
+    app.connect("activate", lambda _app: None)
+    assert app.run([]) == 0
+
+
+@pytest.fixture
+def project_picker(tmp_path, monkeypatch, picker_application):
+    from mdviewer.history_picker import Picker
+
+    app, Gtk = picker_application
+    app.reset()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    picker = Picker(app)
+    picker.show_all()
+    picker.present()
+    picker.refresh()
+    picker.focus_search()
+    yield app, picker, Gtk
+    picker.destroy()
+
+
+def descendants(widget):
+    yield widget
+    if hasattr(widget, "get_children"):
+        for child in widget.get_children():
+            yield from descendants(child)
+
+
+def accessible(widget, name, widget_type=None):
+    return next((child for child in descendants(widget)
+                 if (widget_type is None or isinstance(child, widget_type))
+                 and child.get_accessible().get_name() == name), None)
+
+
+def test_add_project_requires_a_name_and_counts_pending_projects(project_picker):
+    from mdviewer.history_picker import Picker
+
+    app, picker, Gtk = project_picker
+    add = accessible(picker.get_titlebar(), "New clipboard project")
+    assert add is not None and add.get_sensitive()
+    assert not picker.project_list.get_visible()
+    assert picker.get_focus() is picker.search
+    add.clicked()
+    dialog = next(window for window in Gtk.Window.list_toplevels() if window.get_transient_for() is picker)
+    name = accessible(dialog, "Project name", Gtk.Entry)
+    assert dialog.get_focus() is name
+    confirm = dialog.get_widget_for_response(Gtk.ResponseType.OK)
+    assert not confirm.get_sensitive()
+    name.set_text("   ")
+    assert not confirm.get_sensitive()
+    name.set_text("  Research notes  ")
+    assert confirm.get_sensitive()
+    confirm.clicked()
+    assert list(app.projects) == ["Research notes"]
+    assert not picker.get_visible()
+
+    for number in range(3):
+        app.create_project(f"Project {number}")
+    picker = Picker(app)
+    picker.show_all()
+    picker.refresh()
+    picker.focus_search()
+    add = accessible(picker.get_titlebar(), "New clipboard project")
+    assert not add.get_sensitive()
+    assert len(picker.project_list.get_children()) == 5  # heading and four actual rows
+    assert picker.get_focus() is picker.search
+    assert picker.list_area.get_preferred_height()[0] >= 90
+    picker.destroy()
+
+
+def test_project_rows_expose_named_actions_and_preserve_keyboard_focus(project_picker, monkeypatch):
+    app, picker, Gtk = project_picker
+    monkeypatch.setattr(Gtk, "get_current_event_time", lambda: 1240)
+    app.create_project("Field notes")
+    project = app.projects["Field notes"]
+    picker.refresh()
+    assert picker.project_list.get_visible()
+    assert accessible(picker.project_list, "Starting…") is not None
+    assert not accessible(picker.project_list, "Open Field notes in Markveil").get_sensitive()
+    assert accessible(picker.project_list, "Close project Field notes").get_sensitive()
+
+    project.owner = ":1.10"
+    project.ready = True
+    picker.refresh()
+    toggle = accessible(picker.project_list, "Resume recording for Field notes")
+    assert toggle is not None
+    assert picker.project_list.child_focus(Gtk.DirectionType.TAB_FORWARD)
+    assert picker.get_focus() is toggle
+    toggle.clicked()
+    assert app.actions[-1] == ("Field notes", "toggle", 0)
+
+    app.active_project = "Field notes"
+    app.observing = True
+    picker.refresh()
+    assert accessible(picker.project_list, "Recording") is not None
+    assert accessible(picker.project_list, "Pause recording for Field notes") is toggle
+    assert toggle.get_style_context().has_class("recording-stop")
+    assert toggle.get_image().get_icon_name()[0] == "media-playback-stop-symbolic"
+    assert picker.get_focus() is toggle
+    app.active_project = None
+    picker.refresh()
+    assert not toggle.get_style_context().has_class("recording-stop")
+    assert toggle.get_image().get_icon_name()[0] == "media-playback-start-symbolic"
+    for name, action, timestamp in (
+        ("Open Field notes in Markveil", "open", 1240), ("Close project Field notes", "close", 0),
+    ):
+        accessible(picker.project_list, name).clicked()
+        assert app.actions[-1] == ("Field notes", action, timestamp)
+
+
+def test_project_controls_distinguish_temporary_recording_from_history(project_picker):
+    app, picker, _ = project_picker
+    assert picker.enable.get_child().get_text() == "Enable capture…"
+    assert picker.notice.get_text() == "Capture is off."
+    app.create_project("Field notes")
+    app.projects["Field notes"].owner = ":1.10"
+    app.projects["Field notes"].ready = True
+    app.active_project = "Field notes"
+    app.observing = True
+    picker.refresh()
+    assert picker.notice.get_text() == "Clipboard history capture is off."
+    assert picker.enable.get_child().get_text() == "Enable history capture…"
+    assert picker.capture.get_child().get_text() == "Capture current for project"
+    picker.capture.clicked()
+    assert app.actions[-1] == "capture"
+
+    app.preferences.enabled = True
+    app.paused = True
+    picker.refresh()
+    assert picker.notice.get_text() == "Clipboard history capture is paused."
+    assert picker.pause.get_child().get_text() == "Resume history capture"
+    assert accessible(picker.project_list, "Recording") is not None
+
+
+def test_mirroring_is_off_by_default_and_reflects_saved_preference(project_picker):
+    app, picker, _ = project_picker
+    checkbox = accessible(picker.menu, "Also save project clips to clipboard history")
+    assert checkbox is not None and not checkbox.get_active()
+    checkbox.set_active(True)
+    assert app.preferences.mirror_project_clips
+    app.preferences.mirror_project_clips = False
+    picker.refresh()
+    assert not checkbox.get_active()
+    assert not app.preferences.mirror_project_clips

@@ -14,9 +14,31 @@ from mdviewer.history import launch_command, load_preferences, payload_size, pic
 # The receiving process applies its own current byte limit again.
 IMPORT_BYTES = 7 * 1024 * 1024
 INTERFACE = "dev.abby.markveil.ClipboardHistory"
+DOCUMENT_PATH = "/dev/abby/markveil/ProjectDocument"
+DOCUMENT_INTERFACE = "dev.abby.markveil.ProjectDocument"
 IPC_XML = """
 <node>
   <interface name="dev.abby.markveil.ClipboardHistory">
+    <method name="AttachProject">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="filename" type="s" direction="out"/>
+    </method>
+    <method name="ReadyProject"><arg name="token" type="s" direction="in"/></method>
+    <method name="ReleaseProject"><arg name="token" type="s" direction="in"/></method>
+    <method name="GetProjects"><arg type="a(ssb)" direction="out"/></method>
+    <method name="ProjectAction">
+      <arg name="project" type="s" direction="in"/>
+      <arg name="action" type="s" direction="in"/>
+    </method>
+    <method name="OpenProject">
+      <arg name="project" type="s" direction="in"/>
+      <arg name="timestamp" type="u" direction="in"/>
+    </method>
+    <signal name="ProjectsChanged"/>
+    <signal name="ProjectPresented">
+      <arg name="studio_owner" type="s"/>
+      <arg name="timestamp" type="u"/>
+    </signal>
     <method name="Admit">
       <arg type="s" direction="in"/>
       <arg type="b" direction="in"/>

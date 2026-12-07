@@ -15,6 +15,7 @@ from unittest import mock
 import pytest
 
 from mdviewer import agent_cli, cli, clipboard, config, context_inspector, diff_engine, review_comments
+from mdviewer.session import SessionSnapshot, SessionStore, TabSnapshot
 
 
 # ---------------------------------------------------------------------------
@@ -34,6 +35,7 @@ class TestConfig:
         loaded = config.load_config()
         assert loaded.theme == "nordic"
         assert loaded.zoom_level == 1.4
+        assert loaded.vim_editing is False
 
     def test_atomic_save_and_load_roundtrip(self, monkeypatch, tmp_path):
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
@@ -52,6 +54,7 @@ class TestConfig:
             recent_files=["/a.md", "/b.md"],
             preferred_agent="claude",
             status_bar_visible=False,
+            vim_editing=True,
         )
         saved_path = config.save_config(cfg)
         assert saved_path.is_file()
@@ -74,6 +77,28 @@ class TestConfig:
             config.save_config(cfg, target, fsync=True)
             fsync_mock.assert_called_once()
 
+    def test_save_window_config_while_session_restore_is_locked(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+        snapshot = SessionSnapshot([TabSnapshot("Draft.md", text="draft", dirty=True)], 0)
+
+        store = SessionStore()
+        try:
+            store.save(snapshot)
+            assert store.restore() == [snapshot]
+            subprocess.run(
+                [
+                    sys.executable, "-c",
+                    "from mdviewer.config import AppConfig, save_window_config; "
+                    "save_window_config(AppConfig(vim_editing=True), AppConfig())",
+                ],
+                check=True,
+                timeout=3,
+            )
+            assert config.load_config().vim_editing
+        finally:
+            store.close()
+
     def test_load_corrupt_and_invalid_fields_fall_back_safely(self, tmp_path):
         cfg_file = tmp_path / "config.json"
         cfg_file.write_text("{not valid json", encoding="utf-8")
@@ -87,6 +112,7 @@ class TestConfig:
                     "window_width": 50,
                     "split_ratio": -5,
                     "vim_navigation": "yes",
+                    "vim_editing": "yes",
                     "recent_files": ["/x.md", 123, "/x.md", ""],
                     "extra_unknown": True,
                 }
@@ -99,6 +125,7 @@ class TestConfig:
         assert loaded.window_width == 400
         assert loaded.split_ratio == 0.15
         assert loaded.vim_navigation is True
+        assert loaded.vim_editing is False
         assert loaded.recent_files == ["/x.md"]
 
     def test_add_recent_file_dedup_and_limit(self, tmp_path):

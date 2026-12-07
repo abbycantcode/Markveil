@@ -8,3 +8,4 @@ Icon=markveil
 Terminal=false
 Categories=Utility;
 StartupNotify=true
+StartupWMClass=dev.abby.markveil.history

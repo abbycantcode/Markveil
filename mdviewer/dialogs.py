@@ -773,13 +773,25 @@ class PreferencesDialog(Gtk.Dialog):
         self._agent_combo.set_hexpand(True)
         grid.attach(self._agent_combo, 1, row, 1, 1)
 
-        # Vim navigation
+        # Preview Vim navigation
         row += 1
-        grid.attach(self._make_label("Vim navigation (j/k/d/u/gg/G)"), 0, row, 1, 1)
-        self._vim_switch = Gtk.Switch()
-        self._vim_switch.set_active(config.vim_navigation)
-        self._vim_switch.set_halign(Gtk.Align.END)
-        grid.attach(self._vim_switch, 1, row, 1, 1)
+        vim_navigation_label = self._make_label("Preview Vim navigation")
+        grid.attach(vim_navigation_label, 0, row, 1, 1)
+        self._vim_navigation_switch = Gtk.Switch()
+        self._vim_navigation_switch.set_active(config.vim_navigation)
+        self._vim_navigation_switch.set_halign(Gtk.Align.END)
+        self._vim_navigation_switch.get_accessible().set_name(vim_navigation_label.get_text())
+        grid.attach(self._vim_navigation_switch, 1, row, 1, 1)
+
+        # Vim editing
+        row += 1
+        vim_editing_label = self._make_label("Vim editing (Normal / Insert)")
+        grid.attach(vim_editing_label, 0, row, 1, 1)
+        self._vim_editing_switch = Gtk.Switch()
+        self._vim_editing_switch.set_active(config.vim_editing)
+        self._vim_editing_switch.set_halign(Gtk.Align.END)
+        self._vim_editing_switch.get_accessible().set_name(vim_editing_label.get_text())
+        grid.attach(self._vim_editing_switch, 1, row, 1, 1)
 
         # Remote images
         row += 1
@@ -847,7 +859,8 @@ class PreferencesDialog(Gtk.Dialog):
         return {
             "theme": self._theme_combo.get_active_id() or "auto",
             "preferred_agent": self._agent_combo.get_active_id() or "auto",
-            "vim_navigation": self._vim_switch.get_active(),
+            "vim_navigation": self._vim_navigation_switch.get_active(),
+            "vim_editing": self._vim_editing_switch.get_active(),
             "allow_remote_images": self._remote_img_switch.get_active(),
             "status_bar_visible": self._status_bar_switch.get_active(),
             "custom_css_path": self._css_path_entry.get_text().strip(),
@@ -885,6 +898,8 @@ class ShortcutsDialog(Gtk.Dialog):
                 ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom in / out / reset"),
                 ("Alt+Left / Alt+Right", "Back / forward link history"),
                 ("j / k / d / u / gg / G", "Vim scroll in Preview"),
+                ("i / Esc", "Enter Insert / Normal mode in the Vim editor"),
+                ("h / j / k / l", "Move the cursor in Vim Normal mode"),
                 ("[ / ]  and  /", "Prev / next heading & search"),
             ],
         ),

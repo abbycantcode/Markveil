@@ -12,11 +12,14 @@ from mdviewer.history import _atomic_write, set_autostart
 from mdviewer.history_shortcut import is_gnome
 
 UUID = "clipboard-history@markveil"
+EXTENSION_FILES = ("projectDock.js", "extension.js", "metadata.json")
 
 
-def install_gnome_clipboard() -> None:
-    if os.environ.get("XDG_SESSION_TYPE") != "wayland" or not is_gnome():
-        raise RuntimeError("Run this command from a GNOME Wayland session.")
+def install_gnome_clipboard(*, projects_only: bool = False) -> None:
+    session_types = ("wayland", "x11") if projects_only else ("wayland",)
+    if os.environ.get("XDG_SESSION_TYPE") not in session_types or not is_gnome():
+        session = "GNOME Wayland or X11" if projects_only else "GNOME Wayland"
+        raise RuntimeError(f"Run this command from a {session} session.")
     source = Gio.SettingsSchemaSource.get_default()
     schema = source.lookup("org.gnome.shell", True) if source else None
     if schema is None:
@@ -37,7 +40,7 @@ def install_gnome_clipboard() -> None:
     )
     version = reply.unpack()[0].split(".", 1)[0]
     root = Path(__file__).resolve().parents[1] / "extensions" / UUID
-    files = {name: (root / name).read_text(encoding="utf-8") for name in ("metadata.json", "extension.js")}
+    files = {name: (root / name).read_text(encoding="utf-8") for name in EXTENSION_FILES}
     if version not in json.loads(files["metadata.json"])["shell-version"]:
         raise RuntimeError(f"The Markveil extension has been verified on GNOME 46. This session uses GNOME {version}.")
 
@@ -60,7 +63,8 @@ def install_gnome_clipboard() -> None:
         shell.revert()
         raise RuntimeError("Could not enable the Markveil extension in GNOME.")
     try:
-        set_autostart(True)
+        if not projects_only:
+            set_autostart(True)
     except OSError:
         shell.revert()
         raise

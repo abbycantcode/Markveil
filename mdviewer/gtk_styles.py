@@ -1075,6 +1075,37 @@ window.clipboard-picker .clipboard-copy-hint {{
     color: {t.text};
     font-weight: 500;
 }}
+window.clipboard-picker .clipboard-project-row button {{
+    min-width: 26px;
+    min-height: 24px;
+    padding: 0 2px;
+}}
+window.clipboard-picker .clipboard-project-row .project-recording {{
+    color: {t.text};
+    font-weight: 600;
+}}
+window.clipboard-picker .clipboard-project-row button.recording-stop {{
+    background-image: none;
+    background-color: #c22137;
+    border-color: #a81c30;
+    color: white;
+}}
+window.clipboard-picker .clipboard-project-row button.recording-stop:hover {{
+    background-color: #a81c30;
+}}
+window.clipboard-picker .clipboard-project-row button.recording-stop image {{
+    color: white;
+}}
+window.clipboard-picker headerbar.main-headerbar .new-clipboard-project:disabled image {{
+    opacity: 0.4;
+}}
+popover.markveil-popover.clipboard-actions checkbutton check {{
+    min-width: 14px;
+    min-height: 14px;
+    margin-right: 9px;
+    padding: 0;
+    border-radius: 3px;
+}}
 
 window.markveil-window button:focus,
 window.markveil-window row:focus,

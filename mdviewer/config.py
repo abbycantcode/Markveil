@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import tempfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ class AppConfig:
     recent_files: list[str] = field(default_factory=list)
     preferred_agent: str = "auto"
     status_bar_visible: bool = True
+    vim_editing: bool = False
 
 
 def get_config_dir() -> Path:
@@ -122,6 +124,7 @@ def _config_from_dict(raw: dict[str, Any]) -> AppConfig:
         recent_files=_normalize_recent_files(raw.get("recent_files")),
         preferred_agent=preferred_agent,
         status_bar_visible=_coerce_bool(raw.get("status_bar_visible"), defaults.status_bar_visible),
+        vim_editing=_coerce_bool(raw.get("vim_editing"), defaults.vim_editing),
     )
 
 
@@ -183,6 +186,26 @@ def save_config(
                 pass
         raise
     return target
+
+
+def save_window_config(current: AppConfig, previous: AppConfig) -> None:
+    """Save this window's changes without overwriting preferences from other windows."""
+    target = get_config_path()
+    changes = {
+        item.name: getattr(current, item.name)
+        for item in fields(current)
+        if getattr(current, item.name) != getattr(previous, item.name)
+    }
+    if not changes and target.is_file():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the lock separate from both the replaced config and the session lock.
+    lock = os.open(target.with_name(".config.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        save_config(replace(load_config(), **changes), target)
+    finally:
+        os.close(lock)
 
 
 def add_recent_file(cfg: AppConfig, path: str, max_items: int = MAX_RECENT_FILES) -> list[str]:

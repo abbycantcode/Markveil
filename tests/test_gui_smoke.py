@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Callable
+from uuid import uuid4
 
 import pytest
 
@@ -24,7 +25,7 @@ try:
             continue
     else:
         gi.require_version("GtkSource", "3.0")
-    from gi.repository import Gdk, GLib, Gtk
+    from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
 
     _GTK_AVAILABLE = bool(Gtk.init_check([])[0])
 except Exception:  # pragma: no cover
@@ -1240,3 +1241,438 @@ def test_history_draft_stays_out_of_hot_exit(tmp_path, monkeypatch):
     assert session.is_file()
     assert marker.encode() not in session.read_bytes()
     assert b"ordinary recoverable draft" in session.read_bytes()
+
+
+_PROJECT_TOKEN = "4acf0aed0b69fbf5966b7fe7c5b302fa"
+_DOCUMENT_PATH = "/dev/abby/markveil/ProjectDocument"
+_DOCUMENT_INTERFACE = "dev.abby.markveil.ProjectDocument"
+
+
+def _wait_for(condition, description: str) -> None:
+    deadline = time.monotonic() + 4
+    while not condition() and time.monotonic() < deadline:
+        _pump_events(0.02)
+    assert condition(), description
+
+
+@pytest.fixture
+def project_service(tmp_path, monkeypatch, request):
+    from mdviewer import history
+    from mdviewer.history_ipc import INTERFACE, object_path
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    name = f"dev.abby.markveil.HistoryTest.p{uuid4().hex}"
+    monkeypatch.setattr(history, "picker_id", lambda: name)
+    try:
+        address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
+        flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+                 | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
+        history_bus = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+        other_bus = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+    except GLib.Error as exc:
+        pytest.skip(f"Session D-Bus unavailable: {exc}")
+
+    xml = f"""
+    <node>
+      <interface name="{INTERFACE}">
+        <method name="AttachProject">
+          <arg type="s" direction="in"/><arg type="s" direction="out"/>
+        </method>
+        <method name="ReadyProject"><arg type="s" direction="in"/></method>
+        <method name="ReleaseProject"><arg type="s" direction="in"/></method>
+      </interface>
+    </node>
+    """
+    node = Gio.DBusNodeInfo.new_for_xml(xml)
+    calls = []
+    acquired = []
+
+    def project_method(_bus, sender, _path, _interface, method, args, invocation):
+        calls.append((method, sender, args.unpack()))
+        if method == "AttachProject":
+            if getattr(request, "param", None) == "detach before attach reply":
+                def detached(error):
+                    calls.append(("Detach", sender, (error,)))
+                    invocation.return_value(GLib.Variant("(s)", ("Example.md",)))
+
+                _request_project(history_bus, sender, "Detach", None, detached)
+                return
+            invocation.return_value(GLib.Variant("(s)", ("Example.md",)))
+        else:
+            invocation.return_value(GLib.Variant("()", ()))
+
+    registration = history_bus.register_object(object_path(name), node.interfaces[0], project_method)
+    owner = Gio.bus_own_name_on_connection(
+        history_bus, name, Gio.BusNameOwnerFlags.NONE,
+        lambda *_args: acquired.append(True), None,
+    )
+    _wait_for(lambda: acquired, "test history service did not take its D-Bus name")
+    try:
+        yield history_bus, other_bus, calls
+    finally:
+        Gio.bus_unown_name(owner)
+        history_bus.unregister_object(registration)
+        if not history_bus.is_closed():
+            history_bus.close_sync(None)
+        other_bus.close_sync(None)
+
+
+def _request_project(bus, sender, method, text, on_result):
+    def finish(connection, result):
+        try:
+            connection.call_finish(result)
+        except GLib.Error as exc:
+            on_result(Gio.DBusError.get_remote_error(exc))
+        else:
+            on_result(None)
+
+    bus.call(
+        sender, _DOCUMENT_PATH, _DOCUMENT_INTERFACE, method,
+        GLib.Variant("(s)", (text,)) if text is not None else None,
+        GLib.VariantType.new("()"), Gio.DBusCallFlags.NO_AUTO_START, 1200, None, finish,
+    )
+
+
+def _call_project(bus, sender, method="Append", text=None):
+    completed = []
+    _request_project(bus, sender, method, text, completed.append)
+    _wait_for(lambda: completed, f"{method} had no D-Bus result")
+    return completed[0]
+
+
+def test_project_append_preserves_the_tab_through_edits_saving_and_recovery(
+    project_service, tmp_path,
+):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.session import SessionStore
+
+    history_bus, other_bus, calls = project_service
+    studio = MarkdownViewerApp(LaunchOptions(files=[], clipboard_project=_PROJECT_TOKEN))
+    studio.config.allow_remote_images = True
+    first = "*.foo.example\n*.bar.example\nhttps://*.api.example/\n\n"
+    second = "\n![fixture](https://example.invalid/project.png)\r\n"
+
+    def verify(app):
+        _wait_for(lambda: len(calls) >= 2, "Studio did not attach and become ready")
+        assert [(method, args) for method, _sender, args in calls] == [
+            ("AttachProject", (_PROJECT_TOKEN,)), ("ReadyProject", (_PROJECT_TOKEN,)),
+        ]
+        _, sender, _ = calls[-1]
+        tab = app.get_active_tab()
+        assert tab.display_name == "Example.md"
+        assert tab.view_mode == "preview" and not tab.readonly and not tab.clipboard_mode
+        assert _call_project(other_bus, sender, text="unrelated bus peer") == (
+            "org.freedesktop.DBus.Error.AccessDenied"
+        )
+        assert not tab.get_text()
+        preview = []
+
+        def read_preview(_view, event):
+            if event == WebKit2.LoadEvent.FINISHED:
+                tab._eval_js(
+                    "document.querySelector('.markdown-container').innerText",
+                    callback=preview.append,
+                )
+
+        load_handler = tab.webview.connect("load-changed", read_preview)
+        assert _call_project(history_bus, sender, text=first) is None
+        assert tab.get_text() == first
+        _wait_for(
+            lambda: any(value and "*.foo.example" in value for value in preview),
+            "could not read the rendered scope list",
+        )
+        tab.webview.disconnect(load_handler)
+        assert preview[-1].splitlines()[:3] == [
+            "*.foo.example", "*.bar.example", "https://*.api.example/",
+        ]
+
+        target = tmp_path / "Renamed.md"
+        assert tab.save(str(target))
+        assert target.read_bytes() == first.encode()
+        tab.set_view_mode("edit")
+        tab.source_buffer.insert(tab.source_buffer.get_end_iter(), "local edit")
+        app.action_new_tab()
+        other_tab = app.get_active_tab()
+        focus = app.window.get_focus()
+        assert _call_project(history_bus, sender, text=second) is None
+        assert tab.get_text() == first + "local edit" + second
+        assert app.get_active_tab() is other_tab
+        assert app.window.get_focus() is focus
+        assert tab.dirty
+        tab.source_buffer.undo()
+        assert tab.get_text() == first + "local edit"
+        tab.source_buffer.redo()
+        expected = first + "local edit" + second
+        assert tab.get_text() == expected
+        assert _call_project(history_bus, sender, text="trailing fixture") is None
+        assert tab.get_text() == expected + "trailing fixture"
+        tab.source_buffer.undo()
+        assert tab.get_text() == expected
+        tab.set_view_mode("preview")
+        assert tab.last_render_result.blocked_remote_images == 1
+        tab._remote_img_infobar.response(1)
+        assert not tab.allow_remote_images
+        assert _call_project(history_bus, sender, method="Present") is None
+        assert app.get_active_tab() is tab
+        app.window.close()
+        _wait_for(lambda: len(calls) == 3, "Studio did not release the project on exit")
+        assert calls[-1] == ("ReleaseProject", sender, (_PROJECT_TOKEN,))
+
+    _run_app_scenario(studio, verify)
+    store = SessionStore()
+    try:
+        (snapshot,) = store.restore()
+    finally:
+        store.close()
+    restored = snapshot.tabs[0]
+    assert restored.display_name == "Renamed.md"
+    assert restored.text == first + "local edit" + second
+    assert restored.dirty
+    session = tmp_path / "state" / "markveil" / "sessions.sqlite3"
+    assert _PROJECT_TOKEN.encode() not in session.read_bytes()
+
+
+def test_saved_project_preserves_line_endings_through_restore_reload_and_watch(
+    project_service, tmp_path,
+):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    history_bus, _other_bus, calls = project_service
+    target = tmp_path / "Mixed line endings.md"
+    original = "café\r\nsecond line\rthird line\nlast line\r\n"
+
+    studio = MarkdownViewerApp(LaunchOptions(files=[], clipboard_project=_PROJECT_TOKEN))
+
+    def save_project(app):
+        _wait_for(lambda: len(calls) >= 2, "Studio did not start the project")
+        assert _call_project(history_bus, calls[-1][1], text=original) is None
+        tab = app.get_active_tab()
+        assert tab.save(str(target))
+        assert target.read_bytes() == original.encode()
+        app.window.close()
+        _wait_for(lambda: len(calls) == 3, "Studio did not release the saved project")
+
+    _run_app_scenario(studio, save_project)
+
+    def verify_restored_project(app):
+        tab = app.get_active_tab()
+        assert tab is not None
+        assert tab.clipboard_project and not tab.dirty
+        assert tab.get_text() == original
+
+        reloaded = original + "manual edit\r\n"
+        target.write_bytes(reloaded.encode())
+        app.action_reload()
+        assert tab.get_text() == reloaded
+
+        tab.set_watch_enabled(True)
+        watched = reloaded + "watched edit\r"
+        target.write_bytes(watched.encode())
+        _wait_for(
+            lambda: tab.get_text().splitlines() == watched.splitlines(),
+            "Watch did not load the project document change",
+        )
+        assert tab.get_text() == watched
+        assert tab.save()
+        assert target.read_bytes() == watched.encode()
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[])), verify_restored_project)
+
+
+@pytest.mark.parametrize("reason", ["navigation", "close", "detach", "owner loss"])
+def test_project_route_is_removed_when_the_binding_ends(project_service, tmp_path, reason):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    history_bus, other_bus, calls = project_service
+    studio = MarkdownViewerApp(LaunchOptions(files=[], clipboard_project=_PROJECT_TOKEN))
+
+    def verify(app):
+        _wait_for(lambda: len(calls) >= 2, "Studio did not attach and become ready")
+        _, sender, _ = calls[-1]
+        tab = app.get_active_tab()
+        assert _call_project(history_bus, sender, text="fixture clip") is None
+        if reason == "navigation":
+            other = tmp_path / "other.md"
+            other.write_text("unrelated document", encoding="utf-8")
+            assert tab.navigate_to_file(str(other), force=True)
+            assert tab.get_text() == "unrelated document"
+        elif reason == "close":
+            assert app.close_tab(tab, force=True)
+        elif reason == "detach":
+            assert _call_project(history_bus, sender, method="Detach") is None
+            assert tab.get_text() == "fixture clip" and tab.dirty
+        else:
+            history_bus.close_sync(None)
+            _pump_events(0.06)
+            assert tab.get_text() == "fixture clip" and tab.dirty
+
+        assert _call_project(other_bus, sender, text="late clip") == (
+            "org.freedesktop.DBus.Error.UnknownMethod"
+        )
+        release = [(method, args) for method, _sender, args in calls[2:]]
+        assert release == (
+            [("ReleaseProject", (_PROJECT_TOKEN,))] if reason in {"navigation", "close"} else []
+        )
+
+    _run_app_scenario(studio, verify)
+
+
+@pytest.mark.parametrize("project_service", ["detach before attach reply"], indirect=True)
+def test_project_cancelled_during_attach_does_not_open_a_stale_tab(project_service):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    _history_bus, _other_bus, calls = project_service
+    studio = MarkdownViewerApp(LaunchOptions(files=[], clipboard_project=_PROJECT_TOKEN))
+
+    def verify(app):
+        _wait_for(lambda: len(calls) >= 2, "test history service did not ask Studio to detach")
+        _pump_events(0.06)
+        assert [(method, args) for method, _sender, args in calls] == [
+            ("AttachProject", (_PROJECT_TOKEN,)), ("Detach", (None,)),
+        ]
+        assert not app.get_all_tabs()
+
+    _run_app_scenario(studio, verify)
+
+
+def test_project_saves_fifty_copies_as_fifty_lines(project_service, tmp_path):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    history_bus, _other_bus, calls = project_service
+    studio = MarkdownViewerApp(LaunchOptions(files=[], clipboard_project=_PROJECT_TOKEN))
+    clips = [f"*.fixture-{index % 11}.example" for index in range(50)]
+    expected = "\n".join(clips)
+
+    def verify(app):
+        _wait_for(lambda: len(calls) >= 2, "Studio did not start the project")
+        _, sender, _ = calls[-1]
+        tab = app.get_active_tab()
+        tab.set_view_mode("edit")
+        for clip in clips:
+            assert _call_project(history_bus, sender, text=clip) is None
+        assert tab.get_text() == expected
+        tab.source_buffer.undo()
+        assert tab.get_text() == "\n".join(clips[:-1])
+        tab.source_buffer.redo()
+        target = tmp_path / "Scope.md"
+        assert tab.save(str(target))
+        assert target.read_bytes() == expected.encode()
+
+    _run_app_scenario(studio, verify)
+
+
+def test_vim_editing_preference_applies_to_open_and_new_editors(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.dialogs import PreferencesDialog
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    app = MarkdownViewerApp(LaunchOptions(files=[]))
+    app.config.vim_navigation = False
+
+    def verify(a):
+        tab = a.open_text_tab(text="alpha beta", mode="edit")
+        assert tab.source_view.get_editable()
+        assert "NORMAL" not in a._cursor_lbl.get_text()
+
+        def toggle_editor_preference(dialog):
+            switch = dialog._vim_editing_switch
+            switch.set_active(not switch.get_active())
+            return Gtk.ResponseType.ACCEPT
+
+        monkeypatch.setattr(PreferencesDialog, "run", toggle_editor_preference)
+        a.action_preferences()
+        assert a.config.vim_editing and not a.config.vim_navigation
+        assert a._cursor_lbl.get_text().startswith("NORMAL")
+        assert not tab.dirty
+
+        key = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+        key.keyval = Gdk.KEY_i
+        key.state = Gdk.ModifierType(0)
+        assert tab.source_view.emit("key-press-event", key)
+        assert a._cursor_lbl.get_text().startswith("INSERT")
+        tab.set_view_mode("preview")
+        assert not a._cursor_lbl.get_visible()
+        tab.set_view_mode("split")
+        assert a._cursor_lbl.get_text().startswith("NORMAL")
+
+        other = a.open_text_tab(text="another", mode="edit")
+        assert other.vim_editor.mode == "normal"
+        reader = a.open_text_tab(text="read only", readonly=True)
+        assert reader.vim_editor.mode is None and not reader.source_view.get_editable()
+        a.action_preferences()
+        assert not a.config.vim_editing and not a.config.vim_navigation
+        assert tab.vim_editor.mode is None and tab.source_view.get_editable()
+        assert other.source_view.get_editable() and not reader.source_view.get_editable()
+
+    _run_app_scenario(app, verify)
+
+
+def test_clip_arriving_during_vim_insert_has_its_own_undo_step(project_service):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    history_bus, _other_bus, calls = project_service
+    app = MarkdownViewerApp(LaunchOptions(files=[], clipboard_project=_PROJECT_TOKEN))
+    app.config.vim_editing = True
+
+    def verify(studio):
+        _wait_for(lambda: len(calls) >= 2, "Studio did not start the project")
+        _, sender, _ = calls[-1]
+        tab = studio.get_active_tab()
+        tab.set_view_mode("edit")
+        view = tab.source_view
+        _wait_for(view.get_mapped, "Project source view did not open")
+
+        def press(name):
+            event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+            event.window = Gtk.Widget.get_window(view)
+            event.send_event = True
+            event.keyval = Gdk.keyval_from_name(name)
+            event.state = Gdk.ModifierType(0)
+            event.set_device(view.get_display().get_default_seat().get_keyboard())
+            view.event(event)
+
+        press("i")
+        press("a")
+        assert _call_project(history_bus, sender, text="captured") is None
+        assert tab.vim_editor.mode == "insert"
+        press("b")
+        press("Escape")
+        assert tab.get_text() == "ab\ncaptured"
+        press("u")
+        assert tab.get_text() == "a\ncaptured"
+        press("u")
+        assert tab.get_text() == "a"
+        press("u")
+        assert tab.get_text() == ""
+
+    _run_app_scenario(app, verify)
+
+
+def test_project_window_save_preserves_other_windows_preferences(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.config import load_config
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    studio = MarkdownViewerApp()
+    project = MarkdownViewerApp(LaunchOptions(files=[], clipboard_project=_PROJECT_TOKEN))
+
+    studio.config.vim_editing = True
+    studio._save_config_safe()
+    project.config.window_width = 1500
+    project._save_config_safe()
+    assert load_config().vim_editing is True
+    assert load_config().window_width == 1500
+
+    studio.config.vim_editing = False
+    studio._save_config_safe()
+    assert load_config().vim_editing is False
+    assert load_config().window_width == 1500

@@ -723,6 +723,13 @@ class BareUrlExtension(Extension):
         )
 
 
+class _DomainWildcardInlineProcessor(InlineProcessor):
+    """Preserve the leading asterisk in *.domain during emphasis parsing."""
+
+    def handleMatch(self, m: re.Match[str], data: str):
+        return m.group(), m.start(), m.end()
+
+
 # ---------------------------------------------------------------------------
 # Code-first preprocessing (fences -> inline code -> math)
 # ---------------------------------------------------------------------------
@@ -1741,15 +1748,16 @@ _MD_THREAD_LOCAL = threading.local()
 def _get_markdown_converter(
     pygments_style: str,
     hard_breaks: bool,
+    literal_domain_wildcards: bool = False,
 ) -> tuple[markdown.Markdown, TaskListExtension]:
-    cache: dict[tuple[str, bool], tuple[markdown.Markdown, TaskListExtension]] | None = getattr(
+    cache: dict[tuple[str, bool, bool], tuple[markdown.Markdown, TaskListExtension]] | None = getattr(
         _MD_THREAD_LOCAL, "converters", None
     )
     if cache is None:
         cache = {}
         _MD_THREAD_LOCAL.converters = cache
 
-    key = (pygments_style, hard_breaks)
+    key = (pygments_style, hard_breaks, literal_domain_wildcards)
     cached = cache.get(key)
     if cached is not None:
         return cached
@@ -1783,6 +1791,12 @@ def _get_markdown_converter(
         extensions=extensions,
         extension_configs=extension_configs,
     )
+    if literal_domain_wildcards:
+        md.inlinePatterns.register(
+            _DomainWildcardInlineProcessor(r"(?<![\w*])\*(?=\.[\w-])", md),
+            "literal_domain_wildcard",
+            74,
+        )
     cached = (md, task_ext)
     cache[key] = cached
     return cached
@@ -1838,6 +1852,7 @@ def render_document(
     dark: bool | None = None,
     allow_remote_images: bool = False,
     hard_breaks: bool = False,
+    literal_domain_wildcards: bool = False,
     custom_css: str = "",
     changed_lines: set[int] | None = None,
     body_html_override: str | None = None,
@@ -1885,7 +1900,7 @@ def render_document(
             pygments_style=pygments_style,
         )
 
-        md, task_ext = _get_markdown_converter(pygments_style, hard_breaks)
+        md, task_ext = _get_markdown_converter(pygments_style, hard_breaks, literal_domain_wildcards)
         task_ext.set_source_lines(task_source_lines)
         try:
             md.reset()
