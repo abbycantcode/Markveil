@@ -8,6 +8,7 @@ import re
 import time
 
 import markdown
+import pytest
 
 import mdviewer
 from mdviewer import client_js, diff_engine, themes
@@ -157,6 +158,25 @@ def test_code_first_preprocessing_4_backticks_and_math() -> None:
     assert "<code>$not_math$</code>" in res.html
     assert "$5 and $10" in res.html
     assert "<em>emphasis</em>" in res.html
+
+
+@pytest.mark.parametrize(
+    ("source", "math", "diagram"),
+    [
+        ("# Notes\n\nOrdinary prose.", False, False),
+        ("Inline $x^2$.", True, False),
+        ("<p>Cost function: &#36;x&#36;</p>", True, False),
+        ("```mermaid\ngraph LR; A-->B\n```", False, True),
+        ('<div class="custom mermaid">graph LR; A-->B</div>\n\n$x$', True, True),
+    ],
+)
+def test_preview_only_includes_required_vendor_assets(source, math, diagram) -> None:
+    page = render_document(source).html
+    head = page.split("</head>", 1)[0]
+    assert ("katex.min.js" in head) == math
+    assert ("auto-render.min.js" in head) == math
+    assert ("katex.min.css" in head) == math
+    assert ("mermaid.min.js" in head) == diagram
 
 
 def test_sanitization_before_trusted_container_restoration_and_csp_nonce() -> None:
@@ -629,6 +649,21 @@ def test_duplicate_headings_fast_slugs_match_toc_parity() -> None:
     assert 'id="topic_1"' in res.html
     assert 'id="topic_2"' in res.html
     assert 'id="topic_499"' in res.html
+
+
+def test_literal_text_shortcut_preserves_inline_and_task_rules(monkeypatch):
+    from mdviewer.markdown_engine import _PlainInlineText
+
+    examples = [
+        "## Title: café!\n\nPlain text.\n\n- [ ] Simple\n- [x] Done",
+        "- [x] [x]\n- [ ] (dest)\n\n[x]: https://example.org",
+        "An https://example.org link, &amp; more.  \nAnother line.",
+        "Escaped \\*literal\\*, *em*, _em_, ~~old~~, `code`, <b>text</b>, [link](foo).",
+        "Footnote[^1].\n\n[^1]: Contains **emphasis**.",
+    ]
+    optimized = [render_document(text).body_markup for text in examples]
+    monkeypatch.setattr(_PlainInlineText, "run", lambda self, root: None)
+    assert optimized == [render_document(text).body_markup for text in examples]
 
 
 def test_performance_budgets_50kb_render_code_and_diff() -> None:

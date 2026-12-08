@@ -49,6 +49,7 @@ from mdviewer.gtk_styles import (  # noqa: E402
 )
 from mdviewer.markdown_engine import (  # noqa: E402
     HeadingItem,
+    MERMAID_JS_PATH,
     RenderResult,
     detect_file_kind,
     is_supported_local_file,
@@ -61,6 +62,7 @@ from mdviewer.review_comments import (  # noqa: E402
     find_sidecar_review_path,
 )
 from mdviewer.vim_editor import VimEditor  # noqa: E402
+from mdviewer.preview_edits import ParagraphPreview  # noqa: E402
 
 _MAX_REVISIONS = 25
 _WATCH_DEBOUNCE_MS = 150
@@ -186,7 +188,12 @@ class DocumentTab(Gtk.Box):
         # Document metadata & analysis
         self.headings: list[HeadingItem] = []
         self.last_render_result: RenderResult | None = None
-        self.context_report: DocumentContextReport | None = None
+        self._loaded_preview_settings: tuple | None = None
+        self._paragraph_preview: ParagraphPreview | None = None
+        self._page_settings: tuple | None = None
+        self._context_report: DocumentContextReport | None = None
+        self._context_source: str | None = None
+        self.reading_words = 0
         self.review_session: ReviewSession = ReviewSession()
         self.active_heading_slug: str = ""
         self.scroll_ratio: float = 0.0
@@ -225,6 +232,7 @@ class DocumentTab(Gtk.Box):
         self._suppress_buffer_changed: bool = False
         self._suppress_scroll_sync: bool = False
         self._preview_update_id: int = 0
+        self._full_preview_delay_ms = _SPLIT_DEBOUNCE_MS
         self._expected_base_uri: str = "about:blank"
         self._replace_mode: bool = False
         self._pending_split_ratio: bool = False
@@ -271,7 +279,7 @@ class DocumentTab(Gtk.Box):
         if restored is not None and restored.dirty:
             self.dirty = True
             self.source_buffer.set_modified(True)
-        self._configure_source_language()
+        self._source_language_pending = True
         self._refresh_agentic_meta()
         if restored is not None and restored.comments is not None:
             self.review_session = ReviewSession(
@@ -606,6 +614,9 @@ class DocumentTab(Gtk.Box):
         self.webview.connect("decide-policy", self._on_decide_policy)
         self.webview.connect("context-menu", self._on_webview_context_menu)
         self.webview.connect("load-changed", self._on_preview_load_changed)
+        # Start this tab's WebKit process while Python prepares its first page.
+        if not (self.clipboard_mode and self.view_mode == "edit"):
+            self._eval_js("void 0")
 
         self._find_controller = self.webview.get_find_controller()
         self._find_controller.connect("counted-matches", self._on_webkit_counted_matches)
@@ -778,6 +789,9 @@ class DocumentTab(Gtk.Box):
             return ""
 
     def _configure_source_language(self) -> None:
+        if self.view_mode == "preview":
+            self._source_language_pending = True
+            return
         lm = GtkSource.LanguageManager.get_default()
         lang = None
         if self.current_file:
@@ -785,6 +799,7 @@ class DocumentTab(Gtk.Box):
         if lang is None:
             lang = lm.get_language("markdown")
         self.source_buffer.set_language(lang)
+        self._source_language_pending = False
 
     def _record_revision(self, text: str) -> None:
         if self.revisions and self.revisions[-1][1] == text:
@@ -878,6 +893,24 @@ class DocumentTab(Gtk.Box):
                 return uri if uri.endswith("/") else uri + "/"
         return "about:blank"
 
+    def _preview_settings(self) -> tuple:
+        return (
+            self.current_file, self.theme_id, self.allow_remote_images, self.clipboard_project,
+            self.custom_css, self.vim_enabled,
+        )
+
+    def get_context_report(self) -> DocumentContextReport | None:
+        if self._context_source is not None and self._context_report is None:
+            self._context_report = analyze_document(self._context_source, file_path=self.current_file)
+        return self._context_report
+
+    context_report = property(get_context_report)
+
+    def _set_context_source(self, text: str) -> None:
+        self._context_source = text
+        self._context_report = None
+        self.reading_words = len(text.split())
+
     def render_preview(
         self,
         *,
@@ -885,28 +918,29 @@ class DocumentTab(Gtk.Box):
         initial_scroll_ratio: float | None = None,
         initial_section: str | None = None,
         follow_changed: bool = False,
+        local_edit: bool = False,
     ) -> None:
         if self._cleaned_up or (self.clipboard_mode and self.view_mode == "edit"):
             return
+        if self._preview_update_id:
+            GLib.source_remove(self._preview_update_id)
+            self._preview_update_id = 0
+        if local_edit and self._update_paragraph_preview():
+            return
+        started = time.perf_counter()
         text = self.get_text()
         ratio = self.scroll_ratio if initial_scroll_ratio is None else initial_scroll_ratio
-        report = analyze_document(text, file_path=self.current_file)
-        self.context_report = report
-
+        self._set_context_source(text)
         base_meta = self._base_agentic_meta
-        if base_meta is None and report.agentic_artifact is not None:
-            base_meta = report.agentic_artifact.to_banner_dict(
-                token_estimate=report.est_tokens
-            )
-            self._base_agentic_meta = dict(base_meta)
-
         if base_meta is not None:
+            report = self.get_context_report()
             self._agentic_meta = sync_live_metadata(
                 base_meta, text, report.est_tokens
             )
         else:
             self._agentic_meta = None
 
+        previous = self.last_render_result
         result = render_document(
             text,
             file_path=self.current_file,
@@ -942,8 +976,62 @@ class DocumentTab(Gtk.Box):
 
         base = self._base_uri()
         self._expected_base_uri = base
-        self.webview.load_html(result.html, base)
+        reuse_page = (
+            local_edit and previous is not None and self._page_settings == self._preview_settings()
+            and previous.vendor_assets == result.vendor_assets and MERMAID_JS_PATH not in result.vendor_assets
+            and not self.webview.is_loading()
+        )
+        # Watch markers last until the next ordinary preview.
+        self._loaded_preview_settings = None if changed_lines else self._preview_settings()
+        self._page_settings = self._loaded_preview_settings
+        self._paragraph_preview = None
+        if not changed_lines and not self._agentic_meta:
+            self._paragraph_preview = ParagraphPreview.from_render(text, result)
+        if reuse_page:
+            self._apply_preview_edit("replaceBody", [previous.nonce, result.nonce, result.body_markup, ratio])
+        else:
+            self.webview.load_html(result.html, base)
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        self._full_preview_delay_ms = max(16, min(_SPLIT_DEBOUNCE_MS, round(elapsed_ms)))
         self._notify_state_changed()
+
+    def _update_paragraph_preview(self) -> bool:
+        preview = self._paragraph_preview
+        previous = self.last_render_result
+        if (preview is None or previous is None or self.diff_active or self.webview.is_loading()
+                or self._page_settings != self._preview_settings()):
+            return False
+        source = self.get_text()
+        revision = preview.revision
+        size = len(preview.fragments)
+        edit = preview.update(source, previous, theme=self.theme_id, hard_breaks=self.clipboard_project)
+        if edit is None:
+            return False
+        self._set_context_source(source)
+        self.last_render_result = edit.result
+        self.headings = edit.result.headings
+        self.render_count += 1
+        self._loaded_preview_settings = self._page_settings
+
+        args = [previous.nonce, edit.result.nonce, revision, size,
+                edit.start, edit.removed, "\n".join(edit.fragments)]
+        self._apply_preview_edit("editParagraphs", args)
+        self._notify_state_changed()
+        return True
+
+    def _apply_preview_edit(self, method: str, args: list) -> None:
+        nonce = self.last_render_result.nonce
+
+        def applied(value: str | None) -> None:
+            if self._cleaned_up or self.diff_active or self.last_render_result.nonce != nonce:
+                return
+            if value != "true":
+                # A navigation or failed edit invalidates every dependent edit.
+                self.render_preview(initial_scroll_ratio=self.scroll_ratio)
+            elif self.is_search_open() and self.view_mode == "preview":
+                self._run_search_query()
+
+        self._eval_js(f"window.__mdv?.{method}(...{json.dumps(args)})", applied)
 
     def apply_theme(self, theme_id: str, *, rerender: bool = True) -> None:
         self.theme_id = theme_id
@@ -1030,8 +1118,12 @@ class DocumentTab(Gtk.Box):
             self._preview_scrolled.show()
             return
 
+        if mode != "preview" and self._source_language_pending:
+            self._configure_source_language()
+
         should_render = rerender and (
-            prev_mode != mode or self.last_render_result is None
+            self.last_render_result is None
+            or (prev_mode != mode and self._loaded_preview_settings != self._preview_settings())
         )
 
         if mode == "preview":
@@ -1041,7 +1133,7 @@ class DocumentTab(Gtk.Box):
             self._replace_row.hide()
             self._pending_split_ratio = False
             if should_render:
-                self.render_preview(initial_scroll_ratio=self.scroll_ratio)
+                self.render_preview(initial_scroll_ratio=self.scroll_ratio, local_edit=True)
         elif mode == "edit":
             self._preview_scrolled.hide()
             self._source_scrolled.show_all()
@@ -1066,7 +1158,7 @@ class DocumentTab(Gtk.Box):
             else:
                 self._pending_split_ratio = True
             if should_render:
-                self.render_preview(initial_scroll_ratio=self.scroll_ratio)
+                self.render_preview(initial_scroll_ratio=self.scroll_ratio, local_edit=True)
 
         if self._search_revealer.get_reveal_child():
             self._run_search_query()
@@ -1091,21 +1183,31 @@ class DocumentTab(Gtk.Box):
     # Editor Signals & Split Sync
     # ------------------------------------------------------------------
     def _on_buffer_changed(self, _buf: GtkSource.Buffer) -> None:
+        self._loaded_preview_settings = None
         if self._suppress_buffer_changed:
             return
-        self.dirty = True
-        self._notify_state_changed()
+        if not self.dirty:
+            self.dirty = True
+            self._notify_state_changed()
 
         if self.diff_active:
             return
         if self.view_mode == "split":
             if self._preview_update_id:
                 GLib.source_remove(self._preview_update_id)
-            self._preview_update_id = GLib.timeout_add(
-                _SPLIT_DEBOUNCE_MS, self._flush_preview_update,
-            )
+            if self._paragraph_preview is not None:
+                self._preview_update_id = GLib.idle_add(self._flush_paragraph_edit)
+            else:
+                self._preview_update_id = GLib.timeout_add(self._full_preview_delay_ms, self._flush_preview_update)
         elif self.clipboard_project and self.view_mode == "preview" and not self._preview_update_id:
             self._preview_update_id = GLib.idle_add(self._flush_preview_update)
+
+    def _flush_paragraph_edit(self) -> bool:
+        self._preview_update_id = 0
+        if not self._cleaned_up and self.view_mode == "split" and not self.diff_active:
+            if not self._update_paragraph_preview():
+                self._preview_update_id = GLib.timeout_add(self._full_preview_delay_ms, self._flush_preview_update)
+        return False
 
     def _flush_preview_update(self) -> bool:
         self._preview_update_id = 0
@@ -1113,7 +1215,7 @@ class DocumentTab(Gtk.Box):
             self.clipboard_project and self.view_mode == "preview"
         )
         if not self._cleaned_up and visible_preview and not self.diff_active:
-            self.render_preview(initial_scroll_ratio=self.scroll_ratio)
+            self.render_preview(initial_scroll_ratio=self.scroll_ratio, local_edit=True)
         return False
 
     def _on_cursor_moved(
@@ -1874,6 +1976,9 @@ class DocumentTab(Gtk.Box):
             return
 
         self.diff_active = True
+        self._paragraph_preview = None
+        self._page_settings = None
+        self._loaded_preview_settings = None
         self.vim_editor.reset()
         self._diff_source_kind = source_kind
         self._diff_mode = mode if mode in ("unified", "split") else "unified"

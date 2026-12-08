@@ -1150,10 +1150,10 @@ class MarkdownViewerApp(Gtk.Application):
             self._mode_selector.set_active_id(tab.view_mode)
 
             self._watch_btn.set_active(tab.watch_enabled)
-            report = tab.context_report
-            if report and tab.view_mode == "preview" and not tab.diff_active and tab.get_file_kind() == "markdown":
-                unit = "word" if report.words == 1 else "words"
-                self._reading_stats.set_text(f"{report.words:,} {unit}  ·  {report.reading_minutes} min read")
+            if tab.view_mode == "preview" and not tab.diff_active and tab.get_file_kind() == "markdown":
+                words = tab.reading_words
+                unit = "word" if words == 1 else "words"
+                self._reading_stats.set_text(f"{words:,} {unit}  ·  {(words + 199) // 200} min read")
             else:
                 self._reading_stats.set_text("")
             self._sync_cursor_label(tab)
@@ -1162,7 +1162,7 @@ class MarkdownViewerApp(Gtk.Application):
             if self.sidebar is not None:
                 self.sidebar.update_outline(tab.headings, tab.current_file)
                 self.sidebar.set_active_heading(tab.active_heading_slug)
-                self.sidebar.update_context(tab.context_report)
+                self.sidebar.update_context(tab.get_context_report)
                 self.sidebar.update_comments(
                     tab.review_session.list(),
                     tab.current_file,
