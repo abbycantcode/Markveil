@@ -25,7 +25,7 @@ try:
             continue
     else:
         gi.require_version("GtkSource", "3.0")
-    from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
+    from gi.repository import Gdk, Gio, GLib, Gtk
 
     _GTK_AVAILABLE = bool(Gtk.init_check([])[0])
 except Exception:  # pragma: no cover
@@ -290,6 +290,91 @@ def test_gui_studio_full_lifecycle(
         assert tab.dirty and tab.get_text() == draft
 
     _run_app_scenario(app, _verify)
+
+
+def test_mode_switch_reuses_only_a_current_preview(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    path = tmp_path / "guide.md"
+    path.write_text("# Guide\n")
+    app = MarkdownViewerApp(launch_options=LaunchOptions(files=[str(path)]))
+
+    def verify(a):
+        tab = a.get_active_tab()
+        tab.set_view_mode("edit")
+        tab.set_view_mode("split")
+        tab.set_view_mode("preview")
+        assert tab.render_count == 1
+
+        tab.set_view_mode("split")
+        tab.source_buffer.insert_at_cursor("New text\n\n")
+        tab.set_view_mode("preview")
+        tab.set_view_mode("split")
+        _pump_events(0.4)
+        assert tab.render_count == 2
+        assert "New text" in tab.last_render_result.html
+
+        tab.set_view_mode("edit")
+        assert tab.save(str(tmp_path / "guide.txt"))
+        tab.set_view_mode("preview")
+        assert tab.get_file_kind() == "text"
+
+        tab.set_view_mode("edit")
+        tab.set_view_mode("preview")
+        assert tab.render_count == 3
+
+    _run_app_scenario(app, verify)
+
+
+def test_live_paragraph_edit_and_structural_fallback(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    path = tmp_path / "guide.md"
+    path.write_text("# Guide\n\nInitial paragraph.\n")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(path)]))
+
+    def verify(a):
+        tab = a.get_active_tab()
+
+        def evaluate(script):
+            result = []
+            tab._eval_js(script, result.append)
+            _wait_for(lambda: bool(result), "WebKit did not answer")
+            return result[0]
+
+        _wait_for(lambda: evaluate("!!window.__mdv") == "true", "Preview did not open")
+        assert evaluate("!!(window.savedHeading = document.querySelector('#guide'))") == "true"
+        tab.set_view_mode("split")
+        tab.source_buffer.insert(tab.source_buffer.get_iter_at_line(2), "Edited **twice**. ")
+        tab.source_buffer.insert(tab.source_buffer.get_iter_at_line(2), "Again. ")
+        _wait_for(lambda: evaluate("document.querySelector('p strong')?.textContent") == "twice",
+                  "Formatted paragraph edit did not reach the DOM")
+        assert evaluate("window.savedHeading === document.querySelector('#guide')") == "true"
+        assert evaluate("document.querySelector('p').textContent") == "Again. Edited twice. Initial paragraph."
+        assert tab.context_report.words == len(tab.get_text().split())
+
+        tab.source_buffer.insert(tab.source_buffer.get_end_iter(), "\n## Second\n\n![remote](https://example.org/a)")
+        _wait_for(lambda: evaluate("!!document.querySelector('#second .heading-anchor')") == "true",
+                  "New heading did not get its anchor")
+        assert tab.last_render_result.blocked_remote_images == 1
+        assert evaluate("document.querySelector('.blocked-remote-img').hasAttribute('src')") == "false"
+        assert tab.headings[-1].line == 5
+
+        links, headings = [], []
+        sidebar = a.sidebar
+        monkeypatch.setattr("mdviewer.sidebar.write_clipboard_text", lambda ref: links.append(ref) or True)
+        monkeypatch.setattr(sidebar, "_on_heading_clicked", headings.append)
+        row = Gtk.TreePath.new_from_indices([1])
+        sidebar._outline_list.row_activated(row, sidebar._outline_list.get_column(0))
+        sidebar._outline_list.row_activated(row, sidebar._copy_column)
+        assert headings == [tab.headings[-1]]
+        assert links == ["guide.md#second"]
+
+    _run_app_scenario(app, verify)
 
 
 def test_gui_multi_tab_and_readonly_quick_mode(
@@ -1367,23 +1452,17 @@ def test_project_append_preserves_the_tab_through_edits_saving_and_recovery(
             "org.freedesktop.DBus.Error.AccessDenied"
         )
         assert not tab.get_text()
-        preview = []
-
-        def read_preview(_view, event):
-            if event == WebKit2.LoadEvent.FINISHED:
-                tab._eval_js(
-                    "document.querySelector('.markdown-container').innerText",
-                    callback=preview.append,
-                )
-
-        load_handler = tab.webview.connect("load-changed", read_preview)
         assert _call_project(history_bus, sender, text=first) is None
         assert tab.get_text() == first
-        _wait_for(
-            lambda: any(value and "*.foo.example" in value for value in preview),
-            "could not read the rendered scope list",
-        )
-        tab.webview.disconnect(load_handler)
+        preview = []
+
+        def scope_list_visible():
+            if preview and "*.foo.example" in (preview[-1] or ""):
+                return True
+            tab._eval_js("document.querySelector('.markdown-container')?.innerText", preview.append)
+            return False
+
+        _wait_for(scope_list_visible, "could not read the rendered scope list")
         assert preview[-1].splitlines()[:3] == [
             "*.foo.example", "*.bar.example", "https://*.api.example/",
         ]

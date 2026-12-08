@@ -66,6 +66,13 @@ class RenderResult:
     blocked_remote_images: int
     nonce: str
     file_kind: str
+    body_start: int = 0
+    body_end: int = 0
+    vendor_assets: tuple[Path, ...] = ()
+
+    @property
+    def body_markup(self) -> str:
+        return self.html[self.body_start:self.body_end]
 
 
 # ---------------------------------------------------------------------------
@@ -424,6 +431,28 @@ def toggle_task_checkbox_in_text(
             seen += 1
 
     return text
+
+
+_INLINE_MARKER_RE = re.compile(r"[\\`\[<&*_~\n\x02\x03]|https?://")
+
+
+class _PlainInlineText(Treeprocessor):
+    """Skip Python-Markdown's inline pattern loop for already literal text."""
+
+    def run(self, root: etree.Element) -> None:
+        for node in root.iter():
+            text = node.text
+            if not text or isinstance(text, AtomicString):
+                continue
+            # The task processor consumes this prefix after inline parsing.
+            # A reference definition can give [x] a different meaning.
+            body = text
+            if node.tag == "li" and not self.md.references and text.startswith(("[ ] ", "[x] ", "[X] ")):
+                body = text[3:]
+                if "[" in body or body.lstrip().startswith("("):
+                    continue
+            if not _INLINE_MARKER_RE.search(body):
+                node.text = AtomicString(text)
 
 
 class _TaskListTreeprocessor(Treeprocessor):
@@ -1762,35 +1791,31 @@ def _get_markdown_converter(
     if cached is not None:
         return cached
 
+    from markdown.extensions import admonition, codehilite, def_list, fenced_code, footnotes
+    from markdown.extensions import nl2br, sane_lists, tables
+
     task_ext = TaskListExtension()
-    extensions: list[str | Extension] = [
-        "markdown.extensions.fenced_code",
-        "markdown.extensions.tables",
+    extensions = [
+        fenced_code.FencedCodeExtension(),
+        tables.TableExtension(),
         _FastTocExtension(permalink=False),
-        "markdown.extensions.sane_lists",
-        "markdown.extensions.codehilite",
-        "markdown.extensions.admonition",
-        "markdown.extensions.def_list",
-        "markdown.extensions.footnotes",
+        sane_lists.SaneListExtension(),
+        codehilite.CodeHiliteExtension(
+            css_class="highlight", guess_lang=False,
+            pygments_style=pygments_style, pygments_formatter=CustomHtmlFormatter,
+        ),
+        admonition.AdmonitionExtension(),
+        def_list.DefListExtension(),
+        footnotes.FootnoteExtension(),
         StrikethroughExtension(),
         task_ext,
         BareUrlExtension(),
     ]
     if hard_breaks:
-        extensions.append("markdown.extensions.nl2br")
+        extensions.append(nl2br.Nl2BrExtension())
 
-    extension_configs = {
-        "markdown.extensions.codehilite": {
-            "css_class": "highlight",
-            "guess_lang": False,
-            "pygments_style": pygments_style,
-            "pygments_formatter": CustomHtmlFormatter,
-        },
-    }
-    md = markdown.Markdown(
-        extensions=extensions,
-        extension_configs=extension_configs,
-    )
+    md = markdown.Markdown(extensions=extensions)
+    md.treeprocessors.register(_PlainInlineText(md), "plain_inline_text", 21)
     if literal_domain_wildcards:
         md.inlinePatterns.register(
             _DomainWildcardInlineProcessor(r"(?<![\w*])\*(?=\.[\w-])", md),
@@ -1830,15 +1855,25 @@ def _build_csp(nonce: str, allow_remote_images: bool) -> str:
     )
 
 
-def _build_vendor_asset_tags(nonce: str) -> str:
-    tags: list[str] = []
-    if KATEX_CSS_PATH.is_file():
-        tags.append(
-            f'<link rel="stylesheet" href="{html.escape(_path_to_uri(KATEX_CSS_PATH), quote=True)}">'
-        )
-    for js_path in (KATEX_JS_PATH, KATEX_AUTO_PATH, MERMAID_JS_PATH):
-        if js_path.is_file():
-            uri = html.escape(_path_to_uri(js_path), quote=True)
+_MERMAID_CLASS_RE = re.compile(r' class="(?:[^"]*\s)?mermaid(?=[\s"])')
+
+
+def _vendor_assets(body_markup: str) -> tuple[Path, ...]:
+    paths = []
+    if any(marker in body_markup for marker in ("$", "\\(", "\\[", "katex")):
+        paths.extend((KATEX_CSS_PATH, KATEX_JS_PATH, KATEX_AUTO_PATH))
+    if "mermaid" in body_markup and _MERMAID_CLASS_RE.search(body_markup):
+        paths.append(MERMAID_JS_PATH)
+    return tuple(path for path in paths if path.is_file())
+
+
+def _build_vendor_asset_tags(nonce: str, paths: tuple[Path, ...]) -> str:
+    tags = []
+    for path in paths:
+        uri = html.escape(_path_to_uri(path), quote=True)
+        if path == KATEX_CSS_PATH:
+            tags.append(f'<link rel="stylesheet" href="{uri}">')
+        else:
             tags.append(f'<script nonce="{nonce}" src="{uri}"></script>')
     return "\n".join(tags)
 
@@ -1977,12 +2012,13 @@ def render_document(
     safe_client_js = _CLOSING_SCRIPT_RE.sub(r"<\/script", client_js)
 
     csp = _build_csp(nonce, allow_remote_images=allow_remote_images)
-    assets_html = _build_vendor_asset_tags(nonce)
+    assets = _vendor_assets(body_markup)
+    assets_html = _build_vendor_asset_tags(nonce, assets)
     theme_class = "dark" if resolved_dark else ""
     scheme = "dark" if resolved_dark else "light"
     safe_theme_attr = html.escape(resolved_theme, quote=True)
 
-    full_html = (
+    page_start = (
         "<!DOCTYPE html>\n"
         f'<html data-theme="{safe_theme_attr}" style="background-color: {bg_hex}; color-scheme: {scheme};">'
         "<head>"
@@ -1994,19 +2030,23 @@ def render_document(
         "</head>"
         f'<body class="{theme_class}">\n'
         '<div class="markdown-container">\n'
-        f"{body_markup}\n"
-        "</div>\n"
+    )
+    page_end = (
+        "\n</div>\n"
         f'<script nonce="{nonce}">\n{safe_client_js}\n</script>\n'
         "</body></html>"
     )
 
     return RenderResult(
-        html=full_html,
+        html=page_start + body_markup + page_end,
         headings=headings,
         front_matter=front_matter,
         blocked_remote_images=blocked_remote_images,
         nonce=nonce,
         file_kind=kind,
+        body_start=len(page_start),
+        body_end=len(page_start) + len(body_markup),
+        vendor_assets=assets,
     )
 
 

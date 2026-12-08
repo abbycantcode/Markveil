@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from html import escape
 from pathlib import Path
 from typing import Callable
 
@@ -67,11 +68,11 @@ class DocumentSidebar(Gtk.Box):
 
         self._current_file: str | None = None
         self._current_comments: list[ReviewComment] = []
-        self._outline_rows: dict[str, Gtk.ListBoxRow] = {}
+        self._outline_rows: dict[str, Gtk.TreeIter] = {}
         self._shown_headings: list[HeadingItem] | None = None
         self._shown_report: DocumentContextReport | None = None
+        self._get_report: Callable[[], DocumentContextReport | None] | None = None
         self._active_slug: str = ""
-        self._suppress_outline_select = False
 
         self._context_sibling_buttons: list[Gtk.Button] = []
         self._agentic_context_card: Gtk.Box | None = None
@@ -131,27 +132,39 @@ class DocumentSidebar(Gtk.Box):
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
-        self._outline_list = Gtk.ListBox()
-        self._outline_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        self._outline_list.set_activate_on_single_click(True)
+        # One pair of cell renderers serves the entire outline. Large documents
+        # can scroll directly to any heading without allocating per-row widgets.
+        self._outline_list = Gtk.TreeView(headers_visible=False, activate_on_single_click=True)
+        self._outline_list.get_style_context().add_class("document-outline")
+        self._outline_list.get_accessible().set_name("Document outline")
+        label = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=4)
+        title = Gtk.TreeViewColumn("Heading", label, text=0, xpad=1, weight=2, underline=3)
+        title.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+        title.set_expand(True)
+        self._outline_list.append_column(title)
+        copy = Gtk.CellRendererText(text="#", xalign=0.5)
+        self._copy_column = Gtk.TreeViewColumn("Copy heading link", copy)
+        self._copy_column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+        self._copy_column.set_fixed_width(30)
+        self._outline_list.append_column(self._copy_column)
+        self._outline_list.set_fixed_height_mode(True)
+        self._outline_list.set_tooltip_column(4)
         self._outline_list.connect("row-activated", self._handle_outline_activated)
-
-        self._outline_empty = Gtk.Label(label="No headings", xalign=0, valign=Gtk.Align.START)
-        self._outline_empty.get_style_context().add_class("muted-label")
-        self._outline_empty.set_margin_top(10)
-        self._outline_empty.set_margin_start(8)
-        self._outline_empty.set_line_wrap(True)
-        self._outline_list.set_placeholder(self._outline_empty)
-        self._outline_empty.show()
-
         scrolled.add(self._outline_list)
-        self.stack.add_titled(scrolled, "outline", "Outline")
+        self._outline_content = Gtk.Stack()
+        self._outline_content.add_named(scrolled, "headings")
+        empty = Gtk.Label(label="No headings", xalign=0, valign=Gtk.Align.START,
+                          margin_top=10, margin_start=8)
+        empty.get_style_context().add_class("muted-label")
+        self._outline_content.add_named(empty, "empty")
+        self.stack.add_titled(self._outline_content, "outline", "Outline")
 
     def _build_context_tab(self) -> None:
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
         self._context_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._context_box.connect("map", self._show_context)
         self._context_box.set_margin_top(6)
         self._context_box.set_margin_bottom(10)
         scrolled.add(self._context_box)
@@ -241,62 +254,39 @@ class DocumentSidebar(Gtk.Box):
             return
         self._shown_headings = headings
         self._outline_rows.clear()
-        for child in list(self._outline_list.get_children()):
-            self._outline_list.remove(child)
-
+        model = Gtk.ListStore(str, int, int, int, str)
         for heading in headings:
-            row = Gtk.ListBoxRow()
-            row.heading_item = heading  # type: ignore[attr-defined]
-
-            hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            if heading.level == 1:
-                row.get_style_context().add_class("outline-title")
-            indent = max(0, (heading.level - 1) * 10)
-            hbox.set_margin_start(indent)
-
-            lbl = Gtk.Label(label=heading.text)
-            lbl.set_xalign(0.0)
-            lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            lbl.set_tooltip_text(f"H{heading.level}: {heading.text} (line {heading.line})")
-            hbox.pack_start(lbl, True, True, 0)
-
-            copy_btn = Gtk.Button(label="#")
-            copy_btn.get_style_context().add_class("anchor-copy")
-            copy_btn.set_relief(Gtk.ReliefStyle.NONE)
-            copy_btn.set_tooltip_text("Copy heading anchor link")
-            copy_btn.get_accessible().set_name(f"Copy link to {heading.text}")
-            copy_btn.set_focus_on_click(False)
-            copy_btn.connect("clicked", self._handle_copy_heading_link, heading)
-            hbox.pack_end(copy_btn, False, False, 0)
-
-            row.add(hbox)
-            self._outline_list.add(row)
-            if heading.slug and heading.slug not in self._outline_rows:
-                self._outline_rows[heading.slug] = row
-
-        self._outline_list.show_all()
-        if self._active_slug:
-            self.set_active_heading(self._active_slug)
+            row = model.append((
+                heading.text, 6 + 10 * (heading.level - 1),
+                Pango.Weight.BOLD if heading.level == 1 else Pango.Weight.NORMAL,
+                Pango.Underline.SINGLE if heading.slug == self._active_slug else Pango.Underline.NONE,
+                escape(f"H{heading.level}: {heading.text} (line {heading.line})"),
+            ))
+            self._outline_rows.setdefault(heading.slug, row)
+        self._outline_list.set_model(model)
+        self._outline_content.set_visible_child_name("headings" if headings else "empty")
 
     def set_active_heading(self, slug: str) -> None:
-        self._active_slug = slug or ""
-        for row_slug, row in self._outline_rows.items():
-            ctx = row.get_style_context()
-            if row_slug == self._active_slug:
-                ctx.add_class("outline-row-active")
-            else:
-                ctx.remove_class("outline-row-active")
-
-    def _handle_outline_activated(
-        self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None
-    ) -> None:
-        if self._suppress_outline_select or row is None:
+        slug = slug or ""
+        if slug == self._active_slug:
             return
-        heading = getattr(row, "heading_item", None)
-        if heading is not None and self._on_heading_clicked:
-            self._on_heading_clicked(heading)
+        model = self._outline_list.get_model()
+        previous = self._outline_rows.get(self._active_slug)
+        if previous is not None:
+            model.set_value(previous, 3, Pango.Underline.NONE)
+        self._active_slug = slug
+        active = self._outline_rows.get(slug)
+        if active is not None:
+            model.set_value(active, 3, Pango.Underline.SINGLE)
 
-    def _handle_copy_heading_link(self, _btn: Gtk.Button, heading: HeadingItem) -> None:
+    def _handle_outline_activated(self, _tree, path, column) -> None:
+        if not self._shown_headings:
+            return
+        heading = self._shown_headings[path.get_indices()[0]]
+        if column != self._copy_column:
+            if self._on_heading_clicked:
+                self._on_heading_clicked(heading)
+            return
         prefix = Path(self._current_file).name if self._current_file else ""
         ref = f"{prefix}#{heading.slug}" if prefix else f"#{heading.slug}"
         ok = write_clipboard_text(ref)
@@ -317,7 +307,13 @@ class DocumentSidebar(Gtk.Box):
         self._context_box.pack_start(card, False, False, 0)
         return card
 
-    def update_context(self, report: DocumentContextReport | None) -> None:
+    def update_context(self, get_report: Callable[[], DocumentContextReport | None] | None) -> None:
+        self._get_report = get_report
+        if self._context_box.get_mapped():
+            self._show_context()
+
+    def _show_context(self, _widget: Gtk.Widget | None = None) -> None:
+        report = self._get_report() if self._get_report else None
         if report is not None and report is self._shown_report:
             return
         self._shown_report = report

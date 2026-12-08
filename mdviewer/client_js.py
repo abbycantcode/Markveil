@@ -50,6 +50,9 @@ def get_client_js(
     var CONFIG = {config_json};
     var userScrolled = false;
     var restoredInitialView = false;
+    var documentHeadings = null;
+    var previewToken = document.currentScript.nonce;
+    var paragraphRevision = 0;
 
     function postToGtk(payload) {{
         try {{
@@ -143,6 +146,7 @@ def get_client_js(
     }}
 
     function getDocumentHeadings() {{
+        if (documentHeadings) return documentHeadings;
         var root = document.querySelector(".markdown-container") || document.body;
         var list = root.querySelectorAll("h1, h2, h3, h4, h5, h6");
         var out = [];
@@ -152,7 +156,8 @@ def get_client_js(
             }}
             out.push(el);
         }});
-        return out;
+        documentHeadings = out;
+        return documentHeadings;
     }}
 
     /* ---------------------------------------------------------------------
@@ -454,7 +459,7 @@ def get_client_js(
     function setupHeadingAnchors() {{
         getDocumentHeadings().forEach(function(heading) {{
             if (heading.querySelector(".heading-anchor")) return;
-            var text = cleanHeadingText(heading);
+            var text = (heading.textContent || "").replace(/\\s+/g, " ").trim();
             var slug = heading.id || slugifyText(text);
             if (!heading.id && slug) {{
                 heading.id = slug;
@@ -514,19 +519,12 @@ def get_client_js(
     /* ---------------------------------------------------------------------
      * 6. Throttled Scroll & Active-Heading Tracker (~120ms)
      * ------------------------------------------------------------------- */
-    function computeActiveSlug() {{
+    function getActiveHeading() {{
         var headings = getDocumentHeadings();
-        var active = "";
+        var active = headings[0];
         for (var i = 0; i < headings.length; i++) {{
-            var rect = headings[i].getBoundingClientRect();
-            if (rect.top <= 96) {{
-                active = headings[i].id || slugifyText(cleanHeadingText(headings[i]));
-            }} else {{
-                break;
-            }}
-        }}
-        if (!active && headings.length > 0) {{
-            active = headings[0].id || slugifyText(cleanHeadingText(headings[0]));
+            if (headings[i].getBoundingClientRect().top > 96) break;
+            active = headings[i];
         }}
         return active;
     }}
@@ -535,11 +533,12 @@ def get_client_js(
         var scrollY = Math.round(window.scrollY || document.documentElement.scrollTop || 0);
         var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         var ratio = maxScroll > 0 ? Math.max(0, Math.min(1, scrollY / maxScroll)) : 0;
+        var active = getActiveHeading();
         postToGtk({{
             type: "scroll-update",
             ratio: Math.round(ratio * 10000) / 10000,
             scrollY: scrollY,
-            activeSlug: computeActiveSlug()
+            activeSlug: active ? active.id || slugifyText(cleanHeadingText(active)) : ""
         }});
     }}
 
@@ -583,20 +582,18 @@ def get_client_js(
         if (!headings.length || !node) return "";
         var target = node.nodeType === 3 ? node.parentElement : node;
         if (!target) return "";
-        var nearest = "";
-        for (var i = 0; i < headings.length; i++) {{
-            var h = headings[i];
-            if (h === target || h.contains(target)) {{
-                return cleanHeadingText(h);
-            }}
-            var pos = h.compareDocumentPosition(target);
-            if (pos & Node.DOCUMENT_POSITION_FOLLOWING) {{
-                nearest = cleanHeadingText(h);
+        // Headings are in DOM order, even inside tables or collapsed details.
+        var lo = 0, hi = headings.length;
+        while (lo < hi) {{
+            var mid = Math.floor((lo + hi) / 2);
+            var h = headings[mid];
+            if (h === target || (h.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)) {{
+                lo = mid + 1;
             }} else {{
-                break;
+                hi = mid;
             }}
         }}
-        return nearest;
+        return lo ? cleanHeadingText(headings[lo - 1]) : "";
     }}
 
     function setupSelectionCommentPill() {{
@@ -811,24 +808,6 @@ def get_client_js(
         return {{ start: start, end: end }};
     }}
 
-    function getNearestVisibleHeadingText() {{
-        var headings = getDocumentHeadings();
-        if (!headings.length) return "";
-        var active = "";
-        for (var i = 0; i < headings.length; i++) {{
-            var rect = headings[i].getBoundingClientRect();
-            if (rect.top <= 96) {{
-                active = cleanHeadingText(headings[i]);
-            }} else {{
-                break;
-            }}
-        }}
-        if (!active && headings.length > 0) {{
-            active = cleanHeadingText(headings[0]);
-        }}
-        return active;
-    }}
-
     function findSectionHeading(query) {{
         if (!query) return null;
         var raw = String(query).trim().replace(/^#/, "");
@@ -926,7 +905,7 @@ def get_client_js(
             }}
         }}
         if (!heading) {{
-            heading = getNearestVisibleHeadingText();
+            heading = cleanHeadingText(getActiveHeading());
         }}
         return JSON.stringify({{ quote: quote, heading: heading }});
     }};
@@ -966,6 +945,47 @@ def get_client_js(
     }}
 
     window.__mdv = {{
+        replaceBody: function(previous, next, markup, ratio) {{
+            if (previous !== previewToken) return false;
+            var root = document.querySelector(".markdown-container");
+            root.innerHTML = markup;
+            documentHeadings = null;
+            renderMath();
+            setupCodeBlocks();
+            setupHeadingAnchors();
+            setupTaskCheckboxes();
+            previewToken = next;
+            paragraphRevision = 0;
+            window.__mdv.scrollToRatio(ratio);
+            emitScrollUpdate();
+            return true;
+        }},
+        editParagraphs: function(nonce, revision, size, start, removed, markup) {{
+            var root = document.querySelector(".markdown-container");
+            if (nonce !== previewToken || revision !== paragraphRevision || root.children.length !== size)
+                return false;
+            var end = start + removed;
+            if (start < 0 || end > size) return false;
+            for (var i = start; i < end; i++) {{
+                if (root.children[i].tagName !== "P") return false;
+            }}
+            var template = document.createElement("template");
+            template.innerHTML = markup;
+            if (Array.from(template.content.children).some(el => el.tagName !== "P")) return false;
+            var next = root.children[end] || null;
+            for (var n = 0; n < removed; n++) {{
+                var node = root.children[start];
+                var gap = node.nextSibling;
+                if (gap && gap.nodeType === Node.TEXT_NODE && !gap.textContent.trim()) gap.remove();
+                node.remove();
+            }}
+            if (markup) {{
+                template.content.appendChild(document.createTextNode("\\n"));
+                root.insertBefore(template.content, next);
+            }}
+            paragraphRevision++;
+            return true;
+        }},
         scrollToSlug: function(slug) {{
             return window.__markveilScrollToHeading(slug);
         }},
@@ -1000,6 +1020,7 @@ def get_client_js(
         requestAnimationFrame(function() {{
             restoreInitialPosition();
             mermaidDone.then(function() {{
+                documentHeadings = null;
                 requestAnimationFrame(function() {{
                     restoreInitialPosition();
                     restoredInitialView = true;

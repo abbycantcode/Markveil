@@ -654,15 +654,15 @@ window.markveil-window .mdv-sidebar list row:hover {{
     background-image: none;
     background-color: {t.surface_alt};
 }}
+window.markveil-window .mdv-sidebar treeview.document-outline {{
+    color: {t.text};
+    background-color: {t.surface};
+}}
 window.markveil-window .mdv-sidebar list row:selected,
-window.markveil-window .mdv-sidebar list row.outline-row-active {{
+window.markveil-window .mdv-sidebar treeview.document-outline:selected {{
     background-image: none;
     background-color: {t.selection_bg};
     color: {t.selection_text};
-}}
-window.markveil-window .mdv-sidebar list row.outline-row-active {{
-    background-color: transparent;
-    box-shadow: inset 2px 0 {t.accent};
 }}
 window.markveil-window .mdv-sidebar .open-documents row:selected {{
     background-color: {t.accent};
@@ -682,9 +682,7 @@ window.markveil-window .open-documents row:selected {{
     font-weight: bold;
 }}
 window.markveil-window .mdv-sidebar list row:selected label,
-window.markveil-window .mdv-sidebar list row:selected image,
-window.markveil-window .mdv-sidebar list row.outline-row-active label,
-window.markveil-window .mdv-sidebar list row.outline-row-active image {{
+window.markveil-window .mdv-sidebar list row:selected image {{
     color: {t.selection_text};
 }}
 
