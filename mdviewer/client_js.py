@@ -960,9 +960,9 @@ def get_client_js(
             emitScrollUpdate();
             return true;
         }},
-        editParagraphs: function(nonce, revision, size, start, removed, markup) {{
+        editParagraphs: function(previous, current, revision, size, start, removed, markup) {{
             var root = document.querySelector(".markdown-container");
-            if (nonce !== previewToken || revision !== paragraphRevision || root.children.length !== size)
+            if (previous !== previewToken || revision !== paragraphRevision || root.children.length !== size)
                 return false;
             var end = start + removed;
             if (start < 0 || end > size) return false;
@@ -983,6 +983,7 @@ def get_client_js(
                 template.content.appendChild(document.createTextNode("\\n"));
                 root.insertBefore(template.content, next);
             }}
+            previewToken = current;
             paragraphRevision++;
             return true;
         }},

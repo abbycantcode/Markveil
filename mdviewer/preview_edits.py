@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import re
+import secrets
 
 from mdviewer.markdown_engine import RenderResult, extract_headings, render_document
 
@@ -11,7 +12,7 @@ _BREAK = re.compile(r"\n{2,}")
 _HEADING = re.compile(r"#{1,6} +[^\n]+\Z")
 # These can span blocks, introduce definitions, affect vendor assets, or be
 # rewritten by Markdown's preprocessing before its paragraph parser runs.
-_NONLOCAL = re.compile(r"[<$\\&\x00-\x09\x0b-\x1f]|!\[|\[\^|\]\s*:")
+_NONLOCAL = re.compile(r"[<$\\&\x00-\x09\x0b-\x1f\x85\u2028\u2029]|!\[|\[\^|\]\s*:")
 _ELEMENT_BOUNDARY = re.compile(r"\n(?=<(?:p>|h[1-6] ))")
 
 
@@ -89,16 +90,27 @@ class ParagraphPreview:
             added = _ELEMENT_BOUNDARY.split(partial.body_markup)
             if len(added) != len(changed) or not all(f.startswith("<p>") and f.endswith("</p>") for f in added):
                 return None
+            nonce = partial.nonce
+        else:
+            nonce = secrets.token_urlsafe(16)
         self.blocks = blocks
         self.fragments[start:old_end] = added
         body = "\n".join(self.fragments)
-        page = previous.html[:previous.body_start] + body + previous.html[previous.body_end:]
+        # The live WebKit document keeps its navigation's CSP. The standalone
+        # HTML for this revision must carry its own matching policy and script.
+        header = previous.html[:previous.body_start].replace(
+            f"'nonce-{previous.nonce}'", f"'nonce-{nonce}'", 1
+        )
+        footer = previous.html[previous.body_end:].replace(
+            f'<script nonce="{previous.nonce}">', f'<script nonce="{nonce}">', 1
+        )
         headings = previous.headings
         positions = [n for n, line in enumerate(source.splitlines(), 1) if line.startswith("#")]
         if len(positions) != len(headings):
             headings = extract_headings(source)
         elif any(h.line != n for h, n in zip(headings, positions)):
             headings = [replace(h, line=n) for h, n in zip(headings, positions)]
-        result = replace(previous, html=page, body_end=previous.body_start + len(body), headings=headings)
+        result = replace(previous, html=header + body + footer, nonce=nonce,
+                         body_start=len(header), body_end=len(header) + len(body), headings=headings)
         self.revision += 1
         return ParagraphEdit(start, removed, added, result)

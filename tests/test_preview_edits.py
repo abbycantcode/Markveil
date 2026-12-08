@@ -28,6 +28,10 @@ def test_successive_paragraph_edits_match_complete_render(hard_breaks):
         assert edit is not None
         complete = render(source)
         assert edit.result.body_markup == complete.body_markup
+        assert edit.result.nonce != previous.nonce
+        assert f"'nonce-{edit.result.nonce}'" in edit.result.html
+        assert f'<script nonce="{edit.result.nonce}">' in edit.result.html
+        assert previous.nonce not in edit.result.html
         assert edit.result.headings == complete.headings
         assert edit.result.vendor_assets == complete.vendor_assets
         assert preview.revision == revision
@@ -55,3 +59,16 @@ def test_reference_definitions_require_document_context():
     complete = render_document(source)
     assert 'href="/target"' in complete.body_markup
     assert ParagraphPreview.from_render(source, complete) is None
+
+
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+def test_unicode_line_separator_requires_full_heading_scan(separator):
+    source = "# Guide\n\nAlpha"
+    updated = source + separator + "## New"
+    result = render_document(source)
+    preview = ParagraphPreview.from_render(source, result)
+    assert preview is not None
+    assert preview.update(updated, result, theme="folio", hard_breaks=False) is None
+    complete = render_document(updated)
+    assert complete.headings[-1].text == "New"
+    assert ParagraphPreview.from_render(updated, complete) is None

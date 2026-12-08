@@ -1013,7 +1013,8 @@ class DocumentTab(Gtk.Box):
         self.render_count += 1
         self._loaded_preview_settings = self._page_settings
 
-        args = [previous.nonce, revision, size, edit.start, edit.removed, "\n".join(edit.fragments)]
+        args = [previous.nonce, edit.result.nonce, revision, size,
+                edit.start, edit.removed, "\n".join(edit.fragments)]
         self._apply_preview_edit("editParagraphs", args)
         self._notify_state_changed()
         return True
