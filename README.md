@@ -1,4 +1,4 @@
-<div align="center"> <img src="assets/icons/markveil.svg" width="96" height="96" alt="Markveil logo" /> <h1>Markveil</h1> <p><strong>A native Linux Markdown app that collects clipboard clips into project notes, renders math and diagrams offline, and reviews files alongside local coding agents.</strong></p> <p> <a href="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml&quot;&gt;&lt;img src="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <a href="https://github.com/abbycantcode/Markveil/releases/latest&quot;&gt;&lt;img src="https://img.shields.io/github/v/release/abbycantcode/Markveil?color=2f664a" alt="Latest Release" /></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a> <img src="https://img.shields.io/badge/platform-Linux%20GTK3%20%2B%20WebKit2-2f664a" alt="Linux GTK3 + WebKit2" /> </p> </div>
+<div align="center"> <img src="assets/icons/markveil.svg" width="96" height="96" alt="Markveil logo" /> <h1>Markveil</h1> <p><strong>A native Linux Markdown app that collects clipboard clips into project notes, renders math and diagrams offline, and reviews files alongside local coding agents.</strong></p> <p> <a href="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml"><img src="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <a href="https://github.com/abbycantcode/Markveil/releases/latest"><img src="https://img.shields.io/github/v/release/abbycantcode/Markveil?color=2f664a" alt="Latest Release" /></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a> <img src="https://img.shields.io/badge/platform-Linux%20GTK3%20%2B%20WebKit2-2f664a" alt="Linux GTK3 + WebKit2" /> </p> </div>
 
 <p align="center"> <img src="docs/screenshots/folio-studio.png" alt="Markveil in Folio with three open files, labeled sidebar views, and a rendered revision flow diagram" width="100%" /> </p>
 ## Clip straight into one project
@@ -23,8 +23,8 @@ Markveil also includes two everyday clipboard tools:
 - **Session clipboard history.** Press `Super+V` or run `mdv --clipboard-history` to search and reuse text you copied earlier in the session. Press `Enter` to copy a clip back to the clipboard, or press `Space` to preview it. History stays in memory, starts empty at each login, and defaults to 100 clips of up to 64 KiB each within a 16 MiB cap. Use **Pause capture** before copying private text.
 - **Paste web pages as Markdown.** Press `Ctrl+Shift+V` inside Markveil, press `Super+Shift+M` globally on GNOME, or run `mdv --clipboard` to convert copied HTML from browsers or docs into Markdown. If the copied text is already Markdown, Markveil keeps it as written.
 
-<p align="center">;
-  <img src="docs/screenshots/clipboard-history.png" width="440" alt="Markveil'"s clipboard picker with search, five sample clips, and an Enter to copy hint&quot; >
+<p align="center">
+  <img src="docs/screenshots/clipboard-history.png" width="440" alt="Markveil’s clipboard picker with search, five sample clips, and an Enter to copy hint" />
 </p>
 
 | Session | How to enable capture |
@@ -33,7 +33,59 @@ Markveil also includes two everyday clipboard tools:
 | Native X11 with XFixes | Choose **Enable capture...** in the picker menu. Capture also starts at future logins. |
 | Other Wayland sessions | Run `mdv --clipboard` to capture clips manually. |
 
-See the [desktop verification matrix](https://www.google.com/search?q=docs%2Fclipboard-history-verification.md) for tested desktop setups.
+See the [desktop verification matrix](docs/clipboard-history-verification.md) for tested desktop setups.
+
+## Notes
+
+### Capture and find notes
+
+1. Run `mdv --quick-note` from another app’s launcher, or choose **Quick Note** from Markveil’s desktop actions. Type a thought. Enter starts a new line. **Ctrl+Enter** or **Esc** saves the note to the Inbox and closes the window. The first nonblank line supplies the title.
+2. Open Studio, press **Ctrl+Shift+F** for **Find Notes**, and choose **Add folder…**. Select a directory containing existing Markdown or plain-text notes. Markveil searches its `.md` and `.txt` files in place. Removing the folder from search leaves the files on disk.
+3. Type a phrase from the middle of a note and press **Enter** on the result to open the matching passage. **Inbox** and **Selected folders** work across launches. **This window** includes ordinary drafts open in the current Studio window. If a file in a selected folder is open here, search uses the text in its tab, including unsaved edits. **Ctrl+F** searches the current document.
+
+For capture from a desktop shortcut, open GNOME **Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts**, add the command `mdv --quick-note`, and choose an available key combination. On other desktops, use the keyboard settings for a custom command. If the desktop cannot find `mdv`, enter its full path from `command -v mdv`.
+
+Inbox notes live in `$XDG_DATA_HOME/markveil/notes.sqlite3`, usually `~/.local/share/markveil/notes.sqlite3`. Use **Keep in Inbox** to keep a draft or a selected Clipboard History entry. Open an Inbox note in Studio and choose **Export Markdown…** to write a UTF-8 copy. Subsequent edits to the Inbox tab continue saving to the Inbox.
+
+### Repeated observations
+
+Leave a Quick Note in the Inbox or choose a project to group related notes. In **Find Notes**, use the project filter to narrow results, or select an Inbox note and choose **Move to project…**.
+
+After a capture saves, **View earlier note** appears when Markveil finds a close match in the same project, or among other unassigned notes. Read the earlier entry and choose **Keep both** or **Append dated observation**. Appending adds the new observation and its date to the earlier entry. The original capture stays searchable. You can close Quick Note without answering the suggestion.
+
+### Save a quotation with its source
+
+Select a passage in the editor or preview, then choose **Add selection to note…** from the context menu or **Review & Agent**. Check the source, add an optional observation, and choose an existing Inbox note or create one. Editor selections include the source line range. Preview selections include the location Markveil can identify. A file link opens the source on this computer. A managed-note link opens its Inbox entry in Markveil, and its ID remains readable in exports. An unsaved draft uses its tab label.
+
+For example, an exported excerpt from a local file can contain the following Markdown.
+
+````markdown
+### Excerpt
+
+Source: [survey.md](file:///home/reader/Field%20notes/survey.md#L12) · line 12
+
+```
+The west plot retained water overnight.
+```
+
+**Observation**
+
+Compare this with the east plot after the next rainfall.
+````
+
+### Park work for later
+
+Choose **Park documents…**, select the tabs to close, and give the group a name. Use **Next step** for a reminder such as “Check the totals in the last table.” Markveil saves the group, including pending file edits and review comments, before closing the selected tabs.
+
+Choose **Resume work…** from the welcome screen or the Studio menu. Select the group to reopen its documents at the saved cursor and see your next step. Other open tabs stay available. If a file has disappeared, Markveil keeps recoverable edits and review comments in a draft.
+
+### Import unsaved Sublime Text buffers
+
+In Studio, choose **Import Sublime workspace…** and open a named project's `.sublime-workspace` file. Preview the buffer names, snippets and sizes, select the drafts or unsaved file edits you want to keep, then choose **Import selected**. Each selected version becomes an Inbox note with its exact text. Opening it shows its Sublime source. A **File reference** has only a path and size in the workspace. Use **Add folder to Find Notes…** to search its original folder in place.
+
+Markveil supports the text-buffer workspace format verified with Sublime Text build **4215**, up to **16 MiB** and **2,048 buffers**. This format stores unsaved text in `buffers[].contents` and maps open text sheets to buffers by index. A `.sublime-project` file contains the project definition. For another workspace format, open the buffers in Sublime, save the ones you need as `.txt` or `.md`, and add their folder in **Find Notes**.
+
+Reopening the same workspace shows previously imported versions. Selecting one again counts it as skipped, including after its Inbox note was deleted. **Changed version** imports a separate note. Repeat detection uses the workspace's resolved path and a digest of the buffer text. Named buffers use the file path recorded by Sublime and its occurrence if repeated. Untitled buffers use their position in the buffer list. Moving the workspace or reordering untitled buffers can change which versions Markveil recognizes.
 
 ## What else Markveil does
 
@@ -46,6 +98,8 @@ Markveil is a native Linux desktop app built with GTK3 and WebKit2. It uses no E
 - **Browse coding-agent files.** Open the **Agents** sidebar to find and inspect global and project skills, rules, prompts, and configs for Claude, Codex, Gemini, Cursor, OpenCode, and Grok.
 - **Ask a local coding agent.** Press `Ctrl+Shift+A` to run a locally installed CLI against the active document with built-in prompts or a custom question. Supported CLIs are `claude`, `codex`, `agy`, `cursor-agent`, `opencode`, `kimi`, `gemini`, `cline`, and `devin`.
 - **Inspect document size and source files.** Open the **Context** sidebar to check word count, reading time, per-section token estimates, and broken local links. Markveil also opens JSON, JSONC, YAML, TOML, diffs, CSV, TSV, Mermaid diagrams, and common source code files with syntax highlighting and clickable `#L42` line links.
+
+Opening a file from the file manager adds it to the running Studio. Reopening a file focuses its tab and preserves unsaved edits. Use `mdv --new-window` to open an independent Studio.
 
 ### Live demo: watch mode and review comments
 
@@ -79,7 +133,7 @@ sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-pygme
 sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-pygments python-markdown python-yaml
 ```
 
-On Arch Linux, you can also build a system package with the included [packaging/aur/PKGBUILD](https://www.google.com/search?q=packaging%2Faur%2FPKGBUILD):
+On Arch Linux, you can also build a system package with the included [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD):
 
 ```bash
 cd packaging/aur && makepkg -si
@@ -100,8 +154,11 @@ bash setup.sh
 `markveil`, `mdv`, and `md-viewer` accept the same arguments.
 
 ```bash
-# Open files in tabs
+# Open files in Studio tabs
 mdv README.md docs/architecture.md
+
+# Capture an Inbox note
+mdv --quick-note
 
 # Watch a file and jump to a heading or line
 mdv -w --section "Rollout" PLAN.md
@@ -132,6 +189,8 @@ mdv --clipboard --theme obsidian
 | `-s`, `--split` | Open in side-by-side edit and preview mode |
 | `-w`, `--watch` | Enable Watch mode with live reload and changed-block highlight |
 | `-q`, `--quick` | Open in minimal reader mode |
+| `--quick-note` | Capture a multiline Inbox note |
+| `--new-window` | Open a separate Studio window |
 | `--readonly` | Disable editing and saving |
 | `--clipboard` | Open system clipboard with HTML-to-Markdown conversion |
 | `--clipboard-history` | Open the session clipboard history picker |
@@ -149,7 +208,7 @@ mdv --clipboard --theme obsidian
 
 ## Keyboard shortcuts
 
-</details> 
+<details>
 <summary>Application and editor shortcuts</summary>
 
 | Action | Shortcut |
@@ -164,6 +223,7 @@ mdv --clipboard --theme obsidian
 | Refresh | `Ctrl+R` |
 | Toggle sidebar | `Ctrl+B` or `F9` |
 | Find | `Ctrl+F` |
+| Find Notes | `Ctrl+Shift+F` |
 | Find and replace | `Ctrl+H` |
 | Add review comment | `Ctrl+Shift+M` |
 | Open Clipboard Studio | `Ctrl+Shift+V` |
@@ -202,16 +262,16 @@ Markveil renders untrusted Markdown in a locked-down local WebKit2 view and limi
 - **Remote images blocked by default.** External `http:` and `https:` images stay blocked until you choose to load them, and external links open in your system browser.
 - **Bounded agent scanning.** The Agents browser skips session logs, caches, databases, and credential or key files, caps directory depth at 4, and never reads config file bodies.
 
-See [SECURITY.md](https://www.google.com/search?q=SECURITY.md) for full details and private vulnerability reporting.
+See [SECURITY.md](SECURITY.md) for full details and private vulnerability reporting.
 
 ## Agent skill
 
-Coding agents such as Claude Code, Codex, OpenCode, Antigravity, and Cursor can load [skills/markveil/SKILL.md](https://www.google.com/search?q=skills%2Fmarkveil%2FSKILL.md) to open plans in Watch mode, launch `--git-diff` reviews, pipe terminal output to `mdv -`, and apply `*.review.md` feedback files.
+Coding agents such as Claude Code, Codex, OpenCode, Antigravity, and Cursor can load [skills/markveil/SKILL.md](skills/markveil/SKILL.md) to open plans in Watch mode, launch `--git-diff` reviews, pipe terminal output to `mdv -`, and apply `*.review.md` feedback files.
 
 ## Contributing
 
-Contributions such as distro packaging, bug fixes, and accessibility improvements are welcome. See [CONTRIBUTING.md](https://www.google.com/search?q=CONTRIBUTING.md) for development setup and test commands.
+Contributions such as distro packaging, bug fixes, and accessibility improvements are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and test commands.
 
 ## License
 
-Markveil is released under the [MIT License](https://www.google.com/search?q=LICENSE).
+Markveil is released under the [MIT License](LICENSE).

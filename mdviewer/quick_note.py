@@ -1,0 +1,318 @@
+"""A single-instance GTK capture window backed by the durable Inbox."""
+
+from __future__ import annotations
+
+from concurrent.futures import CancelledError, ThreadPoolExecutor
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("Atk", "1.0")
+from gi.repository import Atk, Gdk, GLib, Gtk  # noqa: E402
+
+from mdviewer.note_binding import NoteBinding  # noqa: E402
+from mdviewer.notes_store import NoteConflict, NoteStore  # noqa: E402
+
+
+class QuickNoteWindow(Gtk.ApplicationWindow):
+    def __init__(self, application: Gtk.Application, store: NoteStore) -> None:
+        super().__init__(application=application, title="Quick Note")
+        self.set_default_size(460, 240)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.binding = NoteBinding(store, on_status=self._status_changed, preserve_cleared=True)
+        self._lookup = ThreadPoolExecutor(max_workers=1, thread_name_prefix="quick-note-suggestions")
+        self._lookup_job = None
+        self._lookup_key = None
+        self._dismissed_key = None
+        self._earlier_notes = []
+        self._destroyed = False
+        self._dismissing = False
+        self._updating_project = False
+
+        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        layout.set_border_width(12)
+        self.add(layout)
+        self.project = Gtk.ComboBoxText()
+        self.project.get_accessible().set_name("Project")
+        self.project.set_halign(Gtk.Align.START)
+        layout.pack_start(self.project, False, False, 0)
+        self.editor = Gtk.TextView()
+        self.editor.get_accessible().set_name("Note text")
+        self.editor.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(self.editor)
+        layout.pack_start(scroll, True, True, 0)
+        footer = Gtk.Box(spacing=8)
+        layout.pack_start(footer, False, False, 0)
+        self.status = Gtk.Label(label="Inbox", xalign=0)
+        self.status.set_line_wrap(True)
+        self.status.get_accessible().set_role(Atk.Role.STATUSBAR)
+        footer.pack_start(self.status, True, True, 0)
+        self.retry = Gtk.Button.new_with_label("Retry")
+        self.retry.set_no_show_all(True)
+        self.retry.connect("clicked", self._retry)
+        footer.pack_start(self.retry, False, False, 0)
+        self.view_earlier = Gtk.Button.new_with_label("View earlier note")
+        self.view_earlier.set_no_show_all(True)
+        self.view_earlier.connect("clicked", self._view_earlier)
+        footer.pack_start(self.view_earlier, False, False, 0)
+        done = Gtk.Button.new_with_label("Done")
+        done.set_tooltip_text("Save and close (Ctrl+Enter or Escape)")
+        done.connect("clicked", lambda _button: self.dismiss())
+        footer.pack_start(done, False, False, 0)
+        self.editor.get_buffer().connect("changed", self._changed)
+        self.connect("delete-event", self._delete_event)
+        self.connect("key-press-event", self._key_press)
+        self.connect("destroy", self._destroy)
+        self._populate_projects()
+        self.project.connect("changed", self._change_project)
+
+    def _populate_projects(self) -> None:
+        self._updating_project = True
+        try:
+            self.project.remove_all()
+            self.project.append("inbox", "Inbox")
+            for project in self.binding.store.list_projects():
+                self.project.append(project.id, project.name)
+        except OSError as exc:
+            self.status.set_text(f"Could not list projects: {exc}")
+        finally:
+            self.project.append("new", "New project…")
+            self.project.set_active_id(self.binding.project_id or "inbox")
+            self._updating_project = False
+
+    def _change_project(self, selector: Gtk.ComboBoxText) -> None:
+        if self._updating_project:
+            return
+        choice = selector.get_active_id()
+        if choice == "new":
+            dialog = Gtk.Dialog(title="New project", transient_for=self, modal=True)
+            dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+            dialog.add_button("Create", Gtk.ResponseType.ACCEPT)
+            entry = Gtk.Entry(placeholder_text="Project name", activates_default=True, margin=8)
+            entry.get_accessible().set_name("Project name")
+            dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+            dialog.get_content_area().add(entry)
+            dialog.show_all()
+            response = dialog.run()
+            name = entry.get_text()
+            dialog.destroy()
+            if response == Gtk.ResponseType.ACCEPT:
+                try:
+                    project = self.binding.store.create_project(name)
+                    self.binding.set_project(project.id)
+                except (OSError, ValueError) as exc:
+                    self.status.set_text(f"Could not create project: {exc}")
+            self._populate_projects()
+        elif not self.binding.set_project(choice if choice != "inbox" else None):
+            self._populate_projects()
+        self.editor.grab_focus()
+
+    def _changed(self, buffer: Gtk.TextBuffer) -> None:
+        self.binding.edit(buffer.get_text(*buffer.get_bounds(), True))
+
+    def _status_changed(self, binding: NoteBinding, text: str) -> None:
+        self.status.set_text(text or "Inbox")
+        self.retry.set_visible(binding.error is not None)
+        if text == "Saved" and binding.note:
+            self._suggest(binding)
+        else:
+            self._clear_suggestions()
+
+    def _clear_suggestions(self) -> None:
+        self.view_earlier.hide()
+        self._earlier_notes = []
+        self._lookup_key = None
+        if self._lookup_job is not None:
+            self._lookup_job.cancel()
+            self._lookup_job = None
+
+    def _suggest(self, binding: NoteBinding) -> None:
+        key = (binding.note_id, binding.revision, binding.generation)
+        if self._destroyed or self._dismissing or key in (self._lookup_key, self._dismissed_key):
+            return
+        self._clear_suggestions()
+        self._lookup_key = key
+        job = self._lookup.submit(binding.store.suggestions, binding.note_id)
+        self._lookup_job = job
+        job.add_done_callback(lambda result: GLib.idle_add(self._suggested, key, result))
+
+    def _suggested(self, key, job) -> bool:
+        if self._destroyed or self._lookup_key != key or self._lookup_job is not job:
+            return False
+        try:
+            self._earlier_notes = job.result()
+        except (OSError, CancelledError):
+            return False
+        self.view_earlier.set_visible(bool(self._earlier_notes))
+        return False
+
+    def _view_earlier(self, _button) -> None:
+        if not self._earlier_notes:
+            return
+        notes = self._earlier_notes
+        key = self._lookup_key
+        dialog = Gtk.Dialog(title="Earlier note", transient_for=self, modal=True)
+        dialog.set_default_size(440, 300)
+        dialog.add_button("Close", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Keep both", Gtk.ResponseType.REJECT)
+        dialog.add_button("Append dated observation", Gtk.ResponseType.ACCEPT)
+        content = dialog.get_content_area()
+        content.set_border_width(8)
+        selector = Gtk.ComboBoxText()
+        selector.get_accessible().set_name("Earlier notes")
+        for note in notes:
+            selector.append_text(f"{note.title} · {note.created_utc[:10]}")
+        content.pack_start(selector, False, False, 0)
+        preview = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        preview.get_accessible().set_name("Earlier note text")
+        selector.connect("changed", lambda combo: preview.get_buffer().set_text(notes[combo.get_active()].body))
+        selector.set_active(0)
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(preview)
+        content.pack_start(scroll, True, True, 0)
+        dialog.show_all()
+        choice = dialog.run()
+        target = notes[selector.get_active()]
+        dialog.destroy()
+        if self._destroyed or self._lookup_key != key:
+            return
+        if choice == Gtk.ResponseType.REJECT:
+            self._dismissed_key = key
+            self._clear_suggestions()
+        elif choice == Gtk.ResponseType.ACCEPT:
+            try:
+                self.binding.store.append_observation(self.binding.note_id, target.id, self.binding.revision)
+            except (OSError, ValueError) as exc:
+                self.status.set_text(f"Could not append the observation: {exc}")
+                return
+            self.destroy()
+
+    def _destroy(self, _window) -> None:
+        self._destroyed = True
+        self._clear_suggestions()
+        self._lookup.shutdown(wait=False, cancel_futures=True)
+        self.binding.discard()
+
+    def _retry(self, _button) -> None:
+        if isinstance(self.binding.error, NoteConflict):
+            self._resolve_conflict()
+        else:
+            self.binding.flush()
+
+    def _key_press(self, _widget, event) -> bool:
+        if event.keyval == Gdk.KEY_Escape or (
+            event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
+            and event.state & Gdk.ModifierType.CONTROL_MASK
+        ):
+            self.dismiss()
+            return True
+        return False
+
+    def _delete_event(self, _widget, _event) -> bool:
+        self.dismiss()
+        return True
+
+    def _cleared_choice(self) -> str:
+        dialog = Gtk.MessageDialog(
+            transient_for=self, modal=True, destroy_with_parent=True,
+            message_type=Gtk.MessageType.QUESTION, text="Delete this note from the Inbox?",
+        )
+        dialog.format_secondary_text("You cleared its text. Its last saved version is still available.")
+        dialog.add_button("Keep editing", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Restore saved text", Gtk.ResponseType.REJECT)
+        dialog.add_button("Delete note", Gtk.ResponseType.ACCEPT)
+        try:
+            choice = dialog.run()
+        finally:
+            dialog.destroy()
+        return {Gtk.ResponseType.REJECT: "restore", Gtk.ResponseType.ACCEPT: "delete"}.get(choice, "")
+
+    def _resolve_conflict(self) -> None:
+        old = self.binding
+        try:
+            current = old.store.get(old.note_id)
+        except OSError as exc:
+            self.status.set_text(f"Could not read Inbox: {exc}")
+            return
+        dialog = Gtk.MessageDialog(
+            transient_for=self, modal=True, destroy_with_parent=True,
+            message_type=Gtk.MessageType.WARNING, text=str(old.error),
+        )
+        dialog.add_button("Keep editing", Gtk.ResponseType.CANCEL)
+        if current:
+            dialog.add_button("Reload saved note", Gtk.ResponseType.REJECT)
+        if old.body.strip():
+            dialog.add_button("Save as a new note", Gtk.ResponseType.ACCEPT)
+        try:
+            choice = dialog.run()
+        finally:
+            dialog.destroy()
+        if choice not in (Gtk.ResponseType.REJECT, Gtk.ResponseType.ACCEPT):
+            return
+        if choice == Gtk.ResponseType.REJECT:
+            # The dialog ran a nested event loop while the writer was deciding.
+            try:
+                current = old.store.get(old.note_id)
+            except OSError as exc:
+                self.status.set_text(f"Could not reload: {exc}")
+                return
+            if current is None:
+                self.status.set_text("This note was deleted. Your text is still open.")
+                return
+            old.discard()
+            self.binding = NoteBinding(old.store, current, self._status_changed, preserve_cleared=True)
+            self._populate_projects()
+            self.editor.get_buffer().set_text(current.body)
+            self._status_changed(self.binding, "Saved")
+        else:
+            old.discard()
+            self.binding = NoteBinding(old.store, on_status=self._status_changed, preserve_cleared=True)
+            self.binding.set_project(old.project_id)
+            self.binding.edit(old.body)
+            if self.binding.close():
+                self.destroy()
+
+    def dismiss(self) -> None:
+        self._dismissing = True
+        try:
+            closed = self.binding.close()
+        finally:
+            self._dismissing = False
+        if closed:
+            self.destroy()
+        elif isinstance(self.binding.error, NoteConflict):
+            self._resolve_conflict()
+        elif self.binding.error is None and self.binding.note and not self.binding.body.strip():
+            choice = self._cleared_choice()
+            if choice == "restore":
+                self.editor.get_buffer().set_text(self.binding.note.body)
+            elif choice == "delete":
+                if self.binding.delete():
+                    self.destroy()
+                elif isinstance(self.binding.error, NoteConflict):
+                    self._resolve_conflict()
+
+
+class QuickNoteApplication(Gtk.Application):
+    def __init__(
+        self, store: NoteStore | None = None,
+        application_id: str = "dev.abby.markveil.QuickNote",
+    ) -> None:
+        super().__init__(application_id=application_id)
+        self.store = store if store is not None else NoteStore()
+
+    def do_activate(self) -> None:
+        windows = self.get_windows()
+        if windows:
+            windows[0].present()
+            return
+        window = QuickNoteWindow(self, self.store)
+        window.show_all()
+        window.present()
+        window.editor.grab_focus()
+
+
+def run_quick_note(prog: str) -> int:
+    return int(QuickNoteApplication().run([prog]))

@@ -1,0 +1,134 @@
+{
+  "buffers": [
+    {
+      "file": "saved.txt",
+      "file_size": 22,
+      "file_write_time": 134413913924377013,
+      "settings": {
+        "buffer_size": 22,
+        "line_ending": "Unix"
+      }
+    },
+    {
+      "contents": "Original disk text.\nThese edits exist in the workspace only.\n",
+      "file": "edited.txt",
+      "file_size": 20,
+      "file_write_time": 134413913924377584,
+      "settings": {
+        "buffer_size": 61,
+        "line_ending": "Unix"
+      },
+      "undo_stack": [
+        [
+          1,
+          1,
+          "append",
+          {
+            "characters": "These edits exist in the workspace only.\n"
+          },
+          "AQAAABQAAAAAAAAAPQAAAAAAAAAAAAAA",
+          "AQAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPC/"
+        ]
+      ]
+    },
+    {
+      "contents": "Unfiled field observation.\nSecond line.\n",
+      "settings": {
+        "buffer_size": 40,
+        "line_ending": "Unix",
+        "name": "Unfiled field observation."
+      },
+      "undo_stack": [
+        [
+          1,
+          1,
+          "append",
+          {
+            "characters": "Unfiled field observation.\nSecond line.\n"
+          },
+          "AQAAAAAAAAAAAAAAKAAAAAAAAAAAAAAA",
+          "AQAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPC/"
+        ]
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "sheets": [
+        {
+          "buffer": 0,
+          "file": "saved.txt",
+          "semi_transient": false,
+          "settings": {
+            "buffer_size": 22,
+            "regions": {},
+            "selection": [
+              [
+                0,
+                0
+              ]
+            ],
+            "settings": {
+              "syntax": "Packages/Text/Plain text.tmLanguage"
+            },
+            "translation.x": 0.0,
+            "translation.y": 0.0,
+            "zoom_level": 1.0
+          },
+          "stack_index": 2,
+          "stack_multiselect": false,
+          "type": "text"
+        },
+        {
+          "buffer": 1,
+          "file": "edited.txt",
+          "semi_transient": false,
+          "settings": {
+            "buffer_size": 61,
+            "regions": {},
+            "selection": [
+              [
+                0,
+                0
+              ]
+            ],
+            "settings": {
+              "syntax": "Packages/Text/Plain text.tmLanguage"
+            },
+            "translation.x": 0.0,
+            "translation.y": 0.0,
+            "zoom_level": 1.0
+          },
+          "stack_index": 1,
+          "stack_multiselect": false,
+          "type": "text"
+        },
+        {
+          "buffer": 2,
+          "selected": true,
+          "semi_transient": false,
+          "settings": {
+            "buffer_size": 40,
+            "regions": {},
+            "selection": [
+              [
+                0,
+                0
+              ]
+            ],
+            "settings": {
+              "auto_name": "Unfiled field observation.",
+              "syntax": "Packages/Text/Plain text.tmLanguage"
+            },
+            "translation.x": 0.0,
+            "translation.y": 0.0,
+            "zoom_level": 1.0
+          },
+          "stack_index": 0,
+          "stack_multiselect": false,
+          "type": "text"
+        }
+      ]
+    }
+  ]
+}

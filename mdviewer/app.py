@@ -5,15 +5,18 @@ from __future__ import annotations
 import sys
 from copy import deepcopy
 from dataclasses import replace
+from io import StringIO
 from os.path import isfile
 from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
+from uuid import uuid4
 
 import gi
 
-from mdviewer.session import SessionSnapshot, SessionStore
+from mdviewer.notes_store import NoteConflict, NoteStore
+from mdviewer.session import SessionSnapshot, SessionStore, TabSnapshot
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
@@ -21,7 +24,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer import APP_ID, clipboard as _clipboard_mod  # noqa: E402
-from mdviewer.cli import LaunchOptions  # noqa: E402
+from mdviewer.cli import LaunchOptions, parse_args  # noqa: E402
 from mdviewer.clipboard import read_clipboard_smart, write_clipboard_text  # noqa: E402
 from mdviewer.config import (  # noqa: E402
     AppConfig,
@@ -39,12 +42,14 @@ from mdviewer.dialogs import (  # noqa: E402
     prompt_discard_changes,
 )
 from mdviewer.diff_engine import diff_files, diff_git_head  # noqa: E402
+from mdviewer.excerpt_dialog import ExcerptDialog  # noqa: E402
 from mdviewer.gtk_styles import build_gtk_css, detect_system_dark  # noqa: E402
 from mdviewer.markdown_engine import HeadingItem  # noqa: E402
+from mdviewer.parked_work import Claim, Group, ParkedWork  # noqa: E402
 from mdviewer.project_document import ProjectDocument  # noqa: E402
-from mdviewer.review_comments import ReviewComment  # noqa: E402
+from mdviewer.review_comments import ReviewComment, ReviewSession  # noqa: E402
 from mdviewer.sidebar import DocumentSidebar  # noqa: E402
-from mdviewer.tab import DocumentTab  # noqa: E402
+from mdviewer.tab import DocumentTab, _parse_line_anchor  # noqa: E402
 from mdviewer.themes import (  # noqa: E402
     THEMES,
     THEME_ORDER,
@@ -119,15 +124,21 @@ class MarkdownViewerApp(Gtk.Application):
         launch_options: LaunchOptions | None = None,
         *,
         application_id: str | None = APP_ID,
+        share_files: bool = False,
     ) -> None:
-        super().__init__(
-            application_id=application_id,
-            flags=Gio.ApplicationFlags.NON_UNIQUE,
-        )
-        self.launch_options: LaunchOptions = launch_options or LaunchOptions(files=[])
+        options = launch_options or LaunchOptions(files=[])
+        flags = Gio.ApplicationFlags.NON_UNIQUE
+        if application_id and share_files:
+            flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE | Gio.ApplicationFlags.HANDLES_OPEN
+        super().__init__(application_id=application_id, flags=flags)
+        self.launch_options = options
         self.config: AppConfig = load_config()
         self._saved_config = deepcopy(self.config)
         self._session_store = SessionStore()
+        self.note_store = NoteStore()
+        self.parked_work = ParkedWork(self.note_store)
+        self._resumed_work: dict[str, Claim] = {}
+        self._deferred_note_snapshots: list[TabSnapshot] = []
         self._session_saved_on_exit = False
         if self.launch_options.theme:
             self.config.theme = self.launch_options.theme
@@ -166,6 +177,31 @@ class MarkdownViewerApp(Gtk.Application):
         if app_id:
             GLib.set_prgname(app_id)
             Gdk.set_program_class(app_id)
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        if self.window is None:
+            self.activate()
+        if command_line.get_is_remote():
+            # stdin and standalone modes have already been handled by the calling process.
+            try:
+                options = parse_args(command_line.get_arguments()[1:], stdin_stream=StringIO())
+            except SystemExit as exc:
+                return int(exc.code)
+            cwd = Path(command_line.get_cwd() or ".")
+            paths = [str(cwd / Path(name).expanduser()) for name in options.files]
+            self._open_launch_files(replace(options, files=paths))
+        self.window.present()
+        return 0
+
+    def do_open(self, files, _n_files, _hint) -> None:
+        paths = [file.get_path() for file in files if file.is_native()]
+        options = LaunchOptions(files=paths)
+        if self.window is None:
+            self.launch_options = options
+            self.activate()
+        else:
+            self._open_launch_files(options)
+        self.window.present()
 
     def do_activate(self) -> None:
         if self.window is not None:
@@ -270,6 +306,9 @@ class MarkdownViewerApp(Gtk.Application):
             on_open_clipboard=self.action_open_clipboard,
             on_open_clipboard_entry=self._open_clipboard_history_entry,
             on_open_recent=self.open_file,
+            on_find_notes=self.action_find_notes,
+            on_open_inbox=self.action_open_inbox,
+            on_resume_work=self.action_resume_work,
         )
         self._content_stack.add_named(self.welcome_view, "welcome")
 
@@ -400,6 +439,12 @@ class MarkdownViewerApp(Gtk.Application):
 
         main = page("main")
         self._add_menu_action(main, pop, "New Document", self.action_new_tab, "Ctrl+N")
+        self._add_menu_action(main, pop, "Quick Note", self.action_quick_note)
+        self._add_menu_action(main, pop, "Inbox", self.action_open_inbox)
+        self._add_menu_action(main, pop, "Find Notes", self.action_find_notes, "Ctrl+Shift+F")
+        self._menu_park = self._add_menu_action(main, pop, "Park documents…", self.action_park_documents)
+        self._add_menu_action(main, pop, "Resume work…", self.action_resume_work)
+        self._add_menu_action(main, pop, "Import Sublime workspace…", self.action_import_sublime)
         self._add_menu_action(main, pop, "Open Clipboard", self.action_open_clipboard, "Ctrl+Shift+V")
         self._add_menu_action(main, pop, "Clipboard History", self.action_clipboard_history)
         submenu(main, "Recent Files", "recent")
@@ -407,6 +452,15 @@ class MarkdownViewerApp(Gtk.Application):
         separator(main)
         self._menu_save_as = self._add_menu_action(
             main, pop, "Save As…", self.action_save_as, "Ctrl+Shift+S"
+        )
+        self._menu_keep_note = self._add_menu_action(
+            main, pop, "Keep in Inbox", self.action_keep_in_inbox
+        )
+        self._menu_export_note = self._add_menu_action(
+            main, pop, "Export Markdown…", self.action_save_as, "Ctrl+Shift+S"
+        )
+        self._menu_delete_note = self._add_menu_action(
+            main, pop, "Delete from Inbox…", self.action_delete_note
         )
         self._menu_print = self._add_menu_action(
             main, pop, "Print / Export PDF…", self.action_print, "Ctrl+P"
@@ -429,6 +483,9 @@ class MarkdownViewerApp(Gtk.Application):
         self._add_menu_action(review, pop, "Visual Diff…", self.action_open_diff_picker, "Ctrl+D")
         self._menu_add_comment = self._add_menu_action(
             review, pop, "Add Review Comment", self.action_add_comment, "Ctrl+Shift+M"
+        )
+        self._menu_excerpt = self._add_menu_action(
+            review, pop, "Add selection to note…", self.action_add_excerpt
         )
         self._menu_export_reviews = self._add_menu_action(
             review, pop, "Export Review Comments…", self.action_export_reviews
@@ -620,19 +677,25 @@ class MarkdownViewerApp(Gtk.Application):
             return
 
         if opts.files:
-            for idx, file_path in enumerate(opts.files):
-                self.open_file(
-                    file_path,
-                    mode=opts.mode,
-                    watch=opts.watch,
-                    readonly=opts.readonly,
-                    line=opts.line if idx == 0 else None,
-                    section=opts.section if idx == 0 else None,
-                )
+            # An ordinary first launch may come from Files. Restore unsaved work
+            # before focusing the requested paths, just as on a launcher start.
+            if self.get_flags() & Gio.ApplicationFlags.HANDLES_OPEN:
+                self._restore_session()
+            self._open_launch_files(opts)
             return
 
         if not (opts.quick or opts.readonly):
             self._restore_session()
+
+    def _open_launch_files(self, opts: LaunchOptions) -> None:
+        for idx, file_path in enumerate(opts.files):
+            tab = self.open_file(
+                file_path, mode=opts.mode, watch=opts.watch, readonly=opts.readonly,
+                line=opts.line if idx == 0 else None,
+                section=opts.section if idx == 0 else None,
+            )
+            if tab and opts.mode != "preview" and tab.view_mode != opts.mode:
+                tab.set_view_mode(opts.mode)
 
     def _open_clipboard_project(self, token: str) -> None:
         def unavailable() -> None:
@@ -674,19 +737,16 @@ class MarkdownViewerApp(Gtk.Application):
         for snapshot in snapshots:
             active_tab = None
             for index, saved in enumerate(snapshot.tabs):
-                unavailable_path = None
-                if saved.file_path and not isfile(saved.file_path):
-                    if saved.text is None:
+                if saved.note_id:
+                    tab = self._restore_note(saved)
+                    if tab is None:
                         continue
-                    unavailable_path = saved.file_path
-                    saved = replace(saved, file_path=None, watch_enabled=False, dirty=True)
-
-                tab = self._add_tab(self._create_document_tab(restored=saved))
-                if unavailable_path:
-                    tab.show_notice(
-                        f"Recovered draft for {unavailable_path}.",
-                        Gtk.MessageType.WARNING,
-                    )
+                else:
+                    if saved.file_path and not isfile(saved.file_path):
+                        if saved.text is None and not saved.resumed_members:
+                            continue
+                        saved = self._missing_parked_file(saved)
+                    tab = self._add_tab(self._create_document_tab(restored=saved))
                 selected_tab = tab
                 if index == snapshot.active_tab:
                     active_tab = tab
@@ -694,6 +754,195 @@ class MarkdownViewerApp(Gtk.Application):
 
         if selected_tab is not None:
             self.notebook.set_current_page(self.notebook.page_num(selected_tab))
+
+    def _restore_note(self, saved: TabSnapshot) -> DocumentTab | None:
+        try:
+            note = self.note_store.get(saved.note_id)
+        except OSError as exc:
+            # Keep the session reference and its comments for the next launch.
+            self._deferred_note_snapshots.append(saved)
+            self.show_status_toast(f"Could not open Inbox note “{saved.display_name}”: {exc}")
+            return None
+        if note is None:
+            message = f"“{saved.display_name}” was deleted from the Inbox."
+            if not saved.comments:
+                self.show_status_toast(message)
+                return None
+            tab = self._add_tab(self._create_document_tab(restored=replace(
+                saved, note_id=None, file_path=None, text="", dirty=False,
+                display_name=f"Reviews for {saved.display_name}",
+            )))
+            tab.show_notice(f"{message} Your review comments were recovered.", Gtk.MessageType.WARNING)
+            return tab
+
+        existing = self._find_note_tab(note.id)
+        if existing is None:
+            tab = self._create_document_tab(restored=replace(
+                saved, text=note.body, display_name=note.title, dirty=False,
+            ))
+            tab.bind_note(self.note_store, note)
+            return self._add_tab(tab)
+        # Independent windows can snapshot separate reviews for the same note.
+        comments = existing.review_session.list()
+        for comment in saved.comments or ():
+            if comment not in comments:
+                if any(other.id == comment.id for other in comments):
+                    comment = replace(comment, id=uuid4().hex)
+                comments.append(comment)
+        existing.review_session = ReviewSession(
+            comments, has_unexported_changes=existing.has_unexported_comments() or saved.comments_dirty,
+        )
+        existing.resumed_members.update(saved.resumed_members or {})
+        if saved.next_step:
+            existing.show_next_step(saved.next_step)
+        return existing
+
+    @staticmethod
+    def _missing_parked_file(saved: TabSnapshot) -> TabSnapshot:
+        recovered = saved.text is not None or bool(saved.comments)
+        message = (
+            f"Recovered draft for {saved.file_path}." if recovered
+            else f"File no longer exists at {saved.file_path}."
+        )
+        return replace(
+            saved, file_path=None, watch_enabled=False, readonly=saved.readonly or not recovered,
+            dirty=recovered, recovery_notice=message,
+        )
+
+    def park_documents(
+        self, tabs: list[DocumentTab], name: str, next_step: str = "",
+    ) -> Group | None:
+        selected = set(tabs)
+        ordered = [tab for tab in self.get_all_tabs() if tab in selected]
+        if not ordered or set(ordered) != selected or any(self._park_unavailable(tab) for tab in ordered):
+            self.show_status_toast("Select open documents that are available to park.")
+            return None
+        for tab in ordered:
+            if tab.note_binding and not self._flush_note(tab):
+                return None
+        active = self.get_active_tab()
+        active_index = ordered.index(active) if active in selected else 0
+        snapshots = [tab.snapshot(flush_note=False) for tab in ordered]
+        captured = [(tab.edit_generation, tab.get_text()) for tab in ordered]
+        try:
+            group = self.parked_work.park(name, next_step, snapshots, active_index)
+        except (OSError, ValueError) as exc:
+            self.show_status_toast(f"Could not park documents: {exc}")
+            return None
+
+        changed = 0
+        for tab, saved, version in zip(ordered, snapshots, captured):
+            if self.notebook.page_num(tab) < 0:
+                continue
+            if (self._park_unavailable(tab) or tab.snapshot(flush_note=False) != saved
+                    or (tab.edit_generation, tab.get_text()) != version):
+                changed += 1
+            else:
+                self._remove_tab(tab)
+        if changed:
+            self.show_status_toast(f"Parked “{group.name}”. Changed documents stayed open.")
+        else:
+            self.show_status_toast(f"Parked “{group.name}”.")
+        return group
+
+    def resume_work(self, group_id: str) -> bool:
+        assert self.notebook is not None
+        claim = self._resumed_work.get(group_id)
+        already_resumed = claim is not None
+        if claim is None:
+            try:
+                claim = self.parked_work.claim(group_id)
+            except BlockingIOError:
+                self.show_status_toast("This group is open in another Markveil window.")
+                return False
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                self.show_status_toast(f"Could not open parked work: {exc}")
+                return False
+        group = claim.group
+        selected = self.get_active_tab()
+        try:
+            members = [
+                self._resume_member(group_id, member, reopen=not already_resumed)
+                for member in group.members
+            ]
+        except (GLib.Error, OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self.show_status_toast(f"Could not resume all documents: {exc}")
+            return False
+        else:
+            self._resumed_work[group_id] = claim
+        finally:
+            if group_id not in self._resumed_work:
+                claim.release()
+
+        active = members[group.active_index] or next((tab for tab in members if tab), None)
+        if active is not None:
+            active.show_next_step(group.next_step)
+            self.notebook.set_current_page(self.notebook.page_num(active))
+        elif selected is not None:
+            self.notebook.set_current_page(self.notebook.page_num(selected))
+        return True
+
+    def _resume_member(
+        self, group_id: str, saved: TabSnapshot, *, reopen: bool,
+    ) -> DocumentTab | None:
+        tabs = self.get_all_tabs()
+        for tab in tabs:
+            if tab.resumed_members.get(group_id) == saved.member_id:
+                return tab
+        if not reopen:
+            return None
+
+        note = self.note_store.get(saved.note_id) if saved.note_id else None
+        missing_file = saved.file_path and not isfile(saved.file_path)
+        existing = next((
+            tab for tab in tabs
+            if tab.member_id == saved.member_id
+            or (saved.file_path and tab.current_file == saved.file_path)
+            or (saved.note_id and tab.note_binding and tab.note_binding.note_id == saved.note_id)
+        ), None)
+        if existing is not None:
+            current = existing.snapshot(flush_note=False)
+            expected_text = note.body if note is not None else saved.text
+            if (
+                not missing_file and not self._park_unavailable(existing)
+                and current.file_path == saved.file_path and current.note_id == saved.note_id
+                and current.comments == saved.comments and current.comments_dirty == saved.comments_dirty
+                and current.dirty == saved.dirty and current.readonly == saved.readonly
+                and current.disk_digest == saved.disk_digest
+                and (expected_text is None or existing.get_text() == expected_text)
+            ):
+                existing.set_view_mode(saved.view_mode)
+                existing.set_watch_enabled(saved.watch_enabled)
+                existing.restore_cursor(saved.cursor_line, saved.cursor_column)
+                existing.resumed_members[group_id] = saved.member_id
+                return existing
+
+        restored = saved
+        if missing_file:
+            restored = self._missing_parked_file(saved)
+        elif saved.note_id and note is None:
+            restored = replace(
+                saved, note_id=None, text="", readonly=not saved.comments,
+                recovery_notice=f"“{saved.display_name}” was deleted from the Inbox.",
+            )
+        elif existing is not None:
+            text = note.body if note else saved.text
+            if saved.file_path and text is None:
+                text = Path(saved.file_path).read_text(encoding="utf-8", errors="replace")
+            restored = replace(
+                saved, note_id=None, file_path=None, text=text, dirty=True, watch_enabled=False,
+                recovery_notice=f"Recovered the parked version of {saved.file_path or saved.display_name}.",
+            )
+        elif note is not None:
+            restored = replace(saved, text=note.body, display_name=note.title)
+        if existing is not None:
+            restored = replace(restored, member_id=None)
+        tab = self._create_document_tab(restored=restored)
+        if restored.note_id and note is not None:
+            tab.bind_note(self.note_store, note)
+            tab.restore_cursor(saved.cursor_line, saved.cursor_column)
+        tab.resumed_members[group_id] = saved.member_id
+        return self._add_tab(tab)
 
     def _start_deferred_clipboard_launch(self) -> None:
         """Open Clipboard Studio cleanly under Wayland by deferring read until focus/map."""
@@ -875,7 +1124,11 @@ class MarkdownViewerApp(Gtk.Application):
                 if existing.current_file == resolved:
                     self.notebook.set_current_page(idx)
                     if section:
-                        existing.scroll_to_slug(section)
+                        anchor = _parse_line_anchor(section)
+                        if anchor:
+                            existing.scroll_to_line(*anchor)
+                        else:
+                            existing.scroll_to_slug(section)
                     if line:
                         existing.scroll_to_line(line)
                     if watch and not existing.watch_enabled:
@@ -917,6 +1170,77 @@ class MarkdownViewerApp(Gtk.Application):
         )
         return self._add_tab(tab)
 
+    def _find_note_tab(self, note_id: str) -> DocumentTab | None:
+        for tab in self.get_all_tabs():
+            if tab.note_binding and tab.note_binding.note_id == note_id:
+                return tab
+        return None
+
+    def open_note(self, note_id: str) -> DocumentTab | None:
+        existing = self._find_note_tab(note_id)
+        if existing is not None:
+            self.notebook.set_current_page(self.notebook.page_num(existing))
+            return existing
+        try:
+            note = self.note_store.get(note_id)
+        except OSError as exc:
+            self.show_status_toast(f"Could not open the Inbox note: {exc}")
+            return None
+        if note is None:
+            self.show_status_toast("This note was deleted from the Inbox.")
+            return None
+        tab = self._create_document_tab(initial_text=note.body, display_name=note.title, view_mode="edit")
+        tab.bind_note(self.note_store, note)
+        return self._add_tab(tab)
+
+    def action_add_excerpt(self) -> None:
+        tab = self.get_active_tab()
+        if tab:
+            tab.request_add_excerpt()
+
+    def _review_excerpt(self, excerpt) -> None:
+        try:
+            notes = self.note_store.list_recent()
+        except OSError as exc:
+            self.show_status_toast(f"Could not read destination notes: {exc}")
+            return
+        dialog = ExcerptDialog(self.window, excerpt, notes)
+        operation_id, new_note_id = str(uuid4()), str(uuid4())
+        try:
+            while dialog.run() == Gtk.ResponseType.ACCEPT:
+                destination = dialog.notes.get(dialog.destination.get_active_id())
+                note_id = destination.id if destination else new_note_id
+                tab = self._find_note_tab(note_id)
+                if tab and not self._flush_note(tab):
+                    dialog.message.set_text("Resolve the open note’s edits or select another destination.")
+                    continue
+                try:
+                    saved = self.note_store.append_excerpt(
+                        operation_id, note_id, destination.revision if destination else None,
+                        replace(excerpt, observation=dialog.get_observation()),
+                    )
+                except NoteConflict:
+                    try:
+                        dialog.set_notes(self.note_store.list_recent())
+                    except OSError as exc:
+                        dialog.message.set_text(f"Could not reload the destination: {exc}")
+                        continue
+                    if note_id in dialog.notes:
+                        dialog.message.set_text("The destination changed. Review its text and confirm again.")
+                    else:
+                        dialog.message.set_text("The destination was deleted. Choose where to save the excerpt.")
+                    continue
+                except (OSError, ValueError) as exc:
+                    dialog.message.set_text(f"Could not add the selection: {exc}")
+                    continue
+                tab = self._find_note_tab(saved.id)
+                if tab:
+                    tab.bind_note(self.note_store, saved)
+                self.show_status_toast(f"Added selection to “{saved.title}”.")
+                return
+        finally:
+            dialog.destroy()
+
     def _create_document_tab(self, **document_options) -> DocumentTab:
         return DocumentTab(
             theme_id=self.resolved_theme,
@@ -931,6 +1255,8 @@ class MarkdownViewerApp(Gtk.Application):
             on_open_file_request=self._on_tab_open_file_request,
             on_always_allow_remote=self._on_always_allow_remote,
             on_comment_added=self._on_tab_comment_added,
+            on_add_excerpt=self._review_excerpt,
+            on_open_note=self.open_note,
             on_status_message=self.show_status_toast,
             on_confirm_leave=self._confirm_leave_tab,
             on_file_navigated=self._on_tab_file_navigated,
@@ -947,7 +1273,10 @@ class MarkdownViewerApp(Gtk.Application):
     def _confirm_leave_tab(self, tab: DocumentTab, *, closing: bool = False) -> bool:
         """Confirm discarding/saving unsaved edits or unexported review comments."""
         verb = "closing" if closing else "navigating away"
-        if tab.dirty:
+        if tab.note_binding:
+            if not self._flush_note(tab):
+                return False
+        elif tab.dirty:
             resp = prompt_discard_changes(
                 self.window,
                 f"Save changes to “{tab.display_name}” before {verb}?",
@@ -985,10 +1314,12 @@ class MarkdownViewerApp(Gtk.Application):
     def close_tab(self, tab: DocumentTab, *, force: bool = False) -> bool:
         if self.notebook is None:
             return False
-        if not force and (tab.dirty or tab.has_unexported_comments()):
+        if tab.note_binding or (not force and (tab.dirty or tab.has_unexported_comments())):
             if not self._confirm_leave_tab(tab, closing=True):
                 return False
+        return self._remove_tab(tab)
 
+    def _remove_tab(self, tab: DocumentTab) -> bool:
         page_num = self.notebook.page_num(tab)
         if page_num < 0:
             return False
@@ -1084,9 +1415,16 @@ class MarkdownViewerApp(Gtk.Application):
         self._watch_btn.set_visible(has_tab and not self.quick_mode and bool(tab.current_file))
         self._agent_btn.set_sensitive(has_tab and not self.quick_mode)
         self._menu_save_as.set_sensitive(has_tab and not tab.readonly)
+        is_note = bool(tab and tab.note_binding)
+        self._menu_save_as.set_visible(not is_note)
+        self._menu_keep_note.set_visible(bool(tab and not is_note and not tab.current_file))
+        self._menu_export_note.set_visible(is_note)
+        self._menu_delete_note.set_visible(is_note)
         self._menu_print.set_sensitive(has_tab)
+        self._menu_park.set_sensitive(has_tab)
         self._menu_copy_path.set_sensitive(has_tab and bool(tab.current_file))
         self._menu_add_comment.set_sensitive(has_tab and not tab.diff_active)
+        self._menu_excerpt.set_sensitive(has_tab and not tab.diff_active)
         self._menu_export_reviews.set_sensitive(has_tab and len(tab.review_session) > 0)
         self._menu_status_bar_btn.set_sensitive(not self.quick_mode)
         if self.sidebar is not None:
@@ -1139,7 +1477,10 @@ class MarkdownViewerApp(Gtk.Application):
             window_title = f"{title} (unsaved)" if tab.dirty else title
             self.window.set_title(f"{window_title} — Markveil")
             self._location.set_text(title)
-            self._location.set_tooltip_text(tab.current_file)
+            location = tab.current_file
+            if tab.note_binding:
+                location = f"Inbox · Imported from Sublime: {tab.import_source}" if tab.import_source else "Inbox"
+            self._location.set_tooltip_text(location)
             self._location.get_accessible().set_description("Unsaved changes" if tab.dirty else "")
             row = self._document_rows.get(tab)
             if row is not None:
@@ -1263,6 +1604,225 @@ class MarkdownViewerApp(Gtk.Application):
         if not _clipboard_mod.show_clipboard_history():
             self.show_status_toast("Could not open Clipboard History.")
 
+    def _park_unavailable(self, tab: DocumentTab) -> str:
+        if self._project_document and self._project_document.is_bound(tab):
+            return "This document is attached to a clipboard recording."
+        if (tab.clipboard_mode or tab.clipboard_project) and not tab.current_file:
+            return "This clipboard capture is temporary."
+        return ""
+
+    def _save_park_copy(self, tab: DocumentTab, parent: Gtk.Window) -> DocumentTab | None:
+        chooser = Gtk.FileChooserNative.new(
+            "Save a copy to park", parent, Gtk.FileChooserAction.SAVE, "_Save", "_Cancel",
+        )
+        chooser.set_do_overwrite_confirmation(True)
+        chooser.set_current_name(f"{Path(tab.display_name).stem} copy.md")
+        try:
+            if chooser.run() != Gtk.ResponseType.ACCEPT or not chooser.get_filename():
+                return None
+            path = Path(chooser.get_filename()).resolve()
+        finally:
+            chooser.destroy()
+        if any(t.current_file and Path(t.current_file).resolve() == path for t in self.get_all_tabs()):
+            self.show_status_toast("Choose a separate file for the copy. This file is already open.")
+            return None
+        # The original recording can continue receiving clips while the chooser is open.
+        saved = replace(tab.snapshot(), display_name=path.name, file_path=None, text=tab.get_text(),
+                        clipboard_mode=False, clipboard_project=False, watch_enabled=False,
+                        readonly=False, member_id=None, resumed_members=None)
+        copy = self._create_document_tab(restored=saved)
+        if not copy.save(str(path)):
+            copy.cleanup()
+            copy.destroy()
+            self.show_status_toast(f"Could not save the copy to {path}.")
+            return None
+        self._record_recent_file(str(path))
+        return self._add_tab(copy)
+
+    def action_park_documents(self) -> None:
+        from mdviewer.park_dialogs import choose_park_documents
+
+        choices = choose_park_documents(
+            self.window, self.get_all_tabs(), unavailable_reason=self._park_unavailable,
+            save_copy=self._save_park_copy,
+        )
+        if choices:
+            self.park_documents(*choices)
+
+    def action_resume_work(self) -> None:
+        from mdviewer.park_dialogs import choose_resume_work
+
+        try:
+            groups = self.parked_work.list_groups()
+        except OSError as exc:
+            self.show_status_toast(f"Could not list parked work: {exc}")
+            return
+        group_id = choose_resume_work(self.window, groups)
+        if group_id:
+            self.resume_work(group_id)
+
+    def action_quick_note(self) -> None:
+        from mdviewer.history_ipc import launch
+
+        try:
+            launch(["--quick-note"])
+        except OSError as exc:
+            self.show_status_toast(f"Could not open Quick Note: {exc}")
+
+    def _show_notes_picker(self, *, inbox_only: bool) -> None:
+        from mdviewer.notes_picker import NotesPicker
+
+        picker = NotesPicker(self, inbox_only=inbox_only)
+        picker.show_all()
+        picker.present()
+        picker.search.grab_focus()
+
+    def action_find_notes(self) -> None:
+        self._show_notes_picker(inbox_only=False)
+
+    def action_open_inbox(self) -> None:
+        self._show_notes_picker(inbox_only=True)
+
+    def action_import_sublime(self) -> None:
+        chooser = Gtk.FileChooserNative.new("Import Sublime workspace", self.window,
+                                             Gtk.FileChooserAction.OPEN, "Preview", "Cancel")
+        workspace_filter = Gtk.FileFilter()
+        workspace_filter.set_name("Sublime workspace (*.sublime-workspace)")
+        workspace_filter.add_pattern("*.sublime-workspace")
+        chooser.add_filter(workspace_filter)
+        try:
+            path = chooser.get_filename() if chooser.run() == Gtk.ResponseType.ACCEPT else None
+        finally:
+            chooser.destroy()
+        if path:
+            self._preview_sublime_workspace(path)
+
+    def _preview_sublime_workspace(self, path) -> None:
+        from mdviewer.sublime_dialog import SublimeImportDialog
+        from mdviewer.sublime_import import load_workspace
+
+        try:
+            workspace = load_workspace(path)
+            history = self.note_store.import_history(workspace.identity)
+        except (ValueError, OSError) as exc:
+            error = Gtk.MessageDialog(transient_for=self.window, modal=True,
+                                      message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
+                                      text="Could not preview the workspace")
+            error.format_secondary_text(str(exc))
+            try:
+                error.run()
+            finally:
+                error.destroy()
+            return
+        dialog = SublimeImportDialog(self.window, workspace, history, self.note_store)
+        try:
+            while dialog.run() == Gtk.ResponseType.ACCEPT:
+                try:
+                    imported, skipped = self.note_store.import_buffers(
+                        workspace.identity, dialog.selected_buffers(),
+                    )
+                except (ValueError, OSError) as exc:
+                    dialog.status.set_text(f"Could not import the selection: {exc}")
+                    continue
+                self.show_status_toast(f"Imported {imported} · skipped {skipped} previously imported.")
+                break
+        finally:
+            dialog.destroy()
+
+    def action_keep_in_inbox(self) -> bool:
+        tab = self.get_active_tab()
+        if tab is None or tab.note_binding or tab.current_file:
+            return False
+        selected = tab.source_buffer.get_selection_bounds()
+        body = tab.source_buffer.get_text(*selected, True) if selected else tab.get_text()
+        try:
+            note = self.note_store.create(str(uuid4()), body)
+        except (OSError, ValueError) as exc:
+            tab.show_notice(f"Could not keep this draft: {exc}", Gtk.MessageType.ERROR)
+            return False
+        self.open_note(note.id)
+        self.show_status_toast("Kept in Inbox")
+        return True
+
+    def _flush_note(self, tab: DocumentTab) -> bool:
+        binding = tab.note_binding
+        if binding.flush():
+            return True
+        if isinstance(binding.error, NoteConflict):
+            return self._resolve_note_conflict(tab)
+        tab.show_notice(f"Could not save to Inbox: {binding.error}. Press Ctrl+S to retry.",
+                        Gtk.MessageType.ERROR)
+        return False
+
+    def _resolve_note_conflict(self, tab: DocumentTab) -> bool:
+        try:
+            stored = self.note_store.get(tab.note_binding.note_id)
+        except OSError as exc:
+            tab.show_notice(f"Could not read the current note: {exc}", Gtk.MessageType.ERROR)
+            return False
+        dialog = Gtk.MessageDialog(
+            transient_for=self.window, modal=True, message_type=Gtk.MessageType.WARNING,
+            text="This note changed in another window." if stored else "This Inbox note was deleted.",
+        )
+        dialog.format_secondary_text("Your text is still open in this tab.")
+        dialog.add_button("Keep editing", Gtk.ResponseType.CANCEL)
+        if stored:
+            dialog.add_button("Reload stored version", Gtk.ResponseType.APPLY)
+        dialog.add_button("Save as a new note", Gtk.ResponseType.ACCEPT)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        response = dialog.run()
+        dialog.destroy()
+        if response == Gtk.ResponseType.ACCEPT:
+            try:
+                stored = self.note_store.create(str(uuid4()), tab.get_text())
+            except (OSError, ValueError) as exc:
+                tab.show_notice(f"Could not create the new note: {exc}", Gtk.MessageType.ERROR)
+                return False
+        elif response == Gtk.ResponseType.APPLY:
+            try:
+                stored = self.note_store.get(tab.note_binding.note_id)
+            except OSError as exc:
+                tab.show_notice(f"Could not reload the note: {exc}", Gtk.MessageType.ERROR)
+                return False
+            if stored is None:
+                tab.show_notice("The note was deleted. Press Ctrl+S to save a new note.",
+                                Gtk.MessageType.WARNING)
+                return False
+        else:
+            return False
+        tab.bind_note(self.note_store, stored)
+        return True
+
+    def action_delete_note(self) -> bool:
+        tab = self.get_active_tab()
+        if tab is None or tab.note_binding is None:
+            return False
+        binding = tab.note_binding
+        if not self._confirm_leave_tab(tab, closing=True) or tab.note_binding is not binding:
+            return False
+        dialog = Gtk.MessageDialog(
+            transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
+            text=f"Delete “{tab.display_name}” from the Inbox?",
+        )
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Delete from Inbox", Gtk.ResponseType.ACCEPT)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        response = dialog.run()
+        dialog.destroy()
+        if response != Gtk.ResponseType.ACCEPT:
+            return False
+        if not binding.delete():
+            if isinstance(binding.error, NoteConflict):
+                self._resolve_note_conflict(tab)
+            else:
+                tab.show_notice(f"Could not delete the note: {binding.error}", Gtk.MessageType.ERROR)
+            return False
+        binding.discard()
+        tab.note_binding = None
+        self.close_tab(tab, force=True)
+        self.show_status_toast("Deleted from Inbox")
+        return True
+
     def action_open_clipboard(self) -> None:
         payload = read_clipboard_smart(prefer_html_convert=True, record_history=False)
         if payload.text:
@@ -1296,6 +1856,8 @@ class MarkdownViewerApp(Gtk.Application):
     def _save_tab(self, tab: DocumentTab) -> bool:
         if tab.readonly:
             return False
+        if tab.note_binding:
+            return self._flush_note(tab)
         if tab.current_file:
             return tab.save()
         return self._save_tab_as(tab)
@@ -1304,7 +1866,7 @@ class MarkdownViewerApp(Gtk.Application):
         if tab.readonly:
             return False
         fc = Gtk.FileChooserNative.new(
-            "Save Document As",
+            "Export Markdown" if tab.note_binding else "Save Document As",
             self.window,
             Gtk.FileChooserAction.SAVE,
             "_Save",
@@ -1315,6 +1877,9 @@ class MarkdownViewerApp(Gtk.Application):
             p = Path(tab.current_file)
             fc.set_current_folder(str(p.parent))
             fc.set_current_name(p.name)
+        elif tab.note_binding:
+            name = tab.display_name.replace("/", "-").strip(". ") or "Note"
+            fc.set_current_name(f"{name}.md")
         else:
             fc.set_current_name(tab.display_name or "Untitled.md")
 
@@ -1323,7 +1888,7 @@ class MarkdownViewerApp(Gtk.Application):
             fname = fc.get_filename()
             if fname:
                 saved = tab.save(fname)
-                if saved:
+                if saved and not tab.note_binding:
                     self._record_recent_file(str(Path(fname).resolve()))
         fc.destroy()
         return saved
@@ -1732,16 +2297,27 @@ class MarkdownViewerApp(Gtk.Application):
         for tab in transient:
             if not self._confirm_leave_tab(tab, closing=True):
                 return True
+        for tab in tabs:
+            if tab.note_binding and not self._flush_note(tab):
+                self.notebook.set_current_page(self.notebook.page_num(tab))
+                return True
         restorable = [tab for tab in tabs if not tab.clipboard_mode or tab.current_file is not None]
         try:
             snapshot = SessionSnapshot(
-                [tab.snapshot() for tab in restorable],
+                [tab.snapshot() for tab in restorable] + self._deferred_note_snapshots,
                 restorable.index(active) if active in restorable else max(0, len(restorable) - 1),
             )
             self._session_store.save(snapshot)
         except OSError as exc:
             self.show_status_toast(f"Could not save the session. Markveil is still open. {exc}")
             return True
+        for claim in self._resumed_work.values():
+            try:
+                claim.finish()
+            except OSError as exc:
+                claim.release()
+                print(f"[markveil] Could not finish resumed work: {exc}", file=sys.stderr)
+        self._resumed_work.clear()
         self._session_saved_on_exit = True
         self._cleanup_and_save()
         return False
@@ -1750,6 +2326,9 @@ class MarkdownViewerApp(Gtk.Application):
         try:
             self._cleanup_and_save()
         finally:
+            for claim in self._resumed_work.values():
+                claim.release()
+            self._resumed_work.clear()
             self._session_store.close()
         Gtk.Application.do_shutdown(self)
 
@@ -1844,6 +2423,7 @@ class MarkdownViewerApp(Gtk.Application):
                 return True
             action = {
                 Gdk.KEY_s: self.action_save_as,
+                Gdk.KEY_f: self.action_find_notes,
                 Gdk.KEY_w: self.action_toggle_watch,
                 Gdk.KEY_a: self.action_ask_agent,
                 Gdk.KEY_c: self.action_copy_file_path,

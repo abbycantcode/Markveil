@@ -30,12 +30,22 @@ class TabSnapshot:
     comments: list[ReviewComment] | None = None
     comments_dirty: bool = False
     clipboard_project: bool = False
+    note_id: str | None = None
+    member_id: str | None = None
+    cursor_line: int = 1
+    cursor_column: int = 0
+    resumed_members: dict[str, str] | None = None
+    recovery_notice: str = ""
+    next_step: str = ""
 
 
 @dataclass
 class SessionSnapshot:
     tabs: list[TabSnapshot]
     active_tab: int
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self))
 
     @classmethod
     def from_json(cls, payload: str) -> SessionSnapshot:
@@ -57,6 +67,20 @@ class SessionSnapshot:
                 raise ValueError("Invalid session file path")
             if tab.text is not None and not isinstance(tab.text, str):
                 raise ValueError("Invalid session text")
+            if tab.note_id is not None and not isinstance(tab.note_id, str):
+                raise ValueError("Invalid Inbox note ID")
+            if tab.member_id is not None and not isinstance(tab.member_id, str):
+                raise ValueError("Invalid document member ID")
+            if not isinstance(tab.recovery_notice, str) or not isinstance(tab.next_step, str):
+                raise ValueError("Invalid restored document message")
+            if (type(tab.cursor_line) is not int or tab.cursor_line < 1
+                    or type(tab.cursor_column) is not int or tab.cursor_column < 0):
+                raise ValueError("Invalid document cursor")
+            if tab.resumed_members is not None and (
+                not isinstance(tab.resumed_members, dict) or
+                not all(isinstance(k, str) and isinstance(v, str) for k, v in tab.resumed_members.items())
+            ):
+                raise ValueError("Invalid parked group member IDs")
             if tab.comments is not None:
                 comments = [ReviewComment(**comment) for comment in entry["comments"]]
                 for comment in comments:
@@ -146,7 +170,7 @@ class SessionStore:
             if snapshot.tabs:
                 db.execute(
                     "INSERT INTO sessions (snapshot) VALUES (?)",
-                    (json.dumps(asdict(snapshot)),),
+                    (snapshot.to_json(),),
                 )
             db.executemany("DELETE FROM sessions WHERE id = ?", ((i,) for i in self._restored_ids))
         self._restored_ids.clear()

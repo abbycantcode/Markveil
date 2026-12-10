@@ -936,7 +936,8 @@ class TestCli:
         captured: dict[str, object] = {}
 
         class FakeApp:
-            def __init__(self, launch_options=None):
+            def __init__(self, launch_options=None, *, share_files=False):
+                captured["share_files"] = share_files
                 captured["launch_options"] = launch_options
 
             def run(self, argv):
@@ -949,7 +950,24 @@ class TestCli:
 
         rc = cli.main(["md-viewer", "--edit", "notes.md"])
         assert rc == 0
-        assert captured["run_argv"] == ["md-viewer"]
+        assert captured["run_argv"] == ["md-viewer", "--edit", "notes.md"]
         assert isinstance(captured["launch_options"], cli.LaunchOptions)
+        assert captured["share_files"]
         assert captured["launch_options"].mode == "edit"
         assert captured["launch_options"].files == ["notes.md"]
+
+    def test_quick_note_bypasses_stream_and_studio(self, monkeypatch):
+        class Pipe(io.StringIO):
+            def read(self, *args):
+                raise AssertionError("Quick Note consumed stdin")
+
+        monkeypatch.setattr(sys, "stdin", Pipe())
+        assert cli.parse_args(["--quick-note"]).quick_note
+        module = type(sys)("mdviewer.quick_note")
+        module.run_quick_note = lambda prog: 17
+        monkeypatch.setitem(sys.modules, "mdviewer.quick_note", module)
+        assert cli.main(["mdv", "--quick-note"]) == 17
+        for conflict in (["-"], ["file.md"], ["--quick"], ["--diff", "a", "b"],
+                         ["--clipboard-history"], ["--clipboard"], ["--edit"]):
+            with pytest.raises(SystemExit):
+                cli.parse_args(["--quick-note", *conflict])

@@ -51,6 +51,9 @@ class ProjectDocument:
             self._owner_appeared, self._owner_vanished,
         )
 
+    def is_bound(self, tab: DocumentTab) -> bool:
+        return self._tab is tab
+
     def release(self, tab: DocumentTab | None = None) -> None:
         """Release the route if its document is leaving, or Studio is exiting."""
         if tab is None or self._tab is tab:

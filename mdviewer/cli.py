@@ -40,6 +40,14 @@ class LaunchOptions:
     clipboard_history_converted: bool = False
     clipboard_project: str | None = None
     install_project_dock: bool = False
+    quick_note: bool = False
+    new_window: bool = False
+
+    @property
+    def shares_studio(self) -> bool:
+        return not (self.new_window or self.quick or self.readonly or self.theme or self.clipboard
+                    or self.clipboard_project or self.clipboard_history_draft or self.diff_files
+                    or self.git_diff_file or self.stdin_text is not None)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -80,6 +88,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Open in minimal distraction-free reader mode.",
     )
+    parser.add_argument("--new-window", action="store_true", help="Open a separate Studio window.")
+    parser.add_argument("--quick-note", action="store_true",
+                        help="Capture a note in the Inbox.")
     parser.add_argument(
         "--readonly",
         action="store_true",
@@ -178,6 +189,12 @@ def parse_args(
     parser = build_parser()
     ns = parser.parse_args(argv)
 
+    if ns.quick_note:
+        if any(value != parser.get_default(key) for key, value in vars(ns).items()
+               if key not in {"files", "quick_note"}) or ns.files:
+            parser.error("--quick-note opens a standalone capture window and takes no other options")
+        return LaunchOptions(files=[], quick_note=True)
+
     raw_files: list[str] = list(ns.files or [])
     read_explicit_stdin = "-" in raw_files
     files = [f for f in raw_files if f != "-"]
@@ -239,6 +256,7 @@ def parse_args(
 
     return LaunchOptions(
         files=files,
+        new_window=ns.new_window,
         stdin_text=stdin_text,
         stdin_label="stdin.md",
         mode=mode,
@@ -268,6 +286,11 @@ def main(argv: list[str] | None = None) -> int:
     full_argv = sys.argv if argv is None else argv
     prog = full_argv[0] if full_argv else "markveil"
     options = parse_args(full_argv[1:])
+
+    if options.quick_note:
+        from mdviewer.quick_note import run_quick_note
+
+        return run_quick_note(prog)
 
     if options.install_project_dock or options.clipboard_history_install_gnome:
         from gi.repository import GLib
@@ -306,5 +329,5 @@ def main(argv: list[str] | None = None) -> int:
 
     from mdviewer.app import MarkdownViewerApp
 
-    app = MarkdownViewerApp(launch_options=options)
-    return int(app.run([prog]))
+    app = MarkdownViewerApp(launch_options=options, share_files=options.shares_studio)
+    return int(app.run(full_argv if options.shares_studio else [prog]))

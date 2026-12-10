@@ -1179,6 +1179,7 @@ def test_html_clipboard_history_badge_rendering(
     isolated_home.mkdir()
     monkeypatch.setenv("HOME", str(isolated_home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "inbox-data"))
 
     from mdviewer.app import MarkdownViewerApp
     from mdviewer.cli import LaunchOptions
@@ -1221,6 +1222,7 @@ def test_html_clipboard_history_badge_rendering(
             ]
             assert "[HTML → MD] # Converted Heading" in labels
             assert "[Text] Plain snippet line" in labels
+        assert not a.note_store.list_recent()
 
     _run_app_scenario(app, _verify)
     get_clipboard_history().clear()
@@ -1421,6 +1423,7 @@ def project_service(tmp_path, monkeypatch, request):
     from mdviewer.history_ipc import INTERFACE, object_path
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     name = f"dev.abby.markveil.HistoryTest.p{uuid4().hex}"
     monkeypatch.setattr(history, "picker_id", lambda: name)
@@ -1529,6 +1532,7 @@ def test_project_append_preserves_the_tab_through_edits_saving_and_recovery(
         assert not tab.get_text()
         assert _call_project(history_bus, sender, text=first) is None
         assert tab.get_text() == first
+        assert not app.note_store.list_recent()
         preview = []
 
         def scope_list_visible():
@@ -1830,3 +1834,694 @@ def test_project_window_save_preserves_other_windows_preferences(tmp_path, monke
     studio._save_config_safe()
     assert load_config().vim_editing is False
     assert load_config().window_width == 1500
+
+
+def test_inbox_keep_export_close_and_restore(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    studio = MarkdownViewerApp()
+    original = "# Café\n\tobserved\n"
+    target = tmp_path / "Export.md"
+    identity = []
+
+    def verify(app):
+        app._open_clipboard_history_entry("private", False)
+        assert not app.note_store.list_recent()
+        draft = app.open_text_tab(text=original, mode="edit")
+        assert app.action_keep_in_inbox()
+        tab = app.get_active_tab()
+        note_id = tab.note_binding.note_id
+        identity.append(note_id)
+        assert app.open_note(note_id) is tab
+        assert app.note_store.get(note_id).body == original
+        assert draft is not tab
+        assert app.close_tab(draft, force=True)
+
+        assert tab.save(str(target))
+        assert target.read_bytes() == original.encode()
+        tab.source_buffer.insert_at_cursor("another")
+        edited = tab.get_text()
+        assert app._save_tab(tab)
+        assert tab.current_file is None
+        assert app.note_store.get(note_id).body == edited
+        assert target.read_bytes() == original.encode()
+        tab.review_session.add("Header", "observed", "keep my comment")
+        tab.source_buffer.insert_at_cursor("!")
+        assert not app._on_window_delete(app.window, None)
+        note = app.note_store.get(note_id)
+        assert note.body == tab.get_text()
+        assert tab.snapshot().text is None
+
+    _run_app_scenario(studio, verify)
+
+    def restored(app):
+        tab = app.get_active_tab()
+        assert tab.note_binding.note_id == identity[0]
+        assert tab.review_session.list()[0].feedback == "keep my comment"
+        assert tab.get_text() == "newer version in another window"
+        app.note_store.delete(identity[0], tab.note_binding.revision)
+        assert not app._on_window_delete(app.window, None)
+
+    store = studio.note_store
+    note = store.get(identity[0])
+    store.update(identity[0], note.revision, "newer version in another window")
+    _run_app_scenario(MarkdownViewerApp(), restored)
+
+    def deleted(app):
+        tab = app.get_active_tab()
+        assert tab.note_binding is None and tab.get_text() == ""
+        assert tab.review_session.list()[0].feedback == "keep my comment"
+        assert not app.note_store.list_recent()
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[])), deleted)
+
+
+def test_inbox_two_studios_conflict_and_recovery(tmp_path, monkeypatch):
+    import subprocess
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    studio = MarkdownViewerApp()
+    note = studio.note_store.create(str(uuid4()), "original")
+    target = tmp_path / "ordinary.txt"
+    target.write_text("file contents", encoding="utf-8")
+    child = """
+import sys
+from mdviewer.app import MarkdownViewerApp
+from gi.repository import GLib
+
+app = MarkdownViewerApp()
+def edit():
+    tab = app.open_note(sys.argv[1])
+    tab.source_buffer.set_text("second Studio")
+    assert app.close_tab(tab)
+    app.window.close()
+    return False
+app.connect_after("activate", lambda _app: GLib.idle_add(edit))
+app.run(["mdv"])
+"""
+
+    def verify(app):
+        tab = app.open_note(note.id)
+        subprocess.run([sys.executable, "-c", child, note.id], check=True, timeout=15)
+        assert app.note_store.get(note.id).body == "second Studio"
+        tab.source_buffer.set_text("first Studio edits")
+        monkeypatch.setattr(Gtk.MessageDialog, "run", lambda dlg: Gtk.ResponseType.CANCEL)
+        assert not app.close_tab(tab)
+        assert not tab.navigate_to_file(str(target), force=True)
+        assert app._on_window_delete(app.window, None)
+        assert tab.get_text() == "first Studio edits"
+        assert app.note_store.get(note.id).body == "second Studio"
+        monkeypatch.setattr(Gtk.MessageDialog, "run", lambda dlg: Gtk.ResponseType.ACCEPT)
+        assert app._save_tab(tab)
+        copy_id = tab.note_binding.note_id
+        assert copy_id != note.id
+        assert app.note_store.get(copy_id).body == "first Studio edits"
+
+        other = app.open_note(note.id)
+        app.note_store.update(note.id, other.note_binding.revision, "newer stored version")
+        # Deletion must compare revisions, even for a clean tab.
+        monkeypatch.setattr(Gtk.MessageDialog, "run", lambda dlg: (
+            Gtk.ResponseType.ACCEPT if dlg.get_property("message-type") == Gtk.MessageType.QUESTION
+            else Gtk.ResponseType.APPLY
+        ))
+        assert not app.action_delete_note()
+        assert other.get_text() == "newer stored version"
+        assert app.action_delete_note()
+        assert app.note_store.get(note.id) is None
+        assert app.get_active_tab() is tab
+
+        tab.source_buffer.set_text("save before navigation")
+        assert tab.navigate_to_file(str(target), force=True)
+        assert app.note_store.get(copy_id).body == "save before navigation"
+        assert tab.note_binding is None and tab.get_text() == "file contents"
+        other_file = tmp_path / "regular Save As.md"
+        tab.set_watch_enabled(True)
+        assert tab.save(str(other_file))
+        assert tab.watch_enabled and tab.current_file == str(other_file)
+
+    _run_app_scenario(studio, verify)
+
+
+def test_inbox_reverting_an_inflight_edit_stays_dirty_until_committed(tmp_path, monkeypatch):
+    from threading import Event
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    studio = MarkdownViewerApp()
+    note = studio.note_store.create(str(uuid4()), "initial")
+    started, release = Event(), Event()
+    update = studio.note_store.update
+
+    def wait_to_commit(*args):
+        started.set()
+        assert release.wait(5)
+        return update(*args)
+
+    monkeypatch.setattr(studio.note_store, "update", wait_to_commit)
+
+    def verify(app):
+        tab = app.open_note(note.id)
+        tab.source_buffer.set_text("pending")
+        try:
+            _wait_for(started.is_set, "Studio did not start its debounced write")
+            tab.source_buffer.set_text("initial")
+            assert tab.dirty
+        finally:
+            release.set()
+        assert tab.note_binding.flush()
+        assert not tab.dirty
+        assert app.note_store.get(note.id).body == "initial"
+        assert app.note_store.get(note.id).revision == 3
+
+    _run_app_scenario(studio, verify)
+
+
+def test_inbox_failed_write_and_review_prompt_leave_the_tab_open(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    studio = MarkdownViewerApp()
+    note = studio.note_store.create(str(uuid4()), "# Saved\n")
+
+    def verify(app):
+        tab = app.open_note(note.id)
+        tab.source_buffer.set_text("# Updated\n")
+        destination = tmp_path / "local.md"
+        destination.write_text("another file", encoding="utf-8")
+
+        def fail(*args):
+            raise OSError("simulated full disk")
+
+        with monkeypatch.context() as blocked:
+            blocked.setattr(app.note_store, "update", fail)
+            assert not app._save_tab(tab)
+            assert not app.close_tab(tab)
+            assert not tab.navigate_to_file(str(destination), force=True)
+            assert app._on_window_delete(app.window, None)
+            assert tab.get_text() == "# Updated\n"
+            assert tab.dirty
+        assert app._save_tab(tab)
+        assert app.note_store.get(note.id).body == "# Updated\n"
+
+        tab.review_session.add("Updated", "text", "unexported review")
+        monkeypatch.setattr("mdviewer.app.prompt_discard_changes", lambda *args: Gtk.ResponseType.CANCEL)
+        assert not app.action_delete_note()
+        assert not app.close_tab(tab)
+        assert not tab.navigate_to_file(str(destination))
+        assert app.get_active_tab() is tab and tab.has_unexported_comments()
+
+    _run_app_scenario(studio, verify)
+
+
+def test_inbox_reload_reads_the_revision_present_when_confirmed(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    app = MarkdownViewerApp()
+    note = app.note_store.create(str(uuid4()), "one")
+
+    def verify(studio):
+        tab = studio.open_note(note.id)
+        tab.source_buffer.set_text("my draft")
+        newer = studio.note_store.update(note.id, note.revision, "two")
+
+        def choose_reload(_dialog):
+            studio.note_store.update(note.id, newer.revision, "three")
+            return Gtk.ResponseType.APPLY
+
+        monkeypatch.setattr(Gtk.MessageDialog, "run", choose_reload)
+        assert studio._save_tab(tab)
+        assert tab.get_text() == "three"
+
+    _run_app_scenario(app, verify)
+
+
+def test_save_a_parkable_copy_of_a_transient_tab(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    target = tmp_path / "kept.md"
+
+    def verify(app):
+        clip = app.open_text_tab(text="one\r\n\ttwo\n", clipboard_mode=True, mode="edit")
+        clip.review_session.add("One", "two", "check this")
+        assert app._park_unavailable(clip)
+        monkeypatch.setattr(Gtk.FileChooserNative, "run", lambda _: Gtk.ResponseType.ACCEPT)
+        monkeypatch.setattr(Gtk.FileChooserNative, "get_filename", lambda _: str(target))
+        copy = app._save_park_copy(clip, app.window)
+        assert copy.current_file == str(target) and not app._park_unavailable(copy)
+        assert target.read_bytes() == clip.get_text().encode() == copy.get_text().encode()
+        assert copy.review_session.list()[0].feedback == "check this"
+        assert copy.member_id != clip.member_id
+        assert clip.current_file is None and clip.clipboard_mode
+        assert app._save_park_copy(clip, app.window) is None
+
+    _run_app_scenario(MarkdownViewerApp(), verify)
+
+
+def test_park_exit_and_resume_mixed_documents(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    path = tmp_path / "Review.md"
+    path.write_text("# On disk\n", encoding="utf-8")
+    parked = []
+    identities = []
+    step = "Check the second observation."
+
+    def park(app):
+        unrelated = app.open_text_tab(text="leave open", display_name="Other", mode="edit")
+        file = app.open_file(str(path), mode="split", watch=True)
+        file.source_buffer.set_text("# Working\n\nreview me\n")
+        file.review_session.add("Working", "review me", "still unexported", 3)
+        note = app.note_store.create(str(uuid4()), "Inbox body")
+        managed = app.open_note(note.id)
+        managed.source_buffer.set_text("saved when parked")
+        draft = app.open_text_tab(text="first\nこんにちは\n", mode="edit")
+        draft.restore_cursor(2, 3)
+        identities.extend([file.member_id, managed.member_id, draft.member_id])
+        group = app.park_documents([draft, managed, file], "Research", step)
+        assert group and app.get_all_tabs() == [unrelated]
+        assert app.note_store.get(note.id).body == "saved when parked"
+        parked.append(group.id)
+        assert not app._on_window_delete(app.window, None)
+
+    _run_app_scenario(MarkdownViewerApp(), park)
+    assert path.read_text(encoding="utf-8") == "# On disk\n"
+
+    def resume(app):
+        unrelated, = app.get_all_tabs()
+        assert unrelated.get_text() == "leave open"
+        assert app.resume_work(parked[0])
+        assert app.get_all_tabs()[0] is unrelated
+        file, managed, draft = app.get_all_tabs()[1:]
+        assert [t.member_id for t in (file, managed, draft)] == identities
+        assert file.current_file == str(path) and file.watch_enabled
+        assert file.view_mode == "split" and file.dirty
+        assert file.get_text() == "# Working\n\nreview me\n"
+        assert file.review_session.list()[0].feedback == "still unexported"
+        assert managed.note_binding and managed.get_text() == "saved when parked"
+        assert draft.get_text() == "first\nこんにちは\n" and app.get_active_tab() is draft
+        assert (draft.snapshot().cursor_line, draft.snapshot().cursor_column) == (2, 3)
+        assert step in draft._next_step_label.get_text()
+        app.notebook.set_current_page(0)
+        assert app.resume_work(parked[0])
+        assert app.get_active_tab() is draft and len(app.get_all_tabs()) == 4
+        assert not app._on_window_delete(app.window, None)
+        assert app.parked_work.list_groups() == []
+    _run_app_scenario(MarkdownViewerApp(), resume)
+
+
+def test_parking_commit_failure_and_changed_comment(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    def verify(app):
+        first = app.open_text_tab(text="first")
+        second = app.open_text_tab(text="second")
+        comment = first.review_session.add("Heading", "q", "before commit")
+        original = app.parked_work.park
+
+        def fail(*args):
+            raise OSError("no space")
+        monkeypatch.setattr(app.parked_work, "park", fail)
+        assert app.park_documents([first, second], "Pair") is None
+        assert app.get_all_tabs() == [first, second]
+        assert app.parked_work.list_groups() == []
+
+        def commit_then_edit(*args):
+            group = original(*args)
+            first.review_session.update(comment.id, feedback="during commit")
+            return group
+        monkeypatch.setattr(app.parked_work, "park", commit_then_edit)
+        group = app.park_documents([first, second], "Pair")
+        assert app.get_all_tabs() == [first]
+        assert first.review_session.list()[0].feedback == "during commit"
+        assert app.resume_work(group.id)
+        assert len(app.get_all_tabs()) == 3
+        assert app.get_all_tabs()[1].review_session.list()[0].feedback == "before commit"
+    _run_app_scenario(MarkdownViewerApp(), verify)
+
+
+def test_resume_preserves_diverging_and_missing_file_versions(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    changed, conflict, missing, missing_dirty = [tmp_path / name for name in (
+        "changed.md", "conflict.md", "missing.md", "missing-dirty.md",
+    )]
+    for path in (changed, conflict, missing, missing_dirty):
+        path.write_text("original", encoding="utf-8")
+
+    def verify(app):
+        parked_edit = app.open_file(str(changed), mode="edit")
+        parked_edit.source_buffer.set_text("parked edit")
+        changed_on_disk = app.open_file(str(conflict), mode="edit")
+        changed_on_disk.source_buffer.set_text("parked conflict")
+        clean = app.open_file(str(missing))
+        edits = app.open_file(str(missing_dirty), mode="split", watch=True)
+        edits.source_buffer.set_text("recovered text")
+        edits.review_session.add("Missing", "recovered", "keep this review")
+        group = app.park_documents([parked_edit, changed_on_disk, clean, edits], "Files")
+        conflict.write_text("external edit", encoding="utf-8")
+        missing.unlink()
+        missing_dirty.unlink()
+        live = app.open_file(str(changed), mode="edit")
+        live.source_buffer.set_text("live edit")
+
+        assert app.resume_work(group.id)
+        _, recovered, restored_conflict, unavailable, recovered_missing = app.get_all_tabs()
+        assert live.current_file == str(changed) and live.get_text() == "live edit"
+        assert recovered.current_file is None and recovered.get_text() == "parked edit"
+        assert recovered.dirty and str(changed) in recovered.recovery_notice
+        assert restored_conflict.current_file == str(conflict)
+        assert restored_conflict.get_text() == "parked conflict" and restored_conflict.dirty
+        assert restored_conflict._conflict_infobar.get_visible()
+        assert conflict.read_text(encoding="utf-8") == "external edit"
+        assert unavailable.readonly and not unavailable.dirty
+        assert str(missing) in unavailable._notice_label.get_text()
+        assert recovered_missing.current_file is None and not recovered_missing.watch_enabled
+        assert recovered_missing.get_text() == "recovered text" and recovered_missing.dirty
+        assert recovered_missing.review_session.list()[0].feedback == "keep this review"
+        assert app.get_active_tab() is recovered_missing
+
+    _run_app_scenario(MarkdownViewerApp(), verify)
+
+
+def test_partial_resume_reuses_member_and_keeps_claim_until_session_commit(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.parked_work import ParkedWork
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    parked = []
+
+    def partial(app):
+        first = app.open_text_tab(text="first")
+        second = app.open_text_tab(text="second")
+        group = app.park_documents([first, second], "Pair")
+        parked.append(group.id)
+        create = app._create_document_tab
+
+        def fail_second(**options):
+            if options["restored"].text == "second":
+                raise OSError("second document unavailable")
+            return create(**options)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(app, "_create_document_tab", fail_second)
+            assert not app.resume_work(group.id)
+        first_restored, = app.get_all_tabs()
+        first_restored.source_buffer.set_text("edited after partial resume")
+        assert not app._on_window_delete(app.window, None)
+        assert len(app.parked_work.list_groups()) == 1
+
+    def retry(app):
+        group_id, = parked
+        first, = app.get_all_tabs()
+        assert app.resume_work(group_id)
+        assert app.get_all_tabs()[0] is first
+        assert [tab.get_text() for tab in app.get_all_tabs()] == [
+            "edited after partial resume", "second",
+        ]
+        competitor = ParkedWork(app.note_store)
+        with pytest.raises(BlockingIOError):
+            competitor.claim(group_id)
+
+        def fail(_snapshot):
+            raise OSError("session unavailable")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(app._session_store, "save", fail)
+            assert app._on_window_delete(app.window, None)
+            assert [group.id for group in competitor.list_groups()] == [group_id]
+        assert not app._on_window_delete(app.window, None)
+        assert competitor.list_groups() == []
+
+    _run_app_scenario(MarkdownViewerApp(), partial)
+    _run_app_scenario(MarkdownViewerApp(), retry)
+
+
+def test_committed_park_reuses_surviving_member_after_restart(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.session import SessionSnapshot
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    parked = []
+
+    def interrupt(app):
+        first = app.open_text_tab(text="survives in previous session")
+        second = app.open_text_tab(text="parked only")
+        app._session_store.save(SessionSnapshot([first.snapshot()], 0))
+
+        def interrupted(_tab):
+            raise InterruptedError("window stopped after commit")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(app, "_remove_tab", interrupted)
+            with pytest.raises(InterruptedError):
+                app.park_documents([first, second], "Interrupted")
+        group, = app.parked_work.list_groups()
+        parked.append(group.id)
+
+    def resume(app):
+        first, = app.get_all_tabs()
+        assert app.resume_work(parked[0])
+        assert app.get_all_tabs()[0] is first
+        assert [tab.get_text() for tab in app.get_all_tabs()] == [
+            "survives in previous session", "parked only",
+        ]
+
+    _run_app_scenario(MarkdownViewerApp(), interrupt)
+    _run_app_scenario(MarkdownViewerApp(), resume)
+
+
+def test_excerpt_selection_preserves_source_range_and_split_provenance():
+    from gi.repository import WebKit2
+
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.tab import DocumentTab
+
+    app = MarkdownViewerApp(LaunchOptions(files=[]))
+    captured = []
+
+    def verify(studio):
+        tab = studio._add_tab(DocumentTab(
+            initial_text="# Section\n\n\tα  \n\n    β  \n\nLast line\n",
+            display_name="My draft",
+            view_mode="split",
+            on_add_excerpt=captured.append,
+        ))
+        ready = []
+        _wait_for(lambda: not tab.webview.is_loading(), "preview did not finish loading")
+        tab._eval_js("typeof window.__markveilGetSelectionPayload", ready.append)
+        _wait_for(lambda: ready == ["function"], "preview selection bridge did not load")
+
+        tab.source_view.grab_focus()
+        buffer = tab.source_buffer
+        # Keep both selections alive even under X11 PRIMARY ownership changes.
+        buffer.remove_selection_clipboard(Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY))
+        buffer.select_range(buffer.get_iter_at_line(5), buffer.get_iter_at_line(2))
+        menu = Gtk.Menu()
+        tab.source_view.emit("populate-popup", menu)
+        item, = [
+            child for child in menu.get_children()
+            if child.get_label() == "Add selection to note…"
+        ]
+        item.activate()
+        assert len(captured) == 1
+        source = captured.pop()
+        assert source.quote == "\tα  \n\n    β  \n"
+        assert (source.start_line, source.end_line) == (3, 5)
+        assert source.source_label == "My draft"
+        assert source.source_path is None
+
+        tab.webview.grab_focus()
+        selected = []
+        tab._eval_js(
+            """(() => {
+                const range = document.createRange();
+                range.selectNodeContents(document.querySelector('.markdown-container code'));
+                window.getSelection().addRange(range);
+                return window.getSelection().toString();
+            })()""",
+            selected.append,
+        )
+        _wait_for(lambda: selected, "WebKit did not return the selected code")
+        assert selected[0].startswith("α") and selected[0].endswith("\n")
+        assert buffer.get_has_selection()
+        studio.window.set_focus(None)
+        tab.request_add_excerpt()
+        _wait_for(lambda: captured, "menu action did not use the preview selection")
+        preview = captured.pop()
+        assert preview.quote == selected[0]
+        assert preview.heading == "Section"
+        assert preview.start_line is preview.end_line is None
+
+        menu = WebKit2.ContextMenu.new()
+        hit_test = WebKit2.HitTestResult(context=WebKit2.HitTestResultContext.SELECTION)
+        event = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+        tab.webview.emit("context-menu", menu, event, hit_test)
+        item, = [
+            child for child in menu.get_items()
+            if child.get_gaction() is not None
+            and child.get_gaction().get_name() == "add-selection-to-note"
+        ]
+        item.get_gaction().activate(None)
+        _wait_for(lambda: captured, "preview context-menu action did not collect the quote")
+        assert captured.pop() == preview
+
+    _run_app_scenario(app, verify)
+
+
+def test_exported_excerpt_source_link_opens_encoded_path_at_range(tmp_path):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    from mdviewer.note_excerpts import Excerpt
+
+    source = tmp_path / "original # draft.txt"
+    source.write_text("First\n\nSelected\n\nEnd of selection\n\nOutside range\n")
+    exported = tmp_path / "exported.md"
+    excerpt = Excerpt(
+        "Selected\n\nEnd of selection", source.name, str(source), start_line=3, end_line=5,
+    )
+    exported.write_text(excerpt.markdown(new_note=True))
+    app = MarkdownViewerApp(LaunchOptions(files=[str(exported)]))
+
+    def verify(studio):
+        tab = studio.get_active_tab()
+        assert tab is not None
+        activated = []
+        tab._eval_js(
+            """(() => {
+                const link = document.querySelector('.markdown-container a');
+                if (!link) return false;
+                link.click();
+                return true;
+            })()""",
+            activated.append,
+        )
+        _wait_for(lambda: activated == ["true"], "exported source link was not activated")
+        _wait_for(lambda: tab.current_file == str(source), "encoded source path did not open")
+        assert tab.cursor_line == 3
+        assert tab.source_buffer.get_text(*tab.source_buffer.get_selection_bounds(), True) == (
+            "Selected\n\nEnd of selection\n"
+        )
+
+        highlighted = []
+        deadline = time.monotonic() + 4
+        while not highlighted and time.monotonic() < deadline:
+            tab._eval_js(
+                """Array.from(document.querySelectorAll('.mdv-line-highlight'))
+                    .map(el => el.textContent.trim()).join('|')""",
+                lambda result: highlighted.append(result) if result else None,
+            )
+            _pump_events(0.05)
+        assert highlighted == ["Selected||End of selection"]
+
+    _run_app_scenario(app, verify)
+
+
+@pytest.mark.parametrize("filename", ["field notes.md", "field notes.unlisted"])
+def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_path, filename):
+    from uuid import uuid4
+
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.note_excerpts import Excerpt
+
+    path = tmp_path / filename
+    path.write_text("# Log\n\nFirst paragraph\n\nThe cited passage.\nNext line.\n")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(path)]))
+
+    def verify(studio):
+        source = studio.get_active_tab()
+        sample = Excerpt("The cited passage.", path.name, str(path), start_line=5, end_line=6)
+        note = studio.note_store.append_excerpt(str(uuid4()), str(uuid4()), None, sample)
+        note_tab = studio.open_note(note.id)
+        note_tab.set_view_mode("preview")
+        _pump_events(0.3)
+        note_tab._eval_js("document.querySelector('.markdown-container a').click()")
+        _wait_for(lambda: studio.get_active_tab() is source, "file reference did not focus its tab")
+        if path.suffix == ".md":
+            _wait_for(lambda: source._source_scrolled.get_visible(), "cited Markdown lines stayed hidden")
+        assert source.cursor_line == 5
+        assert source.source_buffer.get_text(*source.source_buffer.get_selection_bounds(), True) == (
+            "The cited passage.\nNext line.\n"
+        )
+
+        exported = tmp_path / "managed reference.md"
+        exported.write_text(Excerpt("Note quote", note.title, source_note_id=note.id).markdown())
+        ref_tab = studio.open_file(str(exported))
+        _pump_events(0.3)
+        ref_tab._eval_js("document.querySelector('.markdown-container a').click()")
+        _wait_for(lambda: studio.get_active_tab() is note_tab, "managed source reference did not open")
+
+    _run_app_scenario(app, verify)
+
+
+@pytest.mark.skipif(os.environ.get("MARKVEIL_TEST_X11") != "1", reason="requires a disposable session bus")
+def test_file_manager_launch_reuses_studio_and_preserves_dirty_tab(tmp_path, monkeypatch):
+    import subprocess
+
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    starter = tmp_path / "first.md"
+    starter.write_text("On disk\n")
+    second = tmp_path / "field #2.md"
+    second.write_text("First line\nSecond line\n")
+    third = tmp_path / "résumé.md"
+    third.write_text("# Three")
+    launcher = Path(__file__).resolve().parents[1] / "md_viewer.py"
+
+    from mdviewer.session import SessionSnapshot, SessionStore, TabSnapshot
+
+    SessionStore().save(SessionSnapshot([TabSnapshot("Recovered draft", text="pending edits", dirty=True)], 0))
+
+    def launch(*args):
+        child = subprocess.Popen([sys.executable, str(launcher), *args], cwd=tmp_path,
+                                 stdin=subprocess.DEVNULL)
+        try:
+            _wait_for(lambda: child.poll() is not None, "file launch started a separate Studio")
+            assert child.returncode == 0
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=5)
+
+    def verify(app):
+        draft, first = app.get_all_tabs()
+        assert draft.get_text() == "pending edits" and app.get_active_tab() is first
+        first.source_buffer.set_text("Unsaved local edit")
+        launch(second.name, third.name)
+        assert [tab.current_file for tab in app.get_all_tabs()] == [None, str(starter), str(second), str(third)]
+        assert app.get_active_tab().current_file == str(third)
+        extra = tmp_path / "-extra.md"
+        extra.write_text("New tab\nJump here\n")
+        launch("--edit", "--line", "2", "--", extra.name)
+        assert app.get_active_tab().view_mode == "edit"
+        assert app.get_active_tab().cursor_line == 2
+        launch(starter.name)
+        assert app.get_active_tab() is first and first.get_text() == "Unsaved local edit"
+        assert len(app.get_all_tabs()) == 5
+        assert starter.read_text() == "On disk\n"
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(starter)]), share_files=True), verify)

@@ -579,9 +579,9 @@ def get_client_js(
      * ------------------------------------------------------------------- */
     function findNearestHeadingForNode(node) {{
         var headings = getDocumentHeadings();
-        if (!headings.length || !node) return "";
+        if (!headings.length || !node) return null;
         var target = node.nodeType === 3 ? node.parentElement : node;
-        if (!target) return "";
+        if (!target) return null;
         // Headings are in DOM order, even inside tables or collapsed details.
         var lo = 0, hi = headings.length;
         while (lo < hi) {{
@@ -593,7 +593,7 @@ def get_client_js(
                 hi = mid;
             }}
         }}
-        return lo ? cleanHeadingText(headings[lo - 1]) : "";
+        return lo ? headings[lo - 1] : null;
     }}
 
     function setupSelectionCommentPill() {{
@@ -642,7 +642,7 @@ def get_client_js(
             }}
 
             currentQuote = quote;
-            currentHeading = findNearestHeadingForNode(range.startContainer);
+            currentHeading = cleanHeadingText(findNearestHeadingForNode(range.startContainer));
 
             pill.style.display = "inline-flex";
             var pillRect = pill.getBoundingClientRect();
@@ -678,7 +678,10 @@ def get_client_js(
             hidePill();
         }});
 
-        document.addEventListener("selectionchange", hidePill);
+        document.addEventListener("selectionchange", function() {{
+            hidePill();
+            if (getDocumentSelection(container)) postToGtk({{ type: "preview-selection" }});
+        }});
         document.addEventListener("mouseup", function(e) {{
             if (e.button === 0 && container.contains(e.target)) {{
                 setTimeout(updatePill, 10);
@@ -866,7 +869,9 @@ def get_client_js(
     }}
 
     window.__markveilScrollToLine = function(startLine, endLine) {{
-        return scrollToLineRange(startLine, endLine, scrollBehavior());
+        if (scrollToLineRange(startLine, endLine, scrollBehavior())) return true;
+        postToGtk({{ type: "unmapped-line", start: startLine, end: endLine || startLine }});
+        return false;
     }};
 
     window.__markveilScrollToHeading = function(slugOrTitle) {{
@@ -887,27 +892,27 @@ def get_client_js(
         return false;
     }};
 
-    window.__markveilGetSelectionPayload = function() {{
-        var container = document.querySelector(".markdown-container") || document.body;
-        var quote = "";
-        var heading = "";
+    function getDocumentSelection(container) {{
         var sel = window.getSelection();
-        if (sel && !sel.isCollapsed && sel.rangeCount > 0) {{
-            var rawQuote = sel.toString().trim();
-            if (rawQuote) {{
-                var range = sel.getRangeAt(0);
-                var ancestor = range.commonAncestorContainer;
-                var ancestorEl = ancestor && ancestor.nodeType === 3 ? ancestor.parentElement : ancestor;
-                if (ancestorEl && container && container.contains(ancestorEl)) {{
-                    quote = rawQuote;
-                    heading = findNearestHeadingForNode(range.startContainer);
-                }}
+        if (!container || !sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+        var range = sel.getRangeAt(0);
+        return container.contains(range.commonAncestorContainer) ? sel : null;
+    }}
+
+    window.__markveilGetSelectionPayload = function() {{
+        var sel = getDocumentSelection(document.querySelector(".markdown-container"));
+        var quote = sel ? sel.toString() : "";
+        var startHeading = null;
+        var excerptHeading = "";
+        if (quote) {{
+            var range = sel.getRangeAt(0);
+            startHeading = findNearestHeadingForNode(range.startContainer);
+            if (startHeading === findNearestHeadingForNode(range.endContainer)) {{
+                excerptHeading = cleanHeadingText(startHeading);
             }}
         }}
-        if (!heading) {{
-            heading = cleanHeadingText(getActiveHeading());
-        }}
-        return JSON.stringify({{ quote: quote, heading: heading }});
+        var heading = cleanHeadingText(startHeading || getActiveHeading());
+        return JSON.stringify({{ quote: quote, heading: heading, excerptHeading: excerptHeading }});
     }};
 
     function restoreInitialPosition() {{
@@ -923,7 +928,10 @@ def get_client_js(
 
         if (CONFIG.initialSection) {{
             var lineAnchor = parseLineAnchor(CONFIG.initialSection);
-            if (lineAnchor && scrollToLineRange(lineAnchor.start, lineAnchor.end, "auto")) {{
+            if (lineAnchor) {{
+                if (!scrollToLineRange(lineAnchor.start, lineAnchor.end, "auto")) {{
+                    postToGtk({{ type: "unmapped-line", start: lineAnchor.start, end: lineAnchor.end }});
+                }}
                 return;
             }}
             var target = findSectionHeading(CONFIG.initialSection);
@@ -1014,6 +1022,16 @@ def get_client_js(
         setupHeadingAnchors();
         setupTaskCheckboxes();
         setupSelectionCommentPill();
+        // WebKit blocks file navigation from about:blank before its policy signal.
+        if (document.baseURI === "about:blank") {{
+            document.addEventListener("click", function(e) {{
+                var link = e.target.closest && e.target.closest("a[href]");
+                if (link && link.protocol === "file:") {{
+                    e.preventDefault();
+                    postToGtk({{ type: "note-file-link", uri: link.href }});
+                }}
+            }});
+        }}
         setupVimNavigation();
         setupScrollTracker();
 
