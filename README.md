@@ -1,179 +1,65 @@
-<div align="center">
-  <img src="assets/icons/markveil.svg" width="96" height="96" alt="Markveil logo" />
-  <h1>Markveil</h1>
-  <p><strong>Native GTK3 + WebKit2 Markdown studio for Linux and local coding-agent workflows.</strong></p>
-  <p>Offline KaTeX &amp; Mermaid · Agentic Env browser · Watch mode · Visual diffs · 9 local agent CLIs · Portable <code>*.review.md</code> feedback</p>
-  <p>
-    <a href="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml"><img src="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <a href="https://github.com/abbycantcode/Markveil/releases/latest"><img src="https://img.shields.io/github/v/release/abbycantcode/Markveil?color=2f664a" alt="Latest Release" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/platform-Linux%20GTK3%20%2B%20WebKit2-2f664a" alt="Linux GTK3 + WebKit2" />
-  </p>
-</div>
+<div align="center"> <img src="assets/icons/markveil.svg" width="96" height="96" alt="Markveil logo" /> <h1>Markveil</h1> <p><strong>A native Linux Markdown app that collects clipboard clips into project notes, renders math and diagrams offline, and reviews files alongside local coding agents.</strong></p> <p> <a href="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml&quot;&gt;&lt;img src="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <a href="https://github.com/abbycantcode/Markveil/releases/latest&quot;&gt;&lt;img src="https://img.shields.io/github/v/release/abbycantcode/Markveil?color=2f664a" alt="Latest Release" /></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a> <img src="https://img.shields.io/badge/platform-Linux%20GTK3%20%2B%20WebKit2-2f664a" alt="Linux GTK3 + WebKit2" /> </p> </div>
 
-<p align="center">
-  <img src="docs/screenshots/folio-studio.png" alt="Markveil in Folio with three open files, labeled sidebar views, and a rendered revision flow diagram" width="100%" />
+<p align="center"> <img src="docs/screenshots/folio-studio.png" alt="Markveil in Folio with three open files, labeled sidebar views, and a rendered revision flow diagram" width="100%" /> </p>
+## Clip straight into one project
+
+When you research a topic, collect quotes, or gather details for a single task, switching back and forth to paste every snippet breaks your focus. Markveil's **Clipboard projects** let you copy from any app and build one Markdown note automatically.
+
+1. Press `Super+V`, click `+`, and name your project.
+2. Wait for the recording indicator to appear, then copy text from browsers, terminals, or documents as you read.
+3. Markveil appends each new clip in order to one Markdown document, keeping repeated copies and line breaks intact.
+4. Switch to **Edit** to clean up the note, or press `Ctrl+S` to save it. Saving keeps capture attached to that file.
+
+You can keep up to four projects open at once in a GNOME dock stack. Each badge shows the project initial, and a red stop badge marks the project currently receiving copies. Click the badge to pause or resume, or click the stack to switch projects, open a note, or close a slot. Closing a project stops recording and leaves the document open. You can also control projects from the `Super+V` picker.
+
+By default, project copies go only to the active project document so they do not clutter your regular clipboard history. If you want clips saved in both places, turn on **Also save project clips to clipboard history** in the picker menu and enable ordinary history capture.
+
+On GNOME 46, run `mdv --install-project-dock`, then sign out and back in once to load the dock controls and Wayland capture bridge.
+
+### Clipboard history and HTML pasting
+
+Markveil also includes two everyday clipboard tools:
+
+- **Session clipboard history.** Press `Super+V` or run `mdv --clipboard-history` to search and reuse text you copied earlier in the session. Press `Enter` to copy a clip back to the clipboard, or press `Space` to preview it. History stays in memory, starts empty at each login, and defaults to 100 clips of up to 64 KiB each within a 16 MiB cap. Use **Pause capture** before copying private text.
+- **Paste web pages as Markdown.** Press `Ctrl+Shift+V` inside Markveil, press `Super+Shift+M` globally on GNOME, or run `mdv --clipboard` to convert copied HTML from browsers or docs into Markdown. If the copied text is already Markdown, Markveil keeps it as written.
+
+<p align="center">;
+  <img src="docs/screenshots/clipboard-history.png" width="440" alt="Markveil'"s clipboard picker with search, five sample clips, and an Enter to copy hint&quot; >
 </p>
 
-## Why Markveil
+| Session | How to enable capture |
+| --- | --- |
+| GNOME 46 Wayland | Run `mdv --clipboard-history-install-gnome`, then sign out and back in once. |
+| Native X11 with XFixes | Choose **Enable capture...** in the picker menu. Capture also starts at future logins. |
+| Other Wayland sessions | Run `mdv --clipboard` to capture clips manually. |
 
-Most Linux Markdown tools fall into two groups: Electron workspaces that consume hundreds of megabytes of RAM, or bare readers that lack Mermaid diagrams, math, diffs, and live reload. **Markveil** (`markveil`, short alias `mdv`, compatibility alias `md-viewer`) is a native desktop app built for reading, editing, and reviewing technical Markdown, source files, and coding-agent artifacts with single-render startup and cached local rendering.
+See the [desktop verification matrix](https://www.google.com/search?q=docs%2Fclipboard-history-verification.md) for tested desktop setups.
 
-| Capability | Markveil (`mdv`) | Electron apps (Obsidian, VS Code) | Minimal viewers |
-|---|---|---|---|
-| Cold CLI startup | ~170 ms (single-render) | 1.5 – 4 s | <50 ms |
-| Native GTK3 + WebKit2 | Yes (no Electron or Node) | No (Chromium) | Terminal or basic widget |
-| Offline KaTeX + Mermaid | Bundled locally | Plugin or network dependent | Usually unsupported |
-| Agentic Env discovery & classification | Built-in (global + project) | None | None |
-| Watch mode + changed-block highlight | Built-in (`-w`) | External extension | None |
-| Context, token & artifact inspector | Built-in | None | None |
-| Portable `*.review.md` round-trip | Built-in (`Ctrl+Shift+M`) | None | None |
-| Visual `--git-diff` and `--diff` | Built-in (`Ctrl+D`) | Git extension | Text only |
-| Local CLI agents (9 CLIs, desktop `PATH`) | Built-in (`Ctrl+Shift+A`) | Paid add-on or extension | None |
-| Clipboard Studio + [session history](#clipboard-history) | Built-in (`Ctrl+Shift+V` / `Super+V` when configured) | External tool | None |
-| Local source & `#L42` / `#L10-L20` anchors | Built-in | Built-in (VS Code) | None |
+## What else Markveil does
 
-Tradeoffs: Markveil targets Linux desktops with GTK3 and WebKit2GTK 4.1. It has no cloud sync, vault graph, or plugin marketplace.
+Markveil is a native Linux desktop app built with GTK3 and WebKit2. It uses no Electron or Node runtime, starts from the terminal in about 170 ms, and bundles KaTeX math and Mermaid diagrams for offline rendering. It targets Linux desktops and does not include cloud sync, a vault graph, or a plugin marketplace.
 
-## The Folio workspace
+- **Read, edit, and pick up where you left off.** Existing files open in Preview, new drafts open in Edit, and Split view edits beside a live preview with synced scrolling. Quitting saves a local session snapshot so your tabs, unsaved drafts, and unexported comments reopen next time. Five themes are built in: Folio, Paper, Obsidian, Sepia, and Nordic.
+- **Watch files as agents edit them.** Run `mdv -w PLAN.md` or press `Ctrl+Shift+W`. When an external tool or coding agent writes to the file on disk, Markveil reloads it and highlights the changed blocks. Use **Pause** to hold updates or **Follow** to scroll to new changes.
+- **Add portable review comments.** Select text in Preview or Edit and press `Ctrl+Shift+M` to attach a comment tied to that section. Export comments to a `<name>.review.md` sidecar file or copy them to the clipboard. Opening a file next to an existing `.review.md` file loads those comments back automatically.
+- **Compare revisions visually.** Press `Ctrl+D`, or run `mdv --git-diff FILE` or `mdv --diff FILE_A FILE_B`, to compare against a previous watched revision, `git HEAD`, or another file. Diffs show hunk counts, the nearest heading, and word-level changes in Unified or Side-by-Side view.
+- **Browse coding-agent files.** Open the **Agents** sidebar to find and inspect global and project skills, rules, prompts, and configs for Claude, Codex, Gemini, Cursor, OpenCode, and Grok.
+- **Ask a local coding agent.** Press `Ctrl+Shift+A` to run a locally installed CLI against the active document with built-in prompts or a custom question. Supported CLIs are `claude`, `codex`, `agy`, `cursor-agent`, `opencode`, `kimi`, `gemini`, `cline`, and `devin`.
+- **Inspect document size and source files.** Open the **Context** sidebar to check word count, reading time, per-section token estimates, and broken local links. Markveil also opens JSON, JSONC, YAML, TOML, diffs, CSV, TSV, Mermaid diagrams, and common source code files with syntax highlighting and clickable `#L42` line links.
 
-The [document launcher](docs/screenshots/documents.png) opens files, recent documents, and clipboard text. Folio uses an ivory reading surface and a light sidebar. Select a file under **Open documents**. Use **Outline** to jump to headings, **Context** for document metrics, **Comments** for review feedback, and **Agents** to browse agent files. Collapse the sidebar with `Ctrl+B` to give the document more room. When multiple files are open and the sidebar is hidden, their tabs move above the document.
+### Live demo: watch mode and review comments
 
-New documents start in **Edit**. Existing files open in **Preview**. Choose **Split** from the toolbar’s view selector to edit alongside the rendered document. The application menu includes **Recent Files**, **Review & Agent**, and **View** submenus.
+<p align="center"> <img src="docs/demo/markveil-watch-review.gif" alt="A reviewer selects the rollback condition in PLAN.md, adds a comment, opens the exported review file, and watches the revised plan reload" width="100%" /> </p>
 
-Closing the window or pressing `Ctrl+Q` saves a local session snapshot. Launch Markveil normally to reopen your tabs, including untitled drafts, unsaved edits, and unexported review comments. Use **Save** to write changes to the original file. Closing an individual tab still prompts before discarding unsaved work.
-
-## Live demo: Watch mode & `*.review.md` round-trip
-
-<p align="center">
-  <img src="docs/demo/markveil-watch-review.gif" alt="A reviewer selects the rollback condition in PLAN.md, adds a comment, opens the exported review file, and watches the revised plan reload" width="100%" />
-</p>
-
-<p align="center"><sub>The reviewer asks for a measurable rollback threshold and exports the comment to <code>PLAN.review.md</code>. Watch highlights the updated threshold in the plan. <a href="docs/demo/markveil-watch-review.mp4">Watch the 20-second HD recording</a>.</sub></p>
+<p align="center"><sub>A reviewer attaches a comment to a rollback condition, exports it to <code>PLAN.review.md</code>, and watches the updated plan reload in place. <a href="docs/demo/markveil-watch-review.mp4">Watch the 20-second HD video</a>.</sub></p>
 
 ## Screenshots
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/documents.png" alt="The document launcher shows file, new document, and clipboard actions above the recent files list" width="100%" />
-      <p align="center"><strong>Document launcher.</strong> Open a recent file, start a draft, or paste from the clipboard. Each action shows its keyboard shortcut.</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/agentic-env-folio.png" alt="The Agents view lists environments beside a release-review skill with its file classification and related checklist" width="100%" />
-      <p align="center"><strong>Agent files (Folio).</strong> Browse global and project skills, agents, rules, and configs in the <strong>Agents</strong> view. Each classified file shows its type, scope, and related files above the document.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/sepia-review-comments.png" alt="The Sepia Comments view shows two anchored comments beside the release plan" width="100%" />
-      <p align="center"><strong>Portable review comments (Sepia).</strong> Use <strong>Add</strong> or <code>Ctrl+Shift+M</code> to attach feedback to a selection in Preview or Edit. Export the review as a <code>*.review.md</code> sidecar.</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/split-paper-editor.png" alt="Split live preview and editor in Paper theme with Outline sidebar" width="100%" />
-      <p align="center"><strong>Split view (Paper).</strong> Edit Markdown beside its live preview with synchronized scrolling and a heading outline.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/visual-diff-review.png" alt="Side-by-side visual diff review in Obsidian theme" width="100%" />
-      <p align="center"><strong>Visual diff review (Obsidian).</strong> Compare against previous watched revisions, <code>git HEAD</code>, or another file with heading context and word-level highlights.</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/hero-obsidian-studio.png" alt="Obsidian Watch view highlights a changed rollback paragraph while Context shows token estimates" width="100%" />
-      <p align="center"><strong>Watch mode &amp; Context inspector (Obsidian).</strong> Follow revisions on disk and inspect per-section token estimates.</p>
-    </td>
-  </tr>
-</table>
-
-## Workflows
-
-### Agentic environment discovery & classification
-Markveil discovers and classifies coding-agent files offline across both global user directories (`~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.cursor`, `~/.config/opencode`, `~/.grok`, plus standalone `~/.config/CLAUDE.md`, `~/.config/GEMINI.md`, and `~/.antigravity/GEMINI.md`) and project-local roots (repository-level `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `MEMORY.md`, and local `.claude/`, `.codex/`, `.agents/`, `.gemini/`, `.cursor/`, `.opencode/`, `skills/`, `agents/`, `rules/`, `references/`, and `prompts/` folders).
-
-- **Taxonomy.** Artifacts are tagged by environment (`claude`, `codex`, `gemini`, `agents`, `cursor`, `opencode`, `grok`, `project`), scope (`global` or `project`), and kind (`skill`, `agent`, `rule`, `command`, `reference`, `prompt`, `memory`, `config`).
-- **Agent environments.** Open an environment in the **Agents** sidebar view or on the Welcome screen to browse its files. Search by name or path, or narrow the results by scope and file type. Scans run asynchronously off the GTK main thread.
-- **File classification.** A classified file shows its type, scope, relative path, estimated tokens, triggers, globs, and related-file links above the document. **Context** also shows file metadata and links to nearby references and scripts.
-
-### Watch mode
-Open a file with `mdv -w PLAN.md` or press `Ctrl+Shift+W`. When an external tool or coding agent writes to the file on disk, Markveil reloads it through `Gio.FileMonitor` and highlights changed blocks in place (`[data-changed="true"]`). Use **Pause** to hold updates or **Follow** to scroll to changes as they arrive.
-
-### Context and token inspector
-Open the sidebar (`Ctrl+B` or `F9`) and switch to **Context** to inspect word count, byte size, reading time, and heuristic token estimates split across prose (~4.2 chars/token) and fenced code (~3.4 chars/token). Each heading shows its token share and flags sections over 2,000 estimated tokens.
-
-For agentic documents, the inspector renders an **Agentic artifact** card (scope, triggers, globs, front-matter keys, and clickable sibling `references/` or `scripts/` links) and runs tailored checks:
-- `SKILL.md`: verifies YAML front-matter contains `name` and `description`.
-- Cursor `.mdc` rules: verifies `description` and `globs` or `alwaysApply`.
-- `agent.md` definitions: verifies a heading or front-matter `name`/`description`.
-- Local links: flags broken relative file links inside the document.
-
-### Visual diff review
-Press `Ctrl+D` or launch from a terminal with `--git-diff` or `--diff` to compare against the previous watched revision, `git HEAD`, or another file. Diffs display hunk counts, the nearest preceding Markdown heading, and word-level insertions and deletions in Unified or Side-by-Side layout.
-
-### Review comments (`*.review.md`)
-Attach anchored review feedback without leaving Markveil:
-- Click **Add** in the **Comments** sidebar, press `Ctrl+Shift+M`, or right-click selected text in Preview and choose **Add Review Comment**.
-- Selections from either Preview or the source Editor prefill the quote alongside the nearest section heading; edit any field and press `Ctrl+Enter` to save.
-- Click **Export…** to write a sidecar file (`<stem>.review.md`, headed `# Review: <filename>`) or **Copy** to place the formatted Markdown on the clipboard.
-- Opening a file with an existing `<stem>.review.md` sidecar loads those comments automatically so you can inspect, edit, or re-export them.
-- Closing an individual tab with unexported comments prompts before discarding them. Quitting keeps them in the local session snapshot.
-
-### Ask local agent
-Press `Ctrl+Shift+A` to run a locally installed coding-agent CLI asynchronously against the active document (bounded to 32,000 characters) with built-in presets (`Summarize`, `Find Gaps`, `Check Architecture`, `Tighten Prose`) or a custom question.
-
-- **9 supported CLIs:** `claude`, `codex`, `agy`, `cursor-agent`, `opencode`, `kimi`, `gemini`, `cline`, and `devin`.
-- **Desktop-safe `PATH` discovery:** probes `~/.local/bin`, `nvm`/`fnm`/`volta`/`asdf`/`mise` shims, `~/.opencode/bin`, `~/.kimi-code/bin`, `~/.gemini/antigravity/bin`, `~/.cargo/bin`, `~/.bun/bin`, and system directories so desktop launches find CLIs even when login shell profiles were not sourced.
-- **Default backend:** set `preferred_agent` in **Preferences** (or switch backends in the dialog to remember your choice).
-
-### CLI and stdin piping
-Open multiple tabs, jump directly to `--line` or `--section`, launch split or edit views, or pipe command output into a rendered tab with `... | mdv -`.
-
-### Clipboard studio (`Ctrl+Shift+V` / `Super+Shift+M`)
-Press `Ctrl+Shift+V` inside Markveil, press `Super+Shift+M` globally on GNOME, or run `md-viewer-clipboard` / `mdv --clipboard` to open clipboard contents in studio mode:
-- **On-demand HTML-to-Markdown.** A pure-Python `html.parser` converter turns copied rich HTML from browsers or docs into Markdown without a background daemon.
-- **Smart Markdown preservation.** When plain text already looks like structured Markdown and the HTML payload is only an editor syntax-highlight wrapper, Markveil keeps the original Markdown intact.
-- **Manual captures.** Explicit Studio captures are labelled as manual in History when background observation is off or unavailable. **Keep as Markdown** explicitly retains a converted clip.
-- **Wayland and X11 reliability.** Reads and writes via GTK clipboard with `wl-paste`/`wl-copy`, `xclip`, and `xsel` fallbacks, and flushes clipboard ownership on shutdown so copied text stays available after closing Markveil.
-
-### Clipboard History
-
-Find and reuse text you copied earlier in the session. On supported desktops, opt in to background capture once. A lightweight process records plain text while the editor and picker are closed.
-
-<p align="center">
-  <img src="docs/screenshots/clipboard-history.png" width="440" alt="Markveil's Folio clipboard picker with search, five sample clips, and an Enter to copy hint" />
-</p>
-
-Open **Markveil Clipboard History** from your app launcher or run `mdv --clipboard-history`. On GNOME, choose **Set Super+V…** in the picker menu to open it with the Windows key plus V. A conflicting GNOME Notifications shortcut can be reassigned with your confirmation when Notifications has another configured shortcut. On other desktops, bind the picker command in your shortcut settings.
-
-Search or scroll to a clip, then select it with a click or the arrow keys. Press **Enter** to copy its full text and close the picker. Paste in your destination app as usual. Press **Space** while the list has focus to preview a long clip, or choose **Preview** or **Open in Markveil** from the menu.
-
-| Session | How to capture |
-| --- | --- |
-| **GNOME 46 Wayland** | Run `mdv --clipboard-history-install-gnome` from your GNOME session to install the bundled Shell extension and opt in. Sign out and back in once to load it. |
-| **Native X11 with XFixes** | Choose **Enable capture…** in the picker menu. It also starts capture at future logins. |
-| **Other Wayland sessions** | Open Clipboard Studio with `mdv --clipboard` to capture manually. |
-
-History stays in memory and starts empty at each login. The defaults are 100 distinct clips of up to 64 KiB each. **History limits…** adjusts both within an overall 16 MiB cap. Use **Pause capture** before copying private text. **Clear history…** removes retained clips, and **Disable capture…** clears history and turns off capture at future logins. See the [desktop verification matrix](docs/clipboard-history-verification.md) for tested combinations.
-
-### Clipboard projects
-
-Open **Super+V → +**, name a project, and start copying when its recording indicator appears. Each new text clip appends to a Markdown document in Preview. Clips keep their order, repeated copies, and internal line breaks. Switch to Edit to revise the note or press **Ctrl+S** to save it. Saving keeps capture attached to that document.
-
-Keep up to four projects open in one GNOME dock stack. The badges use the project initials, so **google-workspace** and **test-workspace** show **G** and **T**. The red stop badge identifies the project receiving copies. With one project, click to pause or resume. With several, click the stack and choose a project by name to start or stop recording, open its document, or close it. Right-click also opens the menu. Closing a project frees its slot and leaves the note open. The picker provides the same controls.
-
-By default, project copies go only to the recording document. To keep them in ordinary history too, turn on **Also save project clips to clipboard history** in the picker menu and enable ordinary history capture. Pausing a project restores the previous history behavior. Starting a project never enables capture at future logins.
-
-On GNOME 46, run `mdv --install-project-dock` and sign out and back in to load the bundled extension. This updates the dock controls and the GNOME Wayland capture bridge while preserving your history-at-login preference. Dash to Panel shows the stack beside the panel indicators, Ubuntu Dock shows it alongside apps, and stock GNOME shows it in the Activities dash. You can also pause a recording from **Super+V → Projects**.
-
-### Technical & source file views
-Open structured data, diagrams, agentic rules, and source code directly in Markveil:
-- **Structured & diagram files:** `.json`, `.jsonc`, `.yaml`, `.yml`, `.toml`, `.diff`, `.patch`, `.mmd`, `.mermaid`, `.txt`, `.log`, `.csv`, and `.tsv`. JSON, JSONC, YAML, and TOML views display parse validity badges alongside syntax-highlighted or collapsible tree output.
-- **Source & rule files:** `.mdc`, `.rules`, `.cursorrules`, `Makefile`, `Dockerfile`, and common source extensions (`.py`, `.sh`, `.js`, `.ts`, `.tsx`, `.jsx`, `.rs`, `.go`, `.c`, `.cpp`, `.css`, `.html`, `.sql`, `.rb`, `.java`, `.kt`, `.swift`, `.lua`, `.nix`, `.tf`, `.proto`, and more) render with Pygments highlighting and line gutters.
-- **Line-anchor navigation:** clicking local links with `#L42` or `#L10-L20` fragments (for example, `[app.py](mdviewer/app.py#L42)`) opens the file in Markveil and scrolls to and highlights the target line or range.
+<table> <tr> <td width="50%" valign="top"> <img src="docs/screenshots/documents.png" alt="The document launcher shows file, new document, and clipboard actions above the recent files list" width="100%" /> <p align="center"><strong>Document launcher.</strong> Open a recent file, start a new draft, or paste from the clipboard.</p> </td> <td width="50%" valign="top"> <img src="docs/screenshots/agentic-env-folio.png" alt="The Agents view lists environments beside a release-review skill with its file classification and related checklist" width="100%" /> <p align="center"><strong>Agent files.</strong> Browse global and project skills, agents, rules, and configs in the Agents sidebar.</p> </td> </tr> <tr> <td width="50%" valign="top"> <img src="docs/screenshots/sepia-review-comments.png" alt="The Sepia Comments view shows two anchored comments beside the release plan" width="100%" /> <p align="center"><strong>Review comments.</strong> Attach feedback to any selection and export it as a <code>*.review.md</code> file.</p> </td> <td width="50%" valign="top"> <img src="docs/screenshots/split-paper-editor.png" alt="Split live preview and editor in Paper theme with Outline sidebar" width="100%" /> <p align="center"><strong>Split view.</strong> Edit Markdown beside its live preview with synced scrolling and a heading outline.</p> </td> </tr> <tr> <td width="50%" valign="top"> <img src="docs/screenshots/visual-diff-review.png" alt="Side-by-side visual diff review in Obsidian theme" width="100%" /> <p align="center"><strong>Visual diffs.</strong> Compare against watched revisions, <code>git HEAD</code>, or another file with word-level highlights.</p> </td> <td width="50%" valign="top"> <img src="docs/screenshots/hero-obsidian-studio.png" alt="Obsidian Watch view highlights a changed rollback paragraph while Context shows token estimates" width="100%" /> <p align="center"><strong>Watch mode and Context.</strong> Follow changes on disk and inspect token estimates per section.</p> </td> </tr> </table>
 
 ## Installation
 
-### 1. Install system prerequisites
+### 1. Install system packages
 
 **Ubuntu / Debian:**
 
@@ -184,22 +70,22 @@ sudo apt install python3-venv python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.
 **Fedora:**
 
 ```bash
-sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-pygments python3-markdown python3-pyyaml
+sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-pygments python3-markdown python3-yaml
 ```
 
-**Arch Linux (manual or local PKGBUILD):**
+**Arch Linux:**
 
 ```bash
 sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-pygments python-markdown python-yaml
 ```
 
-Or build and install the system package directly with the included [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD):
+On Arch Linux, you can also build a system package with the included [packaging/aur/PKGBUILD](https://www.google.com/search?q=packaging%2Faur%2FPKGBUILD):
 
 ```bash
 cd packaging/aur && makepkg -si
 ```
 
-### 2. Run `setup.sh` (from a git clone)
+### 2. Run `setup.sh`
 
 ```bash
 git clone https://github.com/abbycantcode/Markveil.git
@@ -207,25 +93,17 @@ cd Markveil
 bash setup.sh
 ```
 
-`setup.sh` uses [`uv`](https://docs.astral.sh/uv/) when installed and otherwise falls back to system `python3 -m venv --system-site-packages` (reusing distro `markdown` and `pyyaml` packages when already installed). It performs six steps:
-1. Marks `markveil`, `mdv`, `md-viewer`, `md-viewer-clipboard`, and `md_viewer.py` executable.
-2. Creates `.venv` with `--system-site-packages` and ensures `markdown` and `pyyaml` are available.
-3. Verifies GTK3, WebKit2 4.1, GtkSourceView 3/300, Pygments, `mdviewer` imports, icons, and bundled KaTeX and Mermaid assets.
-4. Symlinks `markveil`, `mdv`, `md-viewer` (compatibility alias), and `md-viewer-clipboard` into `~/.local/bin/`.
-5. Installs SVG and PNG icons into `~/.local/share/icons/hicolor/`, installs `.desktop` entries into `~/.local/share/applications/`, and sets `dev.abby.markveil.desktop` as the default handler for `text/markdown` and `text/x-markdown` without changing `.json` or `.txt` defaults.
-6. Registers `Super+Shift+M` for Clipboard Studio on GNOME and attempts `Super+V` for History if the chord is free. Other desktops can assign their own shortcut to `mdv --clipboard-history`.
+`setup.sh` creates a local Python environment using `uv` or `python3 -m venv`, verifies GTK3, WebKit2, and bundled offline assets, links `markveil`, `mdv`, `md-viewer`, and `md-viewer-clipboard` into `~/.local/bin/`, and installs desktop icons and launchers. On GNOME, it also binds `Super+Shift+M` to Clipboard Studio and binds `Super+V` to Clipboard History if that shortcut is free.
 
-After upgrading an older installation, reopen Markveil. If a GNOME dock shortcut still points to the old desktop entry, pin Markveil again from the app grid.
-
-## CLI reference
+## Common commands
 
 `markveil`, `mdv`, and `md-viewer` accept the same arguments.
 
 ```bash
-# Open one or more files in tabs
+# Open files in tabs
 mdv README.md docs/architecture.md
 
-# Open in Watch mode at a heading or line
+# Watch a file and jump to a heading or line
 mdv -w --section "Rollout" PLAN.md
 mdv -w --line 42 NOTES.md
 
@@ -233,56 +111,58 @@ mdv -w --line 42 NOTES.md
 mdv -e notes.md
 mdv -s notes.md
 
-# Minimal reader or read-only mode
-mdv -q spec.md
-mdv --readonly release-notes.md
-
-# Visual diff against git HEAD or between two files
+# Compare against git HEAD or another file
 mdv --git-diff README.md
 mdv --diff PLAN.v1.md PLAN.v2.md
 
-# Pipe command output or Markdown via stdin
+# Pipe command output into a rendered tab
 git diff --stat | mdv -
-cat report.md | mdv
 
-# Launch Clipboard studio with a theme override
+# Open Clipboard History or Clipboard Studio
+mdv --clipboard-history
 mdv --clipboard --theme obsidian
 ```
 
+<details> <summary>All CLI flags</summary>
+
 | Flag | Description |
-|---|---|
+| --- | --- |
 | `files` | Files to open, or `-` to read Markdown from `stdin` |
 | `-e`, `--edit` | Open in source editor view |
-| `-s`, `--split` | Open in side-by-side split edit/preview mode |
-| `-w`, `--watch` | Enable Watch mode (live reload and changed-block highlight) |
-| `-q`, `--quick` | Minimal reader mode |
+| `-s`, `--split` | Open in side-by-side edit and preview mode |
+| `-w`, `--watch` | Enable Watch mode with live reload and changed-block highlight |
+| `-q`, `--quick` | Open in minimal reader mode |
 | `--readonly` | Disable editing and saving |
 | `--clipboard` | Open system clipboard with HTML-to-Markdown conversion |
 | `--clipboard-history` | Open the session clipboard history picker |
-| `--install-project-dock` | Install or update the Clipboard Projects extension on GNOME 46 |
-| `--clipboard-history-shortcut` | Assign Super+V to History on GNOME if the chord is free |
+| `--clipboard-history-install-gnome` | Install the GNOME Wayland extension and enable capture at login |
+| `--install-project-dock` | Install or update the Clipboard Projects dock on GNOME 46 |
+| `--clipboard-history-shortcut` | Assign `Super+V` to History on GNOME if the shortcut is free |
 | `--diff FILE_A FILE_B` | Compare two files in diff view |
-| `--git-diff FILE` | Compare working-tree file against `git HEAD` |
+| `--git-diff FILE` | Compare a working-tree file against `git HEAD` |
 | `--line N` | Jump to 1-based line `N` on open |
 | `--section NAME` | Jump to heading `NAME` on open |
-| `--theme NAME` | Override theme: `auto`, `folio`, `paper`, `obsidian`, `sepia`, `nordic` |
+| `--theme NAME` | Override theme: `auto`, `folio`, `paper`, `obsidian`, `sepia`, or `nordic` |
 | `--version` | Print Markveil version and exit |
+
+</details>
 
 ## Keyboard shortcuts
 
-### Application and editor
+</details> 
+<summary>Application and editor shortcuts</summary>
 
 | Action | Shortcut |
-|---|---|
+| --- | --- |
 | New tab | `Ctrl+N` |
 | Open | `Ctrl+O` |
 | Close tab | `Ctrl+W` |
 | Save | `Ctrl+S` |
 | Save as | `Ctrl+Shift+S` |
-| Cycle view (Preview / Split / Edit) | `Ctrl+E` |
+| Cycle view: Preview, Split, Edit | `Ctrl+E` |
 | Toggle split | `Ctrl+\` |
 | Refresh | `Ctrl+R` |
-| Toggle sidebar | `Ctrl+B` / `F9` |
+| Toggle sidebar | `Ctrl+B` or `F9` |
 | Find | `Ctrl+F` |
 | Find and replace | `Ctrl+H` |
 | Add review comment | `Ctrl+Shift+M` |
@@ -290,80 +170,48 @@ mdv --clipboard --theme obsidian
 | Toggle Watch mode | `Ctrl+Shift+W` |
 | Diff view | `Ctrl+D` |
 | Ask local agent | `Ctrl+Shift+A` |
-| Cycle theme (`Folio` / `Paper` / `Obsidian` / `Sepia` / `Nordic`) | `Ctrl+T` |
+| Cycle theme | `Ctrl+T` |
 | Print or export PDF | `Ctrl+P` |
-| Zoom | `Ctrl++` / `Ctrl+-` / `Ctrl+0` |
-| Link history | `Alt+Left` / `Alt+Right` |
-| Switch tabs | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Zoom in, out, reset | `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
+| Link history | `Alt+Left`, `Alt+Right` |
+| Switch tabs | `Ctrl+Tab`, `Ctrl+Shift+Tab` |
 | Copy file path | `Ctrl+Shift+C` |
-| Shortcuts | `Ctrl+?` / `F1` |
+| Shortcuts | `Ctrl+?` or `F1` |
 | Quit | `Ctrl+Q` |
+| Global Clipboard Studio on GNOME | `Super+Shift+M` |
+| Global Clipboard History on GNOME | `Super+V` |
 
-### Vim editing
+</details>
 
-Open **☰ → Preferences…**, turn on **Vim editing (Normal / Insert)**, and click **Apply**. Click the source pane in **Edit** or **Split** view. The status bar shows **NORMAL** when keys are commands and **INSERT** when you can type text. Press `i` to start typing and `Esc` to return to Normal. Turn the preference off to return to ordinary editing. Preview Vim navigation has its own switch.
+<details>
+<summary>Optional Vim editing and preview navigation</summary>
 
-| Normal-mode keys | Action |
-|---|---|
-| `h` / `j` / `k` / `l` | Move left / down / up / right |
-| `w` / `b` | Move to the next / previous word |
-| `0` / `$` | Move to the beginning / end of the line |
-| `gg` / `G` | Jump to the first / last line |
-| `i` / `a` | Insert before / after the cursor |
-| `I` / `A` | Insert at the first nonblank character / end of the line |
-| `o` / `O` | Open a line below / above and enter Insert mode |
-| `x` / `dd` / `ciw` | Delete the character / delete the line / change the word under the cursor |
-| `u` | Undo |
+Turn on **Vim editing** in **Menu, then Preferences**, and click **Apply**. In **Edit** or **Split** view, the status bar shows **NORMAL** for command mode and **INSERT** for typing. Press `i` to type and `Esc` to return to Normal mode. `Ctrl+S` and `Ctrl+F` work in both modes. Preview Vim navigation has its own toggle in Preferences.
 
-Use **Ctrl+S** to save and **Ctrl+F** to find text in either mode.
+**Normal mode in Editor:** `h`/`j`/`k`/`l` move, `w`/`b` jump words, `0`/`$` jump line edges, `gg`/`G` jump to top or bottom, `i`/`a`/`I`/`A`/`o`/`O` enter Insert mode, `x`/`dd`/`ciw` delete or change text, and `u` undoes.
 
-### Preview Vim navigation
+**Preview navigation:** `j`/`k` scroll, `d`/`u` scroll half a page, `gg`/`G` jump to top or bottom, `[`/`]` jump headings, and `/` opens Find.
 
-| Action | Keys |
-|---|---|
-| Scroll down / up | `j` / `k` |
-| Half-page down / up | `d` / `u` |
-| Top / bottom of document | `gg` / `G` |
-| Previous / next heading | `[` / `]` |
-| Open find bar | `/` |
-
-### Global
-
-| Action | Shortcut |
-|---|---|
-| Clipboard studio | `Super+Shift+M` |
+</details>
 
 ## Security
 
-Markveil renders untrusted Markdown inside a restricted local WebKit2 context and bounds filesystem scanning:
+Markveil renders untrusted Markdown in a locked-down local WebKit2 view and limits what the agent file scanner reads:
 
-1. **Per-render CSP nonces.** Every render generates a fresh `secrets.token_urlsafe(16)` nonce. The document CSP enforces `default-src 'none'`, `script-src 'nonce-<nonce>'`, `connect-src 'none'`, `media-src 'none'`, `object-src 'none'`, and `frame-src 'none'`.
-2. **HTML parser allowlist sanitization.** `mdviewer/sanitizer.py` parses rendered HTML with Python's `html.parser.HTMLParser`. It strips dangerous tags and their content (`script`, `style`, `iframe`, `frame`, `frameset`, `object`, `embed`, `applet`, `noscript`, `template`, `textarea`, `select`, `form`, `meta`, `base`, `link`, `svg`), removes all `on*` event attributes, `srcdoc`, `formaction`, and arbitrary inline `style` (allowing only `text-align` on `th` and `td`), restricts `<input>` to task checkboxes, and rejects `javascript:`, `vbscript:`, `data:text/html`, and `data:image/svg+xml` URLs.
-3. **Strict Mermaid mode.** KaTeX and Mermaid containers are restored from escaped attributes after HTML sanitization, and Mermaid runs with `securityLevel: "strict"`.
-4. **WebKit2 isolation.** WebKit2 settings enforce `allow_universal_access_from_file_urls(False)` and `enable_page_cache(False)`. External links open in the system browser through `decide-policy`.
-5. **Remote image gate & backslash URL hardening.** Remote `http:`, `https:`, and protocol-relative `//` image sources are blocked by default (`allow_remote_images = False`) and rewritten to `data-blocked-src` placeholders until you allow them. Backslashes outside `data:` URIs are normalized to `/` before URL classification so `\\host\img.png` or `/\host/img.png` cannot bypass the gate.
-6. **Agentic scanner denylists.** `mdviewer/agentic_env.py` never traverses session, transcript, or cache directories (`sessions`, `archived_sessions`, `session-env`, `brain`, `conversations`, `projects`, `chats`, `history`, `file-history`, `shell-snapshots`, `paste-cache`, `telemetry`, `backups`, `cache`, `logs`, `debug`, `.git`, `node_modules`, `.venv`, `worktrees`, and others), skips sensitive filenames (`*credentials*`, `*auth*`, `*secret*`, `*token*`, `*accounts*`, `.env*`, `*.sqlite*`, `*.db`, `*.jsonl`, `*.key`, `*.pem`), caps traversal at depth 4 and head reads at 2,048 bytes, and never reads the bodies of config files.
+- **Sanitized HTML and strict CSP.** Every render generates a fresh script nonce, blocks network requests from the page, strips dangerous HTML tags, event handlers, and script URLs, and runs Mermaid in strict mode.
+- **Remote images blocked by default.** External `http:` and `https:` images stay blocked until you choose to load them, and external links open in your system browser.
+- **Bounded agent scanning.** The Agents browser skips session logs, caches, databases, and credential or key files, caps directory depth at 4, and never reads config file bodies.
 
-See [`SECURITY.md`](SECURITY.md) for the full security policy and how to report vulnerabilities privately.
+See [SECURITY.md](https://www.google.com/search?q=SECURITY.md) for full details and private vulnerability reporting.
 
 ## Agent skill
 
-Coding agents (Claude Code, Codex, OpenCode, Antigravity, Cursor) can load [`skills/markveil/SKILL.md`](skills/markveil/SKILL.md) to open plans in Watch mode, launch `--git-diff` reviews, pipe terminal output to `mdv -`, and apply exported `*.review.md` feedback files.
-
-## Dependencies
-
-- Python 3.12+ (system)
-- PyGObject / GTK 3 (`python3-gi`, `gir1.2-gtk-3.0`)
-- WebKit2GTK 4.1 (`gir1.2-webkit2-4.1`)
-- GtkSourceView 3 / 300 (`gir1.2-gtksource-3.0` or `gir1.2-gtksource-300`)
-- Pygments (`python3-pygments`)
-- `markdown` and `pyyaml` (installed into `.venv` via `uv`)
-- Bundled offline assets in `assets/vendor/`: KaTeX and Mermaid
+Coding agents such as Claude Code, Codex, OpenCode, Antigravity, and Cursor can load [skills/markveil/SKILL.md](https://www.google.com/search?q=skills%2Fmarkveil%2FSKILL.md) to open plans in Watch mode, launch `--git-diff` reviews, pipe terminal output to `mdv -`, and apply `*.review.md` feedback files.
 
 ## Contributing
 
-Contributions — including distro packaging (AUR, Flatpak, Nix, RPM), bug fixes, and accessibility improvements — are welcome. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for development setup, test commands, and security invariants.
+Contributions such as distro packaging, bug fixes, and accessibility improvements are welcome. See [CONTRIBUTING.md](https://www.google.com/search?q=CONTRIBUTING.md) for development setup and test commands.
 
 ## License
 
-Markveil is released under the [MIT License](LICENSE).
+Markveil is released under the [MIT License](https://www.google.com/search?q=LICENSE).
