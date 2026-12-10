@@ -264,7 +264,7 @@ def test_removed_file_and_updated_inbox_shadow(workspace):
     path.write_text("file phrase")
     w.app.note_store.create("n", "old title\nold phrase")
     live = w.add_tab("new title\nnew phrase")
-    live.note_binding = SimpleNamespace(note_id="n")
+    live.note_binding = SimpleNamespace(note_id="n", note=w.app.note_store.get("n"))
     live.display_name = "old title"
     live.dirty = True
     picker = w.open()
@@ -383,6 +383,120 @@ def test_restored_tab_with_an_alias_shadows_its_resolved_file(workspace, tmp_pat
     picker.search.emit("activate")
     until(lambda: not picker.get_visible())
     assert tab.source_buffer.get_text(*tab.source_buffer.get_selection_bounds(), True) == "restored"
+
+
+def visible_dialog(picker):
+    from gi.repository import Gtk
+    return next(win for win in Gtk.Window.list_toplevels()
+                if isinstance(win, Gtk.Dialog) and win.get_visible() and win.get_transient_for() is picker)
+
+
+def test_new_project_move_dialog_filter_and_reopen(workspace):
+    from gi.repository import Gtk
+
+    w = workspace
+    note = w.app.note_store.create("sample", "apple note")
+    w.app.note_store.create("other", "pear note")
+    (w.root / "unrelated.md").write_text("file")
+    w.add_tab("ordinary draft")
+    picker = w.open()
+    until(lambda: len(picker.model) == 4)
+    picker.new_project.clicked()
+    dialog = visible_dialog(picker)
+    entry = next(child for child in dialog.get_content_area().get_children() if isinstance(child, Gtk.Entry))
+    entry.set_text("   ")
+    assert not dialog.get_widget_for_response(Gtk.ResponseType.OK).get_sensitive()
+    entry.set_text("Field notes")
+    dialog.response(Gtk.ResponseType.OK)
+    until(lambda: len(w.app.note_store.list_projects()) == 1)
+    project, = w.app.note_store.list_projects()
+    picker.search.set_text("apple")
+    until(lambda: len(picker.model) == 1 and picker.move_project.get_sensitive())
+    picker.move_project.clicked()
+    dialog = visible_dialog(picker)
+    combo = next(child for child in dialog.get_content_area().get_children()
+                 if isinstance(child, Gtk.ComboBoxText))
+    assert combo.set_active_id(project.id)
+    dialog.response(Gtk.ResponseType.OK)
+    until(lambda: len(picker.model) == 1 and picker.model[0][3] == "Field notes")
+    picker.destroy()
+    picker = w.open()
+    until(lambda: len(picker.model) == 4)
+    assert picker.project_filter.set_active_id(project.id)
+    until(lambda: len(picker.model) == 1)
+    assert picker.model[0][0].source.key == ("inbox", note.id)
+    picker.project_filter.set_active_id("inbox")
+    until(lambda: len(picker.model) == 1)
+    assert picker.model[0][0].source.key == ("inbox", "other")
+    assert w.app.note_store.get(note.id).body == note.body
+
+
+def test_move_flushes_open_note_and_retains_editor_on_conflict(workspace):
+    from mdviewer.note_binding import NoteBinding
+
+    w = workspace
+    store = w.app.note_store
+    project = store.create_project("Survey")
+    note = store.create("item", "stale text")
+    tab = w.add_tab("local edit")
+    binding = tab.note_binding = NoteBinding(store, note)
+    binding.edit(tab.get_text())
+    tab.dirty = True
+    picker = w.open(inbox_only=True)
+    until(lambda: len(picker.model) == 1 and picker.model[0][0].source.revision == 1)
+    source = picker.model[0][0].source
+    picker._move_note(source, project.id)
+    until(lambda: len(picker.model) == 1 and picker.model[0][3] == "Survey")
+    moved = store.get(note.id)
+    assert moved.body == "local edit" and moved.project_id == project.id
+    assert binding.revision == moved.revision
+    binding.edit("unsaved second edit")
+    tab.source_buffer.set_text(binding.body)
+    newer = store.update(note.id, moved.revision, "other process")
+    picker._move_note(picker.model[0][0].source, None)
+    assert store.get(note.id) == newer
+    assert tab.get_text() == "unsaved second edit" and picker.get_visible()
+    assert "save" in picker.status.get_text().lower()
+    binding.discard()
+
+
+def test_external_move_does_not_reassign_folders_or_lose_live_shadow(workspace):
+    from mdviewer.note_binding import NoteBinding
+    w = workspace
+    store = w.app.note_store
+    p = store.create_project("Source")
+    q = store.create_project("Destination")
+    note = store.create("shadow", "database token")
+    note = store.move_to_project(note.id, note.revision, p.id)
+    tab = w.add_tab("live token")
+    tab.note_binding = NoteBinding(store, note)
+    tab.dirty = True
+    picker = w.open()
+    until(lambda: len(picker.model) == 1 and picker.model[0][3] == "Source")
+    store.move_to_project(note.id, note.revision, q.id)
+    picker.refresh()
+    until(lambda: len(picker.model) == 1 and picker.model[0][3] == "Destination")
+    picker.project_filter.set_active_id(q.id)
+    picker.search.set_text("database")
+    until(lambda: picker.status.get_text().startswith("0 results"))
+    picker.search.set_text("live")
+    until(lambda: len(picker.model) == 1)
+    assert picker.model[0][0].source.body == "live token"
+    tab.note_binding.discard()
+
+
+def test_stale_closed_note_move_respects_displayed_revision(workspace):
+    w = workspace
+    store = w.app.note_store
+    project = store.create_project("Letters")
+    original = store.create("closed", "original")
+    picker = w.open(inbox_only=True)
+    until(lambda: len(picker.model) == 1)
+    source = picker.model[0][0].source
+    newer = store.update(original.id, original.revision, "edited elsewhere")
+    picker._move_note(source, project.id)
+    assert store.get(original.id) == newer
+    assert "Could not move" in picker.status.get_text()
 
 
 if __name__ == "__main__":

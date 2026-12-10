@@ -238,3 +238,76 @@ def test_capture_window(tmp_path, scenario):
         if process.is_alive():
             process.kill()
             process.join(5)
+
+
+def spin_until(condition):
+    from time import monotonic, sleep
+    deadline = monotonic() + 4
+    while not condition() and monotonic() < deadline:
+        GLib.MainContext.default().iteration(False)
+        sleep(.002)
+    assert condition()
+
+
+def project_and_earlier_note_actions(app, tmp_path):
+    store = app.store
+    project = store.create_project("Field notes")
+    body = "A familiar bird is nesting in the birch tree."
+    earlier = store.create(str(uuid4()), body, project.id)
+    app.get_windows()[0].dismiss()
+    app.activate()
+    window = app.get_windows()[0]
+    assert window.project.get_active_text() == "Inbox"
+    assert window.project.set_active_id(project.id)
+    window.editor.get_buffer().set_text(body)
+    spin_until(window.view_earlier.get_visible)
+    assert store.get(window.binding.note_id).project_id == project.id
+    with patch.object(Gtk.Dialog, "run", return_value=Gtk.ResponseType.REJECT):
+        window.view_earlier.clicked()
+    assert not window.view_earlier.get_visible()
+    assert store.get(earlier.id) == earlier
+    window.dismiss()
+
+    app.activate()
+    window = app.get_windows()[0]
+    assert window.project.get_active_text() == "Inbox"
+    assert window.project.set_active_id(project.id)
+    window.editor.get_buffer().set_text(body)
+    spin_until(window.view_earlier.get_visible)
+    source = window.binding.note
+    with patch.object(Gtk.Dialog, "run", return_value=Gtk.ResponseType.ACCEPT):
+        window.view_earlier.clicked()
+    assert not app.get_windows()
+    assert store.get(source.id).body == body
+    assert any(n.body.count(body) == 2 for n in store.list_recent())
+
+
+def slow_suggestions_do_not_block_capture_or_reappear(app, tmp_path):
+    from threading import Event
+    window = app.get_windows()[0]
+    started, release = Event(), Event()
+    body = "yellow finches scatter from the red crabapple tree"
+    earlier = app.store.create(str(uuid4()), body)
+    def lookup(note_id):
+        started.set()
+        assert release.wait(4)
+        return [earlier]
+    with patch.object(app.store, "suggestions", side_effect=lookup):
+        try:
+            window.editor.get_buffer().set_text(body)
+            assert window.binding.flush()
+            assert started.wait(2)
+            window.editor.get_buffer().set_text("later local edit")
+            assert not window.view_earlier.get_visible()
+            window.dismiss()
+            assert app.get_windows() == []
+            assert app.store.get(window.binding.note_id).body == "later local edit"
+        finally:
+            release.set()
+    assert not window.view_earlier.get_visible()
+
+
+@pytest.mark.parametrize("scenario", [project_and_earlier_note_actions,
+                                      slow_suggestions_do_not_block_capture_or_reappear])
+def test_repeated_observation_window(tmp_path, scenario):
+    test_capture_window(tmp_path, scenario)

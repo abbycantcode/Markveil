@@ -25,6 +25,8 @@ class Source:
     root: str = ""
     tab_id: int | None = None
     dirty: bool = False
+    project_id: str | None = None
+    revision: int = 0
 
     @cached_property
     def resolved_key(self):

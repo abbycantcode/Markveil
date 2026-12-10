@@ -130,3 +130,24 @@ def test_retried_create_never_overwrites_intervening_writer(tmp_path, monkeypatc
     assert isinstance(capture.error, NoteConflict)
     assert capture.body == "new local text"
     assert store.get(capture.note_id) == external
+
+
+def test_project_choice_serializes_with_a_pending_edit(tmp_path):
+    from mdviewer.note_binding import NoteBinding
+    from mdviewer.notes_store import NoteStore
+
+    store = NoteStore(tmp_path / "db")
+    capture = NoteBinding(store)
+    assert capture.project_id is None
+    project = store.create_project("Field notes")
+    assert capture.set_project(project.id)
+    assert store.list_recent() == []
+    capture.edit("one")
+    assert capture.flush()
+    assert store.get(capture.note_id).project_id == project.id
+    capture.edit("two")
+    assert capture.set_project(None)
+    capture.edit("three")
+    assert capture.close()
+    note = store.get(capture.note_id)
+    assert (note.body, note.project_id) == ("three", None)

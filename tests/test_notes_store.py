@@ -165,3 +165,127 @@ sys.exit(1)
                 assert child.returncode == 0, "First open released another connection's lock"
         finally:
             release.set()
+
+
+def test_upgrade_existing_v1_notes_and_roots_under_concurrent_open(tmp_path):
+    from hashlib import sha256
+    from mdviewer.notes_search import Source, find_matches
+    from mdviewer.notes_store import NoteStore
+
+    path = tmp_path / "v1.db"
+    stamp = "2026-01-02T03:04:05+00:00"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE notes(id TEXT PRIMARY KEY, body TEXT, created_utc TEXT, "
+                   "updated_utc TEXT, revision INTEGER, initial_digest BLOB)")
+        db.execute("CREATE TABLE search_roots(path TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO search_roots VALUES (?)", (str(tmp_path),))
+        for i in range(5):
+            body = f"\tv1 observation {i}\n"
+            db.execute("INSERT INTO notes VALUES(?,?,?,?,?,?)",
+                       (str(i), body, stamp, stamp, 1, sha256(body.encode()).digest()))
+        db.execute("PRAGMA user_version=1")
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        projects = list(pool.map(lambda _: NoteStore(path).list_projects(), range(5)))
+    assert projects == [[]] * 5
+    store = NoteStore(path)
+    sources = [Source(("inbox", n.id), n.title, n.body, "Inbox") for n in store.list_recent()]
+    assert len(find_matches(sources, "v1 observation")) == 5
+    assert all(n.project_id is None and n.created_utc == stamp for n in store.list_recent())
+    assert store.list_roots() == [str(tmp_path)]
+    assert store.create("0", "\tv1 observation 0\n") == store.get("0")
+
+
+def test_projects_restart_and_revision_checked_move(tmp_path):
+    from mdviewer.notes_store import NoteConflict, NoteStore
+
+    store = NoteStore(tmp_path / "db")
+    project = store.create_project("  Desktop  ")
+    assert project.name == "Desktop" and project.id
+    assert NoteStore(store.path).list_projects() == [project]
+    with pytest.raises(ValueError):
+        store.create_project(" \t ")
+    first = store.create("one", "  text\n", project.id)
+    assert first.project_id == project.id
+    second = store.move_to_project(first.id, first.revision, None)
+    assert second.revision == 2 and second.project_id is None and second.body == first.body
+    with pytest.raises(NoteConflict):
+        store.move_to_project(first.id, first.revision, project.id)
+    with pytest.raises((ValueError, OSError)):
+        store.move_to_project(first.id, second.revision, "missing")
+    assert store.get(first.id) == second
+
+
+def test_atomic_append_retry_and_three_distinct_observations(tmp_path):
+    from mdviewer.notes_store import NoteConflict, NoteStore
+
+    store = NoteStore(tmp_path / "db")
+    target = store.create("first", "  X-Request-ID\n")
+    source = store.create("second", "\tX-Request-ID\n\n")
+    assert store.suggestions(source.id) == [target]
+    edited = store.update(target.id, target.revision, "earlier body\n\nmanual edit")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda _: store.append_observation(source.id, target.id, 1), range(3)))
+    assert len(set(results)) == 1
+    appended = results[0]
+    assert appended.body.startswith(edited.body)
+    assert appended.body.endswith(source.body)
+    assert source.created_utc[:10] in appended.body and appended.revision == edited.revision + 1
+    assert store.get(source.id) == source and not store.suggestions(source.id)
+    third = store.create("third", "x-request-id")
+    assert appended in store.suggestions(third.id)
+    final = store.append_observation(third.id, target.id, third.revision)
+    assert final.body.startswith(appended.body) and final.body.endswith(third.body)
+    assert store.get(third.id) == third
+    with closing(sqlite3.connect(store.path)) as db:
+        links = db.execute("SELECT source_id, target_id, body, created_utc FROM observations "
+                           "ORDER BY created_utc").fetchall()
+    assert links == [(source.id, target.id, source.body, source.created_utc),
+                     (third.id, target.id, third.body, third.created_utc)]
+    stale = store.create("stale", "an observation")
+    store.update(stale.id, 1, "new observation")
+    with pytest.raises(NoteConflict):
+        store.append_observation(stale.id, target.id, 1)
+    assert store.get(target.id) == final
+
+
+def test_append_rollback_and_project_scope(tmp_path):
+    from mdviewer.notes_store import NoteConflict, NoteStore
+
+    store = NoteStore(tmp_path / "db")
+    p = store.create_project("P")
+    target = store.create("older", "shared body", p.id)
+    source = store.create("newer", "SHARED BODY")
+    with pytest.raises(NoteConflict):
+        store.append_observation(source.id, target.id, 1)
+    source = store.move_to_project(source.id, 1, p.id)
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("CREATE TRIGGER fail_link BEFORE INSERT ON observations "
+                   "BEGIN SELECT RAISE(ABORT,'link failed'); END")
+    with pytest.raises(OSError, match="link failed"):
+        store.append_observation(source.id, target.id, source.revision)
+    assert store.get(target.id) == target
+    assert store.get(source.id) == source
+    assert store.suggestions(source.id) == [target]
+
+
+def test_distinct_repeat_pairs_keep_exact_sources_and_link_snapshots(tmp_path):
+    from mdviewer.notes_store import NoteStore
+
+    store = NoteStore(tmp_path / "db")
+    project = store.create_project("Field log")
+    a = store.create("a", "reader code 0xFF", project.id)
+    b = store.create("b", "lit 100%", project.id)
+    a_repeat = store.create("aa", " Reader CODE 0xFF\r\n", project.id)
+    b_repeat = store.create("bb", "\tLIT   100%\n", project.id)
+    assert store.suggestions(a_repeat.id) == [a]
+    assert store.suggestions(b_repeat.id) == [b]
+    for original, repeated in [(a, a_repeat), (b, b_repeat)]:
+        merged = store.append_observation(repeated.id, original.id, repeated.revision)
+        store.update(repeated.id, repeated.revision, "a later edit")
+        assert store.append_observation(repeated.id, original.id, repeated.revision) == merged
+        assert merged.body.startswith(original.body) and merged.body.endswith(repeated.body)
+        with closing(sqlite3.connect(store.path)) as db:
+            assert db.execute(
+                "SELECT body,created_utc FROM observations WHERE source_id=? AND target_id=?",
+                (repeated.id, original.id),
+            ).fetchone() == (repeated.body, repeated.created_utc)

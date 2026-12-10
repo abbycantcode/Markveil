@@ -22,6 +22,7 @@ class NoteBinding:
     ) -> None:
         self.store = store
         self.note = note
+        self.project_id = note.project_id if note else None
         self.note_id = note.id if note else str(uuid4())
         self.body = note.body if note else ""
         self.error: Exception | None = None
@@ -41,6 +42,26 @@ class NoteBinding:
     def _status(self, message: str) -> None:
         if self._on_status is not None and not self._closed:
             self._on_status(self, message)
+
+    def set_project(self, project_id: str | None) -> bool:
+        if self._closed:
+            return False
+        if self.project_id == project_id:
+            return True
+        if self.note is None and self._pending is None:
+            self.project_id = project_id
+            return True
+        if not self.flush():
+            return False
+        try:
+            self.note = self.store.move_to_project(self.note_id, self.revision, project_id)
+        except (OSError, ValueError) as exc:
+            self.error = exc
+            self._status(f"Could not change project: {exc}")
+            return False
+        self.project_id = project_id
+        self._status("Saved")
+        return True
 
     def _cancel_timer(self) -> None:
         if self._timer:
@@ -76,7 +97,7 @@ class NoteBinding:
         self._writing_generation = self.generation
         self._writing_body = self.body
         if self.note is None:
-            future = _writers.submit(self.store.create, self.note_id, self.body)
+            future = _writers.submit(self.store.create, self.note_id, self.body, self.project_id)
         else:
             future = _writers.submit(self.store.update, self.note_id, self.revision, self.body)
         self._pending = future
@@ -86,7 +107,7 @@ class NoteBinding:
         self._pending = None
         try:
             note = future.result()
-            if note.body != self._writing_body:
+            if note.body != self._writing_body or note.project_id != self.project_id:
                 raise NoteConflict("This note changed in another window")
             self.note = note
         except (OSError, ValueError) as exc:

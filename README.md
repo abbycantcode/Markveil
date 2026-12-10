@@ -98,6 +98,12 @@ For capture from a desktop shortcut, open GNOME **Settings → Keyboard → View
 
 Inbox notes live in `$XDG_DATA_HOME/markveil/notes.sqlite3`, usually `~/.local/share/markveil/notes.sqlite3`. Use **Keep in Inbox** to keep a draft or a selected Clipboard History entry. Open an Inbox note in Studio and choose **Export Markdown…** to write a UTF-8 copy. Subsequent edits to the Inbox tab continue saving to the Inbox.
 
+### Repeated observations
+
+Leave a Quick Note in the Inbox or choose a project to group related notes. In **Find Notes**, use the project filter to narrow results, or select an Inbox note and choose **Move to project…**.
+
+After a capture saves, **View earlier note** appears when Markveil finds a close match in the same project, or among other unassigned notes. Read the earlier entry and choose **Keep both** or **Append dated observation**. Appending adds the new observation and its date to the earlier entry. The original capture stays searchable. You can close Quick Note without answering the suggestion.
+
 ### Agentic environment discovery & classification
 Markveil discovers and classifies coding-agent files offline across both global user directories (`~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.cursor`, `~/.config/opencode`, `~/.grok`, plus standalone `~/.config/CLAUDE.md`, `~/.config/GEMINI.md`, and `~/.antigravity/GEMINI.md`) and project-local roots (repository-level `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `MEMORY.md`, and local `.claude/`, `.codex/`, `.agents/`, `.gemini/`, `.cursor/`, `.opencode/`, `skills/`, `agents/`, `rules/`, `references/`, and `prompts/` folders).
 

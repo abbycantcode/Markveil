@@ -32,20 +32,32 @@ def _eligible(tab):
     return True
 
 
-def _filter_sources(stored, live, scopes):
+def _filter_sources(stored, live, scopes, project_filter):
     sources = {source.key: source for source in stored}
     for tab_source in live:
         if tab_source.key != tab_source.resolved_key:
             tab_source = replace(tab_source, key=tab_source.resolved_key)
         backing = sources.get(tab_source.key)
+        if tab_source.key[0] == "inbox" and backing is None:
+            # Project membership comes from the store. Until it is loaded
+            # (or if the note was deleted), do not publish a stale membership.
+            continue
         if backing is not None:
             tab_source = replace(tab_source, root=backing.root, label=backing.label,
+                                 project_id=backing.project_id, revision=backing.revision,
                                  updated=0 if tab_source.dirty else backing.updated)
         sources[tab_source.key] = tab_source
-    return [s for s in sources.values() if
-            (s.key[0] == "inbox" and "Inbox" in scopes)
-            or (s.tab_id is not None and s.key[0] != "inbox" and "This window" in scopes)
-            or (s.root and "Selected folders" in scopes)]
+    visible = []
+    for source in sources.values():
+        if source.key[0] == "inbox":
+            project = source.project_id or "inbox"
+            if "Inbox" in scopes and project_filter in ("all", project):
+                visible.append(source)
+        elif project_filter == "all":
+            if (source.tab_id is not None and "This window" in scopes
+                    or source.root and "Selected folders" in scopes):
+                visible.append(source)
+    return visible
 
 
 class NotesPicker(Gtk.Window):
@@ -65,6 +77,7 @@ class NotesPicker(Gtk.Window):
         self._query_cancel = threading.Event()
         self._query_job = None
         self._stored = ()
+        self._projects = ()
         self._cache = {}
         self._skipped = 0
         self._scanning = True
@@ -90,6 +103,8 @@ class NotesPicker(Gtk.Window):
         refresh = Gtk.Button.new_with_label("Refresh")
         refresh.connect("clicked", lambda *_: self.refresh())
         controls.pack_end(refresh, False, False, 0)
+
+        self._project_controls(content)
 
         self.model = Gtk.ListStore(object, str, str, str, str)
         self.tree = Gtk.TreeView(model=self.model)
@@ -118,10 +133,124 @@ class NotesPicker(Gtk.Window):
         self.search.connect("activate", lambda *_: self._activate())
         self.search.connect("stop-search", lambda *_: self.destroy())
         self.search.connect("key-press-event", self._entry_key)
+        self.tree.get_selection().connect("changed", self._on_selection)
         self.tree.connect("row-activated", lambda *_: self._activate())
         self.connect("key-press-event", self._key)
         self.connect("destroy", self._on_destroy)
         self.connect("show", self._shown)
+
+    def _project_controls(self, content):
+        controls = Gtk.Box(spacing=6)
+        self.project_filter = Gtk.ComboBoxText()
+        self.project_filter.get_accessible().set_name("Project filter")
+        self.project_filter.append("all", "All projects")
+        self.project_filter.append("inbox", "Unassigned Inbox")
+        self.project_filter.set_active_id("all")
+        self._filter_handler = self.project_filter.connect("changed", self._search_changed)
+        self.new_project = Gtk.Button.new_with_label("New project…")
+        self.new_project.connect("clicked", self._new_project_dialog)
+        self.move_project = Gtk.Button.new_with_label("Move to project…")
+        self.move_project.set_sensitive(False)
+        self.move_project.connect("clicked", self._move_dialog)
+        for widget in (self.project_filter, self.new_project, self.move_project):
+            controls.add(widget)
+        content.pack_start(controls, False, False, 0)
+
+    def _project_dialog(self, title, accept, control):
+        dialog = Gtk.Dialog(title=title, transient_for=self, modal=True, destroy_with_parent=True)
+        dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        area = dialog.get_content_area()
+        area.set_border_width(12)
+        area.add(control)
+        dialog.show_all()
+        control.grab_focus()
+        return dialog
+
+    def _new_project_dialog(self, *_):
+        name = Gtk.Entry()
+        name.set_placeholder_text("Project name")
+        name.get_accessible().set_name("Project name")
+        name.set_activates_default(True)
+        dialog = self._project_dialog("New project", "Create", name)
+        confirm = dialog.get_widget_for_response(Gtk.ResponseType.OK)
+        confirm.set_sensitive(False)
+        name.connect("changed", lambda entry: confirm.set_sensitive(bool(entry.get_text().strip())))
+
+        def finish(_dialog, response):
+            if response == Gtk.ResponseType.OK:
+                try:
+                    self.app.note_store.create_project(name.get_text().strip())
+                except (OSError, ValueError) as exc:
+                    self.status.set_text(f"Could not create project: {exc}")
+                else:
+                    self.refresh()
+            dialog.destroy()
+        dialog.connect("response", finish)
+
+    def _on_selection(self, selection):
+        model, row = selection.get_selected()
+        source = model[row][0].source if row else None
+        self.move_project.set_sensitive(bool(source and source.key[0] == "inbox" and source.revision))
+
+    def _move_dialog(self, *_):
+        model, row = self.tree.get_selection().get_selected()
+        if row is None:
+            return
+        source = model[row][0].source
+        destination = Gtk.ComboBoxText()
+        destination.get_accessible().set_name("Destination project")
+        destination.append("inbox", "Unassigned Inbox")
+        for project in self._projects:
+            destination.append(project.id, project.name)
+        current = source.project_id or "inbox"
+        destination.set_active_id(current)
+        dialog = self._project_dialog(f"Move “{source.title}”", "Move", destination)
+        confirm = dialog.get_widget_for_response(Gtk.ResponseType.OK)
+        confirm.set_sensitive(False)
+        destination.connect("changed", lambda combo: confirm.set_sensitive(combo.get_active_id() != current))
+
+        def finish(_dialog, response):
+            project = destination.get_active_id()
+            dialog.destroy()
+            if response == Gtk.ResponseType.OK and project and project != current:
+                self._move_note(source, None if project == "inbox" else project)
+        dialog.connect("response", finish)
+
+    def _move_note(self, source, project_id):
+        tab = self._live_tab(source)
+        binding = tab.note_binding if tab is not None else None
+        if binding:
+            if binding.project_id != source.project_id:
+                self.status.set_text("This note changed in another window. Reload the open note before moving it.")
+                return
+            if not binding.set_project(project_id):
+                self.status.set_text(f"Could not save or move this note: {binding.error}")
+                return
+        else:
+            try:
+                self.app.note_store.move_to_project(source.key[1], source.revision, project_id)
+            except (OSError, ValueError) as exc:
+                self.status.set_text(f"Could not move this note: {exc}. Refresh to see the current project.")
+                return
+        self.refresh()
+
+    def _set_projects(self, projects):
+        if self._projects == projects:
+            return
+        selected = self.project_filter.get_active_id()
+        self._projects = projects
+        self.project_filter.handler_block(self._filter_handler)
+        try:
+            self.project_filter.remove_all()
+            self.project_filter.append("all", "All projects")
+            self.project_filter.append("inbox", "Unassigned Inbox")
+            for project in projects:
+                self.project_filter.append(project.id, project.name)
+            if not self.project_filter.set_active_id(selected):
+                self.project_filter.set_active_id("all")
+        finally:
+            self.project_filter.handler_unblock(self._filter_handler)
 
     def _folder_controls(self, content):
         controls = Gtk.Box(spacing=6)
@@ -175,23 +304,27 @@ class NotesPicker(Gtk.Window):
             if cancel.is_set():
                 return
             store = self.app.note_store
-            inbox = tuple(Source(("inbox", n.id), n.title, n.body, "Inbox",
-                                 datetime.fromisoformat(n.updated_utc).timestamp())
+            projects = tuple(store.list_projects())
+            labels = {project.id: project.name for project in projects}
+            inbox = tuple(Source(("inbox", n.id), n.title, n.body, labels.get(n.project_id, "Inbox"),
+                                 datetime.fromisoformat(n.updated_utc).timestamp(),
+                                 project_id=n.project_id, revision=n.revision)
                           for n in store.list_recent())
             roots = [] if self.inbox_only else store.list_roots()
-            GLib.idle_add(self._loaded, cancel, inbox, roots, 0, not roots, "")
+            GLib.idle_add(self._loaded, cancel, inbox, projects, roots, 0, not roots, "")
             if not roots or cancel.is_set():
                 return
             files, skipped = scan_folders(roots, cancel.is_set)
             if not cancel.is_set():
-                GLib.idle_add(self._loaded, cancel, (*inbox, *files), roots, skipped, True, "")
+                GLib.idle_add(self._loaded, cancel, (*inbox, *files), projects, roots, skipped, True, "")
         except (OSError, ValueError) as exc:
-            GLib.idle_add(self._loaded, cancel, (), [], 0, True, str(exc))
+            GLib.idle_add(self._loaded, cancel, (), (), [], 0, True, str(exc))
 
-    def _loaded(self, cancel, sources, roots, skipped, done, error):
+    def _loaded(self, cancel, sources, projects, roots, skipped, done, error):
         if cancel.is_set():
             return False
         self._stored = sources
+        self._set_projects(projects)
         self._skipped = skipped
         self._scanning = not done
         self._error = error
@@ -234,10 +367,11 @@ class NotesPicker(Gtk.Window):
         self.status.set_text(self._error or "Searching…")
         scopes = {name for name, button in self.scopes.items() if button.get_active()}
         self._query_job = self._matcher.submit(self._match, cancel, self._stored,
-                                               self._live_sources(), scopes, self.search.get_text())
+                                               self._live_sources(), scopes, self.search.get_text(),
+                                               self.project_filter.get_active_id())
 
-    def _match(self, cancel, stored, live, scopes, query):
-        sources = _filter_sources(stored, live, scopes)
+    def _match(self, cancel, stored, live, scopes, query, project_filter):
+        sources = _filter_sources(stored, live, scopes, project_filter)
         matches = find_matches(sources, query, cancel.is_set)
         if not cancel.is_set():
             GLib.idle_add(self._show_batch, cancel, iter(matches), len(matches))

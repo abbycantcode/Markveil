@@ -12,6 +12,9 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+from uuid import uuid4
+
+from mdviewer.note_similarity import fingerprint, score
 
 
 class NoteConflict(OSError):
@@ -25,10 +28,17 @@ class Note:
     created_utc: str
     updated_utc: str
     revision: int
+    project_id: str | None = None
 
     @property
     def title(self) -> str:
         return note_title(self.body)
+
+
+@dataclass(frozen=True)
+class Project:
+    id: str
+    name: str
 
 
 def note_title(body: str) -> str:
@@ -39,7 +49,7 @@ def note_title(body: str) -> str:
     return "Untitled note"
 
 
-_COLUMNS = "id, body, created_utc, updated_utc, revision"
+_COLUMNS = "id, body, created_utc, updated_utc, revision, project_id"
 
 
 def _private_directory(path: Path) -> None:
@@ -50,23 +60,36 @@ def _private_directory(path: Path) -> None:
 
 def _schema(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version == 0:
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                db.execute("""
-                    CREATE TABLE notes (
-                        id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL,
-                        created_utc TEXT NOT NULL, updated_utc TEXT NOT NULL,
-                        revision INTEGER NOT NULL, initial_digest BLOB NOT NULL
-                    )
-                """)
-                db.execute("CREATE TABLE search_roots (path TEXT PRIMARY KEY NOT NULL)")
-                db.execute("PRAGMA user_version = 1")
-                return
-    if version != 1:
-        raise OSError(f"Unsupported Inbox database version {version}")
+    if version == 2:
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version > 2:
+            raise OSError(f"Unsupported Inbox database version {version}")
+        if version == 0:
+            db.execute("""
+                CREATE TABLE notes (
+                    id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL,
+                    created_utc TEXT NOT NULL, updated_utc TEXT NOT NULL,
+                    revision INTEGER NOT NULL, initial_digest BLOB NOT NULL
+                )
+            """)
+            db.execute("CREATE TABLE search_roots (path TEXT PRIMARY KEY NOT NULL)")
+        if version < 2:
+            db.execute("CREATE TABLE projects (id TEXT PRIMARY KEY NOT NULL, name TEXT UNIQUE NOT NULL)")
+            db.execute("ALTER TABLE notes ADD COLUMN project_id TEXT REFERENCES projects(id)")
+            db.execute("CREATE INDEX notes_project_created ON notes(project_id, created_utc)")
+            db.execute("""
+                CREATE TABLE observations (
+                    source_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                    target_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                    body TEXT NOT NULL, created_utc TEXT NOT NULL,
+                    PRIMARY KEY (source_id, target_id), UNIQUE (source_id)
+                )
+            """)
+            db.execute("CREATE INDEX observations_by_target ON observations(target_id)")
+            db.execute("PRAGMA user_version = 2")
 
 
 class NoteStore:
@@ -89,22 +112,23 @@ class NoteStore:
         try:
             with closing(sqlite3.connect(self.path, timeout=0.75)) as db:
                 db.execute("PRAGMA synchronous = EXTRA")
+                db.execute("PRAGMA foreign_keys = ON")
                 _schema(db)
                 with db:
                     yield db
         except sqlite3.Error as exc:
             raise OSError(str(exc)) from exc
 
-    def create(self, note_id: str, body: str) -> Note:
+    def create(self, note_id: str, body: str, project_id: str | None = None) -> Note:
         if not body.strip():
             raise ValueError("Write something before keeping a note in the Inbox")
         now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         digest = sha256(body.encode("utf-8")).digest()
         with self._database() as db:
             db.execute(
-                "INSERT INTO notes(id, body, created_utc, updated_utc, revision, initial_digest) "
-                "VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT(id) DO NOTHING",
-                (note_id, body, now, now, digest),
+                "INSERT INTO notes(id, body, created_utc, updated_utc, revision, initial_digest, project_id) "
+                "VALUES (?, ?, ?, ?, 1, ?, ?) ON CONFLICT(id) DO NOTHING",
+                (note_id, body, now, now, digest, project_id),
             )
             row = db.execute(f"SELECT {_COLUMNS}, initial_digest FROM notes WHERE id=?",
                              (note_id,)).fetchone()
@@ -140,6 +164,98 @@ class NoteStore:
         with self._database() as db:
             rows = db.execute(f"SELECT {_COLUMNS} FROM notes ORDER BY updated_utc DESC, id")
             return [Note(*row) for row in rows]
+
+    def list_projects(self) -> list[Project]:
+        with self._database() as db:
+            return [Project(*row) for row in db.execute(
+                "SELECT id, name FROM projects ORDER BY name COLLATE NOCASE, id"
+            )]
+
+    def create_project(self, name: str) -> Project:
+        name = name.strip()
+        if not name:
+            raise ValueError("Enter a project name")
+        with self._database() as db:
+            db.execute("INSERT INTO projects VALUES (?, ?) ON CONFLICT(name) DO NOTHING",
+                       (str(uuid4()), name))
+            return Project(*db.execute("SELECT id, name FROM projects WHERE name=?", (name,)).fetchone())
+
+    def move_to_project(self, note_id: str, expected_revision: int, project_id: str | None) -> Note:
+        now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        with self._database() as db:
+            row = db.execute(
+                "UPDATE notes SET project_id=?, updated_utc=?, revision=revision+1 "
+                f"WHERE id=? AND revision=? RETURNING {_COLUMNS}",
+                (project_id, now, note_id, expected_revision),
+            ).fetchone()
+            if row is None:
+                raise NoteConflict("This note changed or was deleted in another window")
+            return Note(*row)
+
+    def suggestions(self, note_id: str) -> list[Note]:
+        """Find earlier observations against a consistent project snapshot."""
+        with self._database() as db:
+            db.execute("BEGIN")
+            source = db.execute(
+                "SELECT body, project_id, created_utc, rowid FROM notes WHERE id=? AND "
+                "NOT EXISTS (SELECT 1 FROM observations WHERE source_id=notes.id)", (note_id,),
+            ).fetchone()
+            if source is None:
+                return []
+            body, project, created, rowid = source
+            candidates = db.execute(
+                f"SELECT {_COLUMNS} FROM notes WHERE project_id IS ? AND (created_utc,rowid) < (?,?) "
+                "AND NOT EXISTS (SELECT 1 FROM observations WHERE source_id=notes.id) "
+                "ORDER BY created_utc DESC, rowid DESC", (project, created, rowid),
+            ).fetchall()
+            contributions = db.execute(
+                "SELECT o.target_id, o.body FROM observations o JOIN notes t ON t.id=o.target_id "
+                "WHERE t.project_id IS ? AND (t.created_utc,t.rowid) < (?,?)", (project, created, rowid),
+            ).fetchall()
+
+        # Rank outside the read transaction so a long comparison doesn't block saves.
+        query = fingerprint(body)
+        scores = {}
+        for target, observed in contributions:
+            scores[target] = max(scores.get(target, 0), score(query, fingerprint(observed)))
+        ranked = []
+        for row in candidates:
+            candidate = Note(*row)
+            rank = max(scores.get(candidate.id, 0), score(query, fingerprint(candidate.body)))
+            if rank:
+                ranked.append((rank, candidate))
+        ranked.sort(key=lambda pair: pair[0], reverse=True)
+        return [candidate for _, candidate in ranked[:3]]
+
+    def append_observation(self, source_id: str, target_id: str, expected_source_revision: int) -> Note:
+        """Append the exact observation once, against the current target revision."""
+        with self._database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            link = db.execute("SELECT target_id FROM observations WHERE source_id=?", (source_id,)).fetchone()
+            if link is not None:
+                if link[0] != target_id:
+                    raise NoteConflict("This observation was already appended to another note")
+                row = db.execute(f"SELECT {_COLUMNS} FROM notes WHERE id=?", (target_id,)).fetchone()
+                return Note(*row)
+            source = db.execute(
+                "SELECT body, created_utc, project_id, rowid FROM notes WHERE id=? AND revision=?",
+                (source_id, expected_source_revision),
+            ).fetchone()
+            if source is None:
+                raise NoteConflict("The source observation changed or was deleted")
+            body, created, project, rowid = source
+            block = f"\n\n### Observation · {created}\n\n{body}"
+            now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            target = db.execute(
+                "UPDATE notes SET body=body || ?, updated_utc=?, revision=revision+1 "
+                "WHERE id=? AND project_id IS ? AND (created_utc,rowid) < (?,?) "
+                f"RETURNING {_COLUMNS}", (block, now, target_id, project, created, rowid),
+            ).fetchone()
+            if target is None:
+                raise NoteConflict("Choose an earlier note from this project")
+            db.execute("INSERT INTO observations(source_id,target_id,body,created_utc) VALUES(?,?,?,?)",
+                       (source_id, target_id, body, created))
+            return Note(*target)
 
     def add_root(self, path: str | Path) -> None:
         root = Path(path).expanduser()
