@@ -12,6 +12,7 @@ import gi
 from mdviewer.notes_search import FILE_LIMIT, Source, find_matches, match_source, reload_file, scan_folders
 from mdviewer.notes_store import note_title
 
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 

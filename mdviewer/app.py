@@ -677,6 +677,10 @@ class MarkdownViewerApp(Gtk.Application):
             return
 
         if opts.files:
+            # An ordinary first launch may come from Files. Restore unsaved work
+            # before focusing the requested paths, just as on a launcher start.
+            if self.get_flags() & Gio.ApplicationFlags.HANDLES_OPEN:
+                self._restore_session()
             self._open_launch_files(opts)
             return
 

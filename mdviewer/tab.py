@@ -107,6 +107,20 @@ def _parse_line_anchor(fragment: str | None) -> tuple[int, int | None] | None:
     return (start, end)
 
 
+def _can_open_local_file(target: Path) -> bool:
+    if is_supported_local_file(target):
+        return True
+    # An excerpt can cite a text file whose name has no recognized extension.
+    try:
+        info = Gio.File.new_for_path(str(target)).query_info(
+            "standard::content-type", Gio.FileQueryInfoFlags.NONE, None,
+        )
+    except GLib.Error:
+        return False
+    content_type = info.get_content_type()
+    return bool(content_type and Gio.content_type_is_a(content_type, "text/plain"))
+
+
 def _file_uri_to_path(uri: str) -> str:
     try:
         path, _host = GLib.filename_from_uri(uri)
@@ -1877,7 +1891,7 @@ class DocumentTab(Gtk.Box):
                 self.show_notice(msg, Gtk.MessageType.WARNING)
             return
 
-        if is_supported_local_file(target) or target.suffix.lower() == ".cursorrules":
+        if _can_open_local_file(target):
             target_str = str(target.resolve())
             frag = unquote(parsed.fragment) if parsed.fragment else None
             if self.current_file and target_str == self.current_file and frag:

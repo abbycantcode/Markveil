@@ -2437,14 +2437,15 @@ def test_exported_excerpt_source_link_opens_encoded_path_at_range(tmp_path):
     _run_app_scenario(app, verify)
 
 
-def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_path):
+@pytest.mark.parametrize("filename", ["field notes.md", "field notes.unlisted"])
+def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_path, filename):
     from uuid import uuid4
 
     from mdviewer.app import MarkdownViewerApp
     from mdviewer.cli import LaunchOptions
     from mdviewer.note_excerpts import Excerpt
 
-    path = tmp_path / "field notes.md"
+    path = tmp_path / filename
     path.write_text("# Log\n\nFirst paragraph\n\nThe cited passage.\nNext line.\n")
     app = MarkdownViewerApp(LaunchOptions(files=[str(path)]))
 
@@ -2457,7 +2458,8 @@ def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_
         _pump_events(0.3)
         note_tab._eval_js("document.querySelector('.markdown-container a').click()")
         _wait_for(lambda: studio.get_active_tab() is source, "file reference did not focus its tab")
-        _wait_for(lambda: source._source_scrolled.get_visible(), "cited Markdown lines stayed hidden")
+        if path.suffix == ".md":
+            _wait_for(lambda: source._source_scrolled.get_visible(), "cited Markdown lines stayed hidden")
         assert source.cursor_line == 5
         assert source.source_buffer.get_text(*source.source_buffer.get_selection_bounds(), True) == (
             "The cited passage.\nNext line.\n"
@@ -2490,6 +2492,10 @@ def test_file_manager_launch_reuses_studio_and_preserves_dirty_tab(tmp_path, mon
     third.write_text("# Three")
     launcher = Path(__file__).resolve().parents[1] / "md_viewer.py"
 
+    from mdviewer.session import SessionSnapshot, SessionStore, TabSnapshot
+
+    SessionStore().save(SessionSnapshot([TabSnapshot("Recovered draft", text="pending edits", dirty=True)], 0))
+
     def launch(*args):
         child = subprocess.Popen([sys.executable, str(launcher), *args], cwd=tmp_path,
                                  stdin=subprocess.DEVNULL)
@@ -2502,10 +2508,11 @@ def test_file_manager_launch_reuses_studio_and_preserves_dirty_tab(tmp_path, mon
                 child.wait(timeout=5)
 
     def verify(app):
-        first = app.get_active_tab()
+        draft, first = app.get_all_tabs()
+        assert draft.get_text() == "pending edits" and app.get_active_tab() is first
         first.source_buffer.set_text("Unsaved local edit")
         launch(second.name, third.name)
-        assert [tab.current_file for tab in app.get_all_tabs()] == [str(starter), str(second), str(third)]
+        assert [tab.current_file for tab in app.get_all_tabs()] == [None, str(starter), str(second), str(third)]
         assert app.get_active_tab().current_file == str(third)
         extra = tmp_path / "-extra.md"
         extra.write_text("New tab\nJump here\n")
@@ -2514,7 +2521,7 @@ def test_file_manager_launch_reuses_studio_and_preserves_dirty_tab(tmp_path, mon
         assert app.get_active_tab().cursor_line == 2
         launch(starter.name)
         assert app.get_active_tab() is first and first.get_text() == "Unsaved local edit"
-        assert len(app.get_all_tabs()) == 4
+        assert len(app.get_all_tabs()) == 5
         assert starter.read_text() == "On disk\n"
 
     _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(starter)]), share_files=True), verify)
