@@ -11,4 +11,9 @@ Categories=Utility;TextEditor;
 MimeType=text/markdown;text/x-markdown;
 StartupNotify=true
 StartupWMClass=dev.abby.markveil
+Actions=QuickNote;
 Keywords=markdown;viewer;editor;markveil;md;preview;agent;watch;diff;katex;mermaid;
+
+[Desktop Action QuickNote]
+Name=Quick Note
+Exec=markveil --quick-note

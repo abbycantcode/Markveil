@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
@@ -10,6 +11,7 @@ from mdviewer.config import load_config
 from mdviewer.gtk_styles import build_gtk_css, detect_system_dark
 from mdviewer.history import MAX_PROJECTS, HistoryEntry, HistoryLimits
 from mdviewer.history_shortcut import is_gnome, set_gnome_shortcut
+from mdviewer.notes_store import NoteStore
 from mdviewer.themes import resolve_theme_id
 
 if TYPE_CHECKING:
@@ -190,6 +192,7 @@ class Picker(Gtk.ApplicationWindow):
 
         self.preview_action = self._menu_action(items, "Preview", self._preview_selected)
         self.studio = self._menu_action(items, "Open in Markveil", self._open_selected)
+        self.keep_note = self._menu_action(items, "Keep in Inbox", self._keep_selected)
         self.remove = self._menu_action(items, "Remove", self._remove_selected)
         items.pack_start(Gtk.Separator(), False, False, 3)
         self.capture = self._menu_action(items, "Capture Current", self.app.capture_current)
@@ -356,7 +359,7 @@ class Picker(Gtk.ApplicationWindow):
 
     def _selection_changed(self, _selection) -> None:
         selected = self._selected() is not None
-        for button in (self.preview_action, self.studio, self.remove):
+        for button in (self.preview_action, self.studio, self.keep_note, self.remove):
             button.set_sensitive(selected)
 
     def _activate_row(self, _view, path, _column) -> None:
@@ -412,6 +415,20 @@ class Picker(Gtk.ApplicationWindow):
         entry = self._selected()
         if entry is not None:
             self.app.remove(entry)
+
+    def _keep_selected(self) -> None:
+        entry = self._selected()
+        if entry is None:
+            return
+        if self.app.history.find(entry.text) is None:
+            self.app.report("This entry is no longer in history.")
+            return
+        try:
+            NoteStore().create(str(uuid4()), entry.text)
+        except (OSError, ValueError) as exc:
+            self.app.report(f"Could not keep this clip: {exc}")
+            return
+        self.app.report("Kept in Inbox.")
 
     def _window_key(self, _widget, event) -> bool:
         if event.keyval == Gdk.KEY_Escape:

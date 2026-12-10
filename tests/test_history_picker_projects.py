@@ -215,3 +215,24 @@ def test_mirroring_is_off_by_default_and_reflects_saved_preference(project_picke
     picker.refresh()
     assert not checkbox.get_active()
     assert not app.preferences.mirror_project_clips
+
+
+def test_keep_only_the_selected_clip_in_inbox(project_picker, tmp_path, monkeypatch):
+    app, picker, _ = project_picker
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(app, "report", lambda message: setattr(app, "status", message), raising=False)
+    app.history.add("an unrelated clipboard entry")
+    app.history.add("\tselected clip\n")
+    picker.refresh()
+    picker._preview_selected()
+    picker._close_preview()
+    assert not (tmp_path / "data" / "markveil" / "notes.sqlite3").exists()
+    action = accessible(picker.menu, "Keep in Inbox")
+    assert action is not None
+    action.clicked()
+    from mdviewer.notes_store import NoteStore
+    assert [note.body for note in NoteStore().list_recent()] == ["\tselected clip\n"]
+    app.history.clear()
+    picker.refresh()
+    assert not action.get_sensitive()
+    assert NoteStore().list_recent()[0].body == "\tselected clip\n"

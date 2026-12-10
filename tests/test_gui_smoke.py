@@ -1179,6 +1179,7 @@ def test_html_clipboard_history_badge_rendering(
     isolated_home.mkdir()
     monkeypatch.setenv("HOME", str(isolated_home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "inbox-data"))
 
     from mdviewer.app import MarkdownViewerApp
     from mdviewer.cli import LaunchOptions
@@ -1221,6 +1222,7 @@ def test_html_clipboard_history_badge_rendering(
             ]
             assert "[HTML → MD] # Converted Heading" in labels
             assert "[Text] Plain snippet line" in labels
+        assert not a.note_store.list_recent()
 
     _run_app_scenario(app, _verify)
     get_clipboard_history().clear()
@@ -1421,6 +1423,7 @@ def project_service(tmp_path, monkeypatch, request):
     from mdviewer.history_ipc import INTERFACE, object_path
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     name = f"dev.abby.markveil.HistoryTest.p{uuid4().hex}"
     monkeypatch.setattr(history, "picker_id", lambda: name)
@@ -1529,6 +1532,7 @@ def test_project_append_preserves_the_tab_through_edits_saving_and_recovery(
         assert not tab.get_text()
         assert _call_project(history_bus, sender, text=first) is None
         assert tab.get_text() == first
+        assert not app.note_store.list_recent()
         preview = []
 
         def scope_list_visible():
@@ -1830,3 +1834,231 @@ def test_project_window_save_preserves_other_windows_preferences(tmp_path, monke
     studio._save_config_safe()
     assert load_config().vim_editing is False
     assert load_config().window_width == 1500
+
+
+def test_inbox_keep_export_close_and_restore(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    studio = MarkdownViewerApp()
+    original = "# Café\n\tobserved\n"
+    target = tmp_path / "Export.md"
+    identity = []
+
+    def verify(app):
+        app._open_clipboard_history_entry("private", False)
+        assert not app.note_store.list_recent()
+        draft = app.open_text_tab(text=original, mode="edit")
+        assert app.action_keep_in_inbox()
+        tab = app.get_active_tab()
+        note_id = tab.note_binding.note_id
+        identity.append(note_id)
+        assert app.open_note(note_id) is tab
+        assert app.note_store.get(note_id).body == original
+        assert draft is not tab
+        assert app.close_tab(draft, force=True)
+
+        assert tab.save(str(target))
+        assert target.read_bytes() == original.encode()
+        tab.source_buffer.insert_at_cursor("another")
+        edited = tab.get_text()
+        assert app._save_tab(tab)
+        assert tab.current_file is None
+        assert app.note_store.get(note_id).body == edited
+        assert target.read_bytes() == original.encode()
+        tab.review_session.add("Header", "observed", "keep my comment")
+        tab.source_buffer.insert_at_cursor("!")
+        assert not app._on_window_delete(app.window, None)
+        note = app.note_store.get(note_id)
+        assert note.body == tab.get_text()
+        assert tab.snapshot().text is None
+
+    _run_app_scenario(studio, verify)
+
+    def restored(app):
+        tab = app.get_active_tab()
+        assert tab.note_binding.note_id == identity[0]
+        assert tab.review_session.list()[0].feedback == "keep my comment"
+        assert tab.get_text() == "newer version in another window"
+        app.note_store.delete(identity[0], tab.note_binding.revision)
+        assert not app._on_window_delete(app.window, None)
+
+    store = studio.note_store
+    note = store.get(identity[0])
+    store.update(identity[0], note.revision, "newer version in another window")
+    _run_app_scenario(MarkdownViewerApp(), restored)
+
+    def deleted(app):
+        tab = app.get_active_tab()
+        assert tab.note_binding is None and tab.get_text() == ""
+        assert tab.review_session.list()[0].feedback == "keep my comment"
+        assert not app.note_store.list_recent()
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[])), deleted)
+
+
+def test_inbox_two_studios_conflict_and_recovery(tmp_path, monkeypatch):
+    import subprocess
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    studio = MarkdownViewerApp()
+    note = studio.note_store.create(str(uuid4()), "original")
+    target = tmp_path / "ordinary.txt"
+    target.write_text("file contents", encoding="utf-8")
+    child = """
+import sys
+from mdviewer.app import MarkdownViewerApp
+from gi.repository import GLib
+
+app = MarkdownViewerApp()
+def edit():
+    tab = app.open_note(sys.argv[1])
+    tab.source_buffer.set_text("second Studio")
+    assert app.close_tab(tab)
+    app.window.close()
+    return False
+app.connect_after("activate", lambda _app: GLib.idle_add(edit))
+app.run(["mdv"])
+"""
+
+    def verify(app):
+        tab = app.open_note(note.id)
+        subprocess.run([sys.executable, "-c", child, note.id], check=True, timeout=15)
+        assert app.note_store.get(note.id).body == "second Studio"
+        tab.source_buffer.set_text("first Studio edits")
+        monkeypatch.setattr(Gtk.MessageDialog, "run", lambda dlg: Gtk.ResponseType.CANCEL)
+        assert not app.close_tab(tab)
+        assert not tab.navigate_to_file(str(target), force=True)
+        assert app._on_window_delete(app.window, None)
+        assert tab.get_text() == "first Studio edits"
+        assert app.note_store.get(note.id).body == "second Studio"
+        monkeypatch.setattr(Gtk.MessageDialog, "run", lambda dlg: Gtk.ResponseType.ACCEPT)
+        assert app._save_tab(tab)
+        copy_id = tab.note_binding.note_id
+        assert copy_id != note.id
+        assert app.note_store.get(copy_id).body == "first Studio edits"
+
+        other = app.open_note(note.id)
+        app.note_store.update(note.id, other.note_binding.revision, "newer stored version")
+        # Deletion must compare revisions, even for a clean tab.
+        monkeypatch.setattr(Gtk.MessageDialog, "run", lambda dlg: (
+            Gtk.ResponseType.ACCEPT if dlg.get_property("message-type") == Gtk.MessageType.QUESTION
+            else Gtk.ResponseType.APPLY
+        ))
+        assert not app.action_delete_note()
+        assert other.get_text() == "newer stored version"
+        assert app.action_delete_note()
+        assert app.note_store.get(note.id) is None
+        assert app.get_active_tab() is tab
+
+        tab.source_buffer.set_text("save before navigation")
+        assert tab.navigate_to_file(str(target), force=True)
+        assert app.note_store.get(copy_id).body == "save before navigation"
+        assert tab.note_binding is None and tab.get_text() == "file contents"
+        other_file = tmp_path / "regular Save As.md"
+        tab.set_watch_enabled(True)
+        assert tab.save(str(other_file))
+        assert tab.watch_enabled and tab.current_file == str(other_file)
+
+    _run_app_scenario(studio, verify)
+
+
+def test_inbox_reverting_an_inflight_edit_stays_dirty_until_committed(tmp_path, monkeypatch):
+    from threading import Event
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    studio = MarkdownViewerApp()
+    note = studio.note_store.create(str(uuid4()), "initial")
+    started, release = Event(), Event()
+    update = studio.note_store.update
+
+    def wait_to_commit(*args):
+        started.set()
+        assert release.wait(5)
+        return update(*args)
+
+    monkeypatch.setattr(studio.note_store, "update", wait_to_commit)
+
+    def verify(app):
+        tab = app.open_note(note.id)
+        tab.source_buffer.set_text("pending")
+        try:
+            _wait_for(started.is_set, "Studio did not start its debounced write")
+            tab.source_buffer.set_text("initial")
+            assert tab.dirty
+        finally:
+            release.set()
+        assert tab.note_binding.flush()
+        assert not tab.dirty
+        assert app.note_store.get(note.id).body == "initial"
+        assert app.note_store.get(note.id).revision == 3
+
+    _run_app_scenario(studio, verify)
+
+
+def test_inbox_failed_write_and_review_prompt_leave_the_tab_open(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    studio = MarkdownViewerApp()
+    note = studio.note_store.create(str(uuid4()), "# Saved\n")
+
+    def verify(app):
+        tab = app.open_note(note.id)
+        tab.source_buffer.set_text("# Updated\n")
+        destination = tmp_path / "local.md"
+        destination.write_text("another file", encoding="utf-8")
+
+        def fail(*args):
+            raise OSError("simulated full disk")
+
+        with monkeypatch.context() as blocked:
+            blocked.setattr(app.note_store, "update", fail)
+            assert not app._save_tab(tab)
+            assert not app.close_tab(tab)
+            assert not tab.navigate_to_file(str(destination), force=True)
+            assert app._on_window_delete(app.window, None)
+            assert tab.get_text() == "# Updated\n"
+            assert tab.dirty
+        assert app._save_tab(tab)
+        assert app.note_store.get(note.id).body == "# Updated\n"
+
+        tab.review_session.add("Updated", "text", "unexported review")
+        monkeypatch.setattr("mdviewer.app.prompt_discard_changes", lambda *args: Gtk.ResponseType.CANCEL)
+        assert not app.action_delete_note()
+        assert not app.close_tab(tab)
+        assert not tab.navigate_to_file(str(destination))
+        assert app.get_active_tab() is tab and tab.has_unexported_comments()
+
+    _run_app_scenario(studio, verify)
+
+
+def test_inbox_reload_reads_the_revision_present_when_confirmed(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    app = MarkdownViewerApp()
+    note = app.note_store.create(str(uuid4()), "one")
+
+    def verify(studio):
+        tab = studio.open_note(note.id)
+        tab.source_buffer.set_text("my draft")
+        newer = studio.note_store.update(note.id, note.revision, "two")
+
+        def choose_reload(_dialog):
+            studio.note_store.update(note.id, newer.revision, "three")
+            return Gtk.ResponseType.APPLY
+
+        monkeypatch.setattr(Gtk.MessageDialog, "run", choose_reload)
+        assert studio._save_tab(tab)
+        assert tab.get_text() == "three"
+
+    _run_app_scenario(app, verify)

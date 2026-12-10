@@ -1,0 +1,389 @@
+"""Exercise the real GTK picker with isolated note sources."""
+
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from statistics import quantiles
+from types import SimpleNamespace
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("MARKVEIL_TEST_X11") != "1", reason="requires a disposable display",
+)
+
+
+def until(condition):
+    from gi.repository import GLib
+    context = GLib.MainContext.default()
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        if condition():
+            return
+        if context.pending():
+            context.iteration(False)
+        else:
+            time.sleep(0.001)
+    assert condition()
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    from mdviewer.notes_picker import NotesPicker
+    from mdviewer.notes_store import NoteStore
+
+    root = tmp_path / "folder"
+    root.mkdir()
+
+    class Tab(Gtk.Box):
+        def __init__(self, body, path=None):
+            super().__init__()
+            self.source_buffer = Gtk.TextBuffer()
+            self.source_buffer.set_text(body)
+            self.source_view = Gtk.TextView.new_with_buffer(self.source_buffer)
+            self.current_file = str(path) if path else None
+            self.display_name = path.name if path else "Untitled.md"
+            self.edit_generation = self.reads = 0
+            self.note_binding = None
+            self.dirty = self.clipboard_mode = self.clipboard_project = self.readonly = False
+            self.view_mode = "edit"
+
+        def get_text(self):
+            assert threading.current_thread() is threading.main_thread()
+            self.reads += 1
+            return self.source_buffer.get_text(*self.source_buffer.get_bounds(), True)
+
+        def scroll_to_line(self, number):
+            self.line = number
+
+        def set_view_mode(self, mode):
+            self.view_mode = mode
+
+    tabs = []
+    parent = Gtk.Window()
+    notebook = Gtk.Notebook()
+    parent.add(notebook)
+    parent.show_all()
+
+    def add_tab(body, path=None):
+        tab = Tab(body, path)
+        tabs.append(tab)
+        notebook.append_page(tab)
+        tab.show_all()
+        return tab
+
+    store = NoteStore(tmp_path / "db" / "notes.sqlite3")
+    store.add_root(root)
+    app = SimpleNamespace(window=parent, notebook=notebook, note_store=store,
+                          get_all_tabs=lambda: tabs.copy())
+    app.open_file = lambda path, **_: add_tab(Path(path).read_text(), Path(path))
+    pickers = []
+
+    def open_picker(**kwargs):
+        picker = NotesPicker(app, **kwargs)
+        pickers.append(picker)
+        picker.show_all()
+        picker.present()
+        return picker
+
+    yield SimpleNamespace(app=app, root=root, tabs=tabs, add_tab=add_tab, open=open_picker)
+    for picker in pickers:
+        picker.destroy()
+    parent.destroy()
+
+
+def test_unicode_passage_keyboard_and_excluded_sources(workspace):
+    from gi.repository import Gdk
+    w = workspace
+    live = w.add_tab("Summary\n  Straße [bracket]")
+    w.add_tab("clipboard secret").clipboard_mode = True
+    w.add_tab("project secret").clipboard_project = True
+    picker = w.open()
+    until(lambda: len(picker.model) == 1)
+    assert picker.search.get_accessible().get_name() == "Find notes"
+    assert picker.get_focus() is picker.search
+    picker.search.set_text("STRASSE")
+    until(lambda: len(picker.model) == 1)
+    picker.search.emit("activate")
+    until(lambda: not picker.get_visible())
+    bounds = live.source_buffer.get_selection_bounds()
+    assert live.source_buffer.get_text(*bounds, True) == "Straße"
+    assert live.line == 2
+    picker = w.open()
+    event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+    event.keyval = Gdk.KEY_Escape
+    picker.emit("key-press-event", event)
+    assert not picker.get_visible()
+
+
+def test_revalidate_changed_external_file_and_missing_draft(workspace):
+    w = workspace
+    path = w.root / "passage.txt"
+    path.write_text("first\nneedle")
+    picker = w.open()
+    picker.search.set_text("needle")
+    until(lambda: len(picker.model) == 1)
+    path.write_text("preface\nnew title\n  Needle")
+    picker.search.emit("activate")
+    until(lambda: not picker.get_visible())
+    opened, = w.tabs
+    assert opened.line == 3
+    assert opened.source_buffer.get_text(*opened.source_buffer.get_selection_bounds(), True) == "Needle"
+    draft = w.add_tab("unsaved draft")
+    picker = w.open()
+    picker.search.set_text("unsaved")
+    until(lambda: len(picker.model) == 1)
+    w.tabs.remove(draft)
+    picker.search.emit("activate")
+    until(lambda: len(picker.model) == 0)
+    assert picker.search.get_text() == "unsaved" and picker.get_visible()
+
+
+def test_mixed_100_sources_warm_typing_and_cold_scan(workspace):
+    w = workspace
+    for n in range(34):
+        w.app.note_store.create(f"note-{n}", f"Duplicate\nmarker {n}")
+    for n in range(33):
+        (w.root / f"{n}.md").write_text(f"Duplicate\nÉté Straße\nmarker {n}")
+        w.add_tab(f"Duplicate\nopen marker {n}")
+    dirty = w.add_tab("edited marker source", w.root / "0.md")
+    dirty.dirty = True
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in w.root.iterdir()}
+    start = time.perf_counter()
+    picker = w.open()
+    until(lambda: len(picker.model) == 100)
+    cold_ms = 1000 * (time.perf_counter() - start)
+    assert len({row[0].source.key for row in picker.model}) == 100
+    picker.search.set_text("ÉTÉ")
+    until(lambda: len(picker.model) == 32)
+    assert all(row[0].line_number == 2 for row in picker.model)
+    reads = [tab.reads for tab in w.tabs]
+    latencies = []
+    for n in range(25):
+        query = f"marker {n}"
+        start = time.perf_counter()
+        picker.search.set_text(query)
+        until(lambda: len(picker.model) > 0)
+        latencies.append(1000 * (time.perf_counter() - start))
+        assert query in picker.model[0][0].line
+    warm_p95 = quantiles(latencies, n=100, method="inclusive")[94]
+    print(f"100 sources: cold {cold_ms:.1f} ms, warm first result p95 {warm_p95:.1f} ms")
+    assert reads == [tab.reads for tab in w.tabs]
+    assert before == {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in w.root.iterdir()}
+
+
+def test_folder_removal_discards_old_scans_and_preserves_overlapping_root(workspace, monkeypatch):
+    import mdviewer.notes_picker as module
+
+    w = workspace
+    child = w.root / "child"
+    child.mkdir()
+    w.app.note_store.add_root(child)
+    (child / "keep.md").write_text("query stays")
+    (w.root / "remove.md").write_text("query disappears")
+    picker = w.open()
+    picker.search.set_text("query")
+    until(lambda: len(picker.model) == 2)
+    original = module.scan_folders
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocked(roots, cancelled):
+        result = original(roots)
+        if not started.is_set():
+            started.set()
+            assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(module, "scan_folders", blocked)
+    try:
+        picker.refresh()
+        until(started.is_set)
+        picker.roots.set_active(0)
+        picker.remove.clicked()
+        assert not len(picker.model)
+        assert not any(s.root for s in picker._stored)
+    finally:
+        release.set()
+    until(lambda: not picker._scanning and len(picker.model) == 1)
+    assert picker.search.get_text() == "query"
+    match = picker.model[0][0]
+    assert match.source.key == ("file", str(child / "keep.md"))
+    assert (w.root / "remove.md").read_text() == "query disappears"
+
+
+def test_keyboard_arrows_and_obsolete_query_delivery(workspace, monkeypatch):
+    from gi.repository import Gdk
+    import mdviewer.notes_picker as module
+
+    w = workspace
+    for title in ("first", "second"):
+        (w.root / f"{title}.md").write_text(f"{title}\nmarker")
+    picker = w.open()
+    until(lambda: len(picker.model) == 2)
+    original = module.find_matches
+    started = threading.Event()
+    release = threading.Event()
+
+    def delayed(sources, query, cancelled):
+        if query == "first":
+            started.set()
+            assert release.wait(5)
+        return original(sources, query)
+
+    monkeypatch.setattr(module, "find_matches", delayed)
+    try:
+        picker.search.set_text("first")
+        until(started.is_set)
+        picker.search.set_text("se")
+        picker.search.set_text("second")
+    finally:
+        release.set()
+    until(lambda: len(picker.model) == 1)
+    assert picker.model[0][0].source.title == "second.md"
+    picker.search.set_text("marker")
+    until(lambda: len(picker.model) == 2)
+    event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+    event.keyval = Gdk.KEY_Down
+    picker.search.emit("key-press-event", event)
+    expected = picker.model[1][0].source.key[1]
+    picker.search.emit("activate")
+    until(lambda: not picker.get_visible())
+    assert w.tabs[-1].current_file == expected
+
+
+def test_removed_file_and_updated_inbox_shadow(workspace):
+    w = workspace
+    path = w.root / "only.md"
+    path.write_text("file phrase")
+    w.app.note_store.create("n", "old title\nold phrase")
+    live = w.add_tab("new title\nnew phrase")
+    live.note_binding = SimpleNamespace(note_id="n")
+    live.display_name = "old title"
+    live.dirty = True
+    picker = w.open()
+    until(lambda: len(picker.model) == 2)
+    picker.search.set_text("old")
+    until(lambda: picker.status.get_text().startswith("0 results"))
+    picker.search.set_text("file phrase")
+    until(lambda: len(picker.model) == 1)
+    path.unlink()
+    picker.search.emit("activate")
+    until(lambda: picker.status.get_text().startswith("0 results"))
+    assert picker.get_visible() and picker.search.get_text() == "file phrase"
+    picker.destroy()
+
+    picker = w.open(inbox_only=True)
+    until(lambda: len(picker.model) == 1)
+    assert picker.model[0][1] == "new title"
+    assert picker.model[0][2] == "new phrase"
+    assert picker.model[0][3] == "Inbox"
+    picker.search.set_text("new phrase")
+    until(lambda: len(picker.model) == 1)
+    picker.search.emit("activate")
+    until(lambda: not picker.get_visible())
+    assert live.line == 2
+
+
+def test_long_lines_display_the_matching_passage(workspace):
+    w = workspace
+    (w.root / "long.md").write_text("x" * 10000 + " needle " + "y" * 10000)
+    picker = w.open()
+    picker.search.set_text("needle")
+    until(lambda: len(picker.model) == 1)
+    assert "needle" in picker.model[0][2] and len(picker.model[0][2]) < 200
+    assert len(picker.model[0][0].line) == 20008
+
+
+def test_open_passage_selects_in_real_studio_tab(tmp_path, monkeypatch):
+    # Exercise the same process boundary as a normal Studio launch. Clipboard
+    # service lifecycle tests in this suite register a different GTK application.
+    for variable in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(variable, str(tmp_path / variable))
+    subprocess.run([sys.executable, str(Path(__file__).resolve())], check=True, timeout=20,
+                   env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])})
+
+
+def _studio_passage():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.notes_picker import NotesPicker
+    from test_gui_smoke import _run_app_scenario
+
+    app = MarkdownViewerApp(application_id=None)
+    note = app.note_store.create("selection", "# Field notes\n  violet quartz")
+
+    def select_passage(app):
+        app.action_find_notes()
+        picker = next(w for w in Gtk.Window.list_toplevels()
+                      if isinstance(w, NotesPicker) and w.get_visible())
+        picker.search.set_text("violet quartz")
+        until(lambda: len(picker.model) == 1)
+        picker.search.emit("activate")
+        until(lambda: not picker.get_visible())
+        opened = app.get_active_tab()
+        assert opened.note_binding.note_id == note.id
+        assert opened.view_mode == "edit"
+        start, end = opened.source_buffer.get_selection_bounds()
+        assert start.get_line() == 1 and start.get_line_offset() == 2
+        assert opened.source_buffer.get_text(start, end, True) == "violet quartz"
+
+    _run_app_scenario(app, select_passage)
+
+
+def test_duplicate_live_file_tabs_activate_the_tab_that_matched(workspace):
+    w = workspace
+    path = w.root / "same.md"
+    path.write_text("disk content")
+    w.add_tab("first tab", path)
+    matching = w.add_tab("second tab", path)
+    picker = w.open()
+    picker.search.set_text("second")
+    until(lambda: len(picker.model) == 1)
+    picker.search.emit("activate")
+    until(lambda: not picker.get_visible())
+    assert matching.source_buffer.get_text(*matching.source_buffer.get_selection_bounds(), True) == "second"
+
+
+def test_recording_after_save_exposes_only_explicitly_saved_text(workspace):
+    w = workspace
+    path = w.root / "recording.md"
+    path.write_text("saved phrase")
+    tab = w.add_tab("saved phrase\nprivate new clip", path)
+    tab.clipboard_project = tab.dirty = True
+    picker = w.open()
+    until(lambda: len(picker.model) == 1 and not picker._scanning)
+    assert picker.model[0][0].source.body == "saved phrase"
+    picker.search.set_text("private")
+    until(lambda: picker.status.get_text().startswith("0 results"))
+
+
+def test_restored_tab_with_an_alias_shadows_its_resolved_file(workspace, tmp_path):
+    w = workspace
+    document = w.root / "note.md"
+    document.write_text("only on disk")
+    alias = tmp_path / "link.md"
+    alias.symlink_to(document)
+    tab = w.add_tab("restored edits", alias)
+    tab.dirty = True
+    picker = w.open()
+    until(lambda: not picker._scanning and picker.status.get_text().startswith(("1 result", "2 results")))
+    assert len(picker.model) == 1
+    assert picker.model[0][0].source.key == ("file", str(document))
+    picker.search.set_text("restored")
+    until(lambda: len(picker.model) == 1)
+    picker.search.emit("activate")
+    until(lambda: not picker.get_visible())
+    assert tab.source_buffer.get_text(*tab.source_buffer.get_selection_bounds(), True) == "restored"
+
+
+if __name__ == "__main__":
+    _studio_passage()

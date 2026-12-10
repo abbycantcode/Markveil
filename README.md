@@ -88,6 +88,16 @@ Closing the window or pressing `Ctrl+Q` saves a local session snapshot. Launch M
 
 ## Workflows
 
+### Capture and find notes
+
+1. Run `mdv --quick-note` from another app’s launcher, or choose **Quick Note** from Markveil’s desktop actions. Type a thought. Enter starts a new line. **Ctrl+Enter** or **Esc** saves the note to the Inbox and closes the window. The first nonblank line supplies the title.
+2. Open Studio, press **Ctrl+Shift+F** for **Find Notes**, and choose **Add folder…**. Select a directory containing existing Markdown or plain-text notes. Markveil searches its `.md` and `.txt` files in place. Removing the folder from search leaves the files on disk.
+3. Type a phrase from the middle of a note and press **Enter** on the result to open the matching passage. **Inbox** and **Selected folders** work across launches. **This window** includes ordinary drafts open in the current Studio window. **Ctrl+F** searches the current document.
+
+For capture from a desktop shortcut, open GNOME **Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts**, add the command `mdv --quick-note`, and choose an available key combination. On other desktops, use the keyboard settings for a custom command. If the desktop cannot find `mdv`, enter its full path from `command -v mdv`.
+
+Inbox notes live in `$XDG_DATA_HOME/markveil/notes.sqlite3`, usually `~/.local/share/markveil/notes.sqlite3`. Use **Keep in Inbox** to keep a draft or a selected Clipboard History entry. Open an Inbox note in Studio and choose **Export Markdown…** to write a UTF-8 copy. Subsequent edits to the Inbox tab continue saving to the Inbox.
+
 ### Agentic environment discovery & classification
 Markveil discovers and classifies coding-agent files offline across both global user directories (`~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.cursor`, `~/.config/opencode`, `~/.grok`, plus standalone `~/.config/CLAUDE.md`, `~/.config/GEMINI.md`, and `~/.antigravity/GEMINI.md`) and project-local roots (repository-level `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `MEMORY.md`, and local `.claude/`, `.codex/`, `.agents/`, `.gemini/`, `.cursor/`, `.opencode/`, `skills/`, `agents/`, `rules/`, `references/`, and `prompts/` folders).
 
@@ -256,6 +266,7 @@ mdv --clipboard --theme obsidian
 | `-s`, `--split` | Open in side-by-side split edit/preview mode |
 | `-w`, `--watch` | Enable Watch mode (live reload and changed-block highlight) |
 | `-q`, `--quick` | Minimal reader mode |
+| `--quick-note` | Capture a multiline Inbox note |
 | `--readonly` | Disable editing and saving |
 | `--clipboard` | Open system clipboard with HTML-to-Markdown conversion |
 | `--clipboard-history` | Open the session clipboard history picker |
@@ -276,6 +287,7 @@ mdv --clipboard --theme obsidian
 |---|---|
 | New tab | `Ctrl+N` |
 | Open | `Ctrl+O` |
+| Find Notes | `Ctrl+Shift+F` |
 | Close tab | `Ctrl+W` |
 | Save | `Ctrl+S` |
 | Save as | `Ctrl+Shift+S` |

@@ -953,3 +953,19 @@ class TestCli:
         assert isinstance(captured["launch_options"], cli.LaunchOptions)
         assert captured["launch_options"].mode == "edit"
         assert captured["launch_options"].files == ["notes.md"]
+
+    def test_quick_note_bypasses_stream_and_studio(self, monkeypatch):
+        class Pipe(io.StringIO):
+            def read(self, *args):
+                raise AssertionError("Quick Note consumed stdin")
+
+        monkeypatch.setattr(sys, "stdin", Pipe())
+        assert cli.parse_args(["--quick-note"]).quick_note
+        module = type(sys)("mdviewer.quick_note")
+        module.run_quick_note = lambda prog: 17
+        monkeypatch.setitem(sys.modules, "mdviewer.quick_note", module)
+        assert cli.main(["mdv", "--quick-note"]) == 17
+        for conflict in (["-"], ["file.md"], ["--quick"], ["--diff", "a", "b"],
+                         ["--clipboard-history"], ["--clipboard"], ["--edit"]):
+            with pytest.raises(SystemExit):
+                cli.parse_args(["--quick-note", *conflict])

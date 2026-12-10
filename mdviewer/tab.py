@@ -15,6 +15,8 @@ from urllib.request import url2pathname
 import gi
 
 from mdviewer.session import TabSnapshot
+from mdviewer.note_binding import NoteBinding
+from mdviewer.notes_store import Note, NoteStore
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
@@ -161,6 +163,8 @@ class DocumentTab(Gtk.Box):
             clipboard_project = restored.clipboard_project
 
         self.current_file: str | None = file_path or None
+        self.note_binding: NoteBinding | None = None
+        self.edit_generation = 0
         if self.current_file and restored is None:
             self.current_file = str(Path(self.current_file).resolve())
         self.display_name: str = (
@@ -740,6 +744,8 @@ class DocumentTab(Gtk.Box):
             buffer.end_user_action()
 
     def snapshot(self) -> TabSnapshot:
+        if self.note_binding and not self.note_binding.flush():
+            raise OSError(f"Could not save “{self.display_name}”: {self.note_binding.error}")
         comments_dirty = self.has_unexported_comments()
         keep_comments = comments_dirty or not self.current_file
         disk_digest = None
@@ -755,13 +761,40 @@ class DocumentTab(Gtk.Box):
             watch_enabled=self.watch_enabled,
             clipboard_mode=self.clipboard_mode,
             clipboard_was_html=self._clipboard_was_html,
-            text=self.get_text() if self.dirty or keep_comments else None,
+            text=self.get_text() if not self.note_binding and (self.dirty or keep_comments) else None,
             dirty=self.dirty,
             disk_digest=disk_digest,
             comments=self.review_session.list() if keep_comments else None,
             comments_dirty=comments_dirty,
             clipboard_project=self.clipboard_project,
+            note_id=self.note_binding.note_id if self.note_binding else None,
         )
+
+    def bind_note(self, store: NoteStore, note: Note) -> None:
+        """Attach a committed Inbox revision; keep review comments on this tab."""
+        if self.note_binding:
+            self.note_binding.discard()
+        self.note_binding = NoteBinding(store, note, on_status=self._on_note_status)
+        self.display_name = note.title
+        if self.get_text() != note.body:
+            self._set_buffer_text(note.body, mark_clean=True)
+            self.render_preview(initial_scroll_ratio=self.scroll_ratio)
+        self.dirty = False
+        self.source_buffer.set_modified(False)
+        self.hide_notice()
+        self._notify_state_changed()
+
+    def _on_note_status(self, binding: NoteBinding, message: str) -> None:
+        if self._cleaned_up or self.note_binding is not binding:
+            return
+        if binding.error:
+            self.show_notice(f"{message}  Press Ctrl+S to resolve or retry.", Gtk.MessageType.WARNING)
+        elif message == "Saved" and binding.note is not None:
+            self.display_name = binding.note.title
+            self.dirty = False
+            self.source_buffer.set_modified(False)
+            self.hide_notice()
+            self._notify_state_changed()
 
     def _set_buffer_text(self, text: str, *, mark_clean: bool = False) -> None:
         self.vim_editor.reset()
@@ -816,6 +849,17 @@ class DocumentTab(Gtk.Box):
         if self.readonly:
             self.show_notice("Document is open in read-only mode.", Gtk.MessageType.WARNING)
             return False
+        if self.note_binding:
+            if not target_path:
+                return self.note_binding.flush()
+            try:
+                Path(target_path).write_text(self.get_text(), encoding="utf-8")
+            except OSError as exc:
+                self.show_notice(f"Could not export Markdown: {exc}", Gtk.MessageType.ERROR)
+                return False
+            if self._on_status_message:
+                self._on_status_message(f"Exported {Path(target_path).name}")
+            return True
         dest = target_path or self.current_file
         if not dest:
             return False
@@ -1182,12 +1226,15 @@ class DocumentTab(Gtk.Box):
     # Editor Signals & Split Sync
     # ------------------------------------------------------------------
     def _on_buffer_changed(self, _buf: GtkSource.Buffer) -> None:
+        self.edit_generation += 1
         self._loaded_preview_settings = None
         if self._suppress_buffer_changed:
             return
         if not self.dirty:
             self.dirty = True
             self._notify_state_changed()
+        if self.note_binding:
+            self.note_binding.edit(self.get_text())
 
         if self.diff_active:
             return
@@ -1461,6 +1508,9 @@ class DocumentTab(Gtk.Box):
                 self.dirty = True
         else:
             self.dirty = True
+
+        if self.note_binding:
+            self.note_binding.edit(new_text)
 
         self.render_preview(initial_scroll_ratio=self.scroll_ratio)
         self._notify_state_changed()
@@ -1748,7 +1798,7 @@ class DocumentTab(Gtk.Box):
             self.show_notice(f"File not found: {target_path}", Gtk.MessageType.ERROR)
             return False
 
-        if not force and (self.dirty or self.has_unexported_comments()):
+        if self.note_binding or (not force and (self.dirty or self.has_unexported_comments())):
             if self._on_confirm_leave is not None:
                 if not self._on_confirm_leave(self):
                     return False
@@ -1761,6 +1811,10 @@ class DocumentTab(Gtk.Box):
 
         if self._on_document_replaced:
             self._on_document_replaced(self)
+        if self.note_binding:
+            if not self.note_binding.close():
+                return False
+            self.note_binding = None
         self.clipboard_project = False
         self.current_file = resolved
         self.display_name = Path(resolved).name
@@ -2360,6 +2414,8 @@ class DocumentTab(Gtk.Box):
     def cleanup(self) -> None:
         """Stop file monitors and cancel pending GLib timers before tab destruction."""
         self._cleaned_up = True
+        if self.note_binding:
+            self.note_binding.close()
         self._stop_file_monitor()
         if self._preview_update_id:
             GLib.source_remove(self._preview_update_id)

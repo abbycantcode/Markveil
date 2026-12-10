@@ -30,6 +30,7 @@ class TabSnapshot:
     comments: list[ReviewComment] | None = None
     comments_dirty: bool = False
     clipboard_project: bool = False
+    note_id: str | None = None
 
 
 @dataclass
@@ -57,6 +58,8 @@ class SessionSnapshot:
                 raise ValueError("Invalid session file path")
             if tab.text is not None and not isinstance(tab.text, str):
                 raise ValueError("Invalid session text")
+            if tab.note_id is not None and not isinstance(tab.note_id, str):
+                raise ValueError("Invalid Inbox note ID")
             if tab.comments is not None:
                 comments = [ReviewComment(**comment) for comment in entry["comments"]]
                 for comment in comments:

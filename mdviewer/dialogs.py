@@ -166,6 +166,8 @@ class WelcomeView(Gtk.ScrolledWindow):
         *,
         recent_files: list[str] | None = None,
         on_open_file: Callable[[], None] | None = None,
+        on_find_notes: Callable[[], None] | None = None,
+        on_open_inbox: Callable[[], None] | None = None,
         on_new_document: Callable[[], None] | None = None,
         on_open_clipboard: Callable[[], None] | None = None,
         on_open_clipboard_entry: Callable[[str, bool], None] | None = None,
@@ -199,7 +201,7 @@ class WelcomeView(Gtk.ScrolledWindow):
             row.get_style_context().add_class("launch-row")
             button = Gtk.Button()
             button.get_accessible().set_name(title)
-            button.set_tooltip_text(f"{title} ({shortcut})")
+            button.set_tooltip_text(f"{title} ({shortcut})" if shortcut else title)
             content = Gtk.Box(spacing=12)
             content.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), False, False, 0)
             content.pack_start(Gtk.Label(label=title, xalign=0), True, True, 0)
@@ -215,6 +217,8 @@ class WelcomeView(Gtk.ScrolledWindow):
 
         launch_row("Open file…", "document-open-symbolic", "Ctrl+O", on_open_file)
         launch_row("New document", "document-new-symbolic", "Ctrl+N", on_new_document)
+        launch_row("Find Notes", "edit-find-symbolic", "Ctrl+Shift+F", on_find_notes)
+        launch_row("Inbox", "mail-inbox-symbolic", "", on_open_inbox)
         clipboard_row = launch_row("Open clipboard", "edit-paste-symbolic", "Ctrl+Shift+V", on_open_clipboard)
         self._clip_history_btn = clipboard_history_button(
             "Recent clipboard captures", on_open_clipboard_entry, label_limit=48
@@ -907,6 +911,8 @@ class ShortcutsDialog(Gtk.Dialog):
             "AGENT STUDIO & SEARCH",
             [
                 ("Ctrl+F", "Find in document"),
+                ("Ctrl+Shift+F", "Find Notes"),
+                ("Ctrl+Enter / Esc", "Save and close Quick Note"),
                 ("Ctrl+H", "Find & Replace (Edit / Split)"),
                 ("Ctrl+Shift+M", "Add review comment"),
                 ("Ctrl+Shift+V", "Open Clipboard Studio"),
