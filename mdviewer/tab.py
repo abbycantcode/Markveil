@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import gi
 
 from mdviewer.session import TabSnapshot
 from mdviewer.note_binding import NoteBinding
+from mdviewer.note_excerpts import Excerpt
 from mdviewer.notes_store import Note, NoteStore
 
 gi.require_version("Gdk", "3.0")
@@ -145,6 +146,8 @@ class DocumentTab(Gtk.Box):
         on_open_file_request: Callable[[str, bool, str | None], None] | None = None,
         on_always_allow_remote: Callable[[], None] | None = None,
         on_comment_added: Callable[[DocumentTab], None] | None = None,
+        on_add_excerpt: Callable[[Excerpt], None] | None = None,
+        on_open_note: Callable[[str], None] | None = None,
         on_status_message: Callable[[str], None] | None = None,
         on_confirm_leave: Callable[[DocumentTab], bool] | None = None,
         on_file_navigated: Callable[[str], None] | None = None,
@@ -247,7 +250,8 @@ class DocumentTab(Gtk.Box):
         self._replace_mode: bool = False
         self._pending_split_ratio: bool = False
         self._cleaned_up: bool = False
-        self._ctx_comment_action: Gio.SimpleAction | None = None
+        self._selection_pane: str | None = None
+        self._ctx_actions: list[Gio.SimpleAction] = []
 
         # Callbacks
         self._on_state_changed = on_state_changed
@@ -255,6 +259,8 @@ class DocumentTab(Gtk.Box):
         self._on_open_file_request = on_open_file_request
         self._on_always_allow_remote = on_always_allow_remote
         self._on_comment_added = on_comment_added
+        self._on_add_excerpt = on_add_excerpt
+        self._on_open_note = on_open_note
         self._on_status_message = on_status_message
         self._on_confirm_leave = on_confirm_leave
         self._on_file_navigated = on_file_navigated
@@ -305,18 +311,14 @@ class DocumentTab(Gtk.Box):
         self.set_view_mode(self.view_mode, rerender=False, notify=False)
 
         line_range = _parse_line_anchor(initial_section)
-        effective_section = None if line_range else initial_section
+        if line_range is None and initial_line is not None and initial_line > 0:
+            line_range = (initial_line, None)
         self.render_preview(
             initial_scroll_ratio=0.0,
-            initial_section=effective_section,
+            initial_section=initial_section or (f"L{initial_line}" if line_range else None),
         )
-
         if line_range is not None:
-            self.jump_to_line(line_range[0])
-            GLib.timeout_add(120, self._deferred_scroll_to_line, line_range[0], line_range[1])
-        elif initial_line is not None and initial_line > 0:
-            self.jump_to_line(initial_line)
-            GLib.timeout_add(120, self._deferred_scroll_to_line, initial_line, None)
+            self._position_source_range(*line_range)
 
         if watch_enabled and self.current_file:
             self.set_watch_enabled(True)
@@ -573,7 +575,6 @@ class DocumentTab(Gtk.Box):
         self.source_buffer.set_highlight_syntax(True)
         self.source_buffer.set_highlight_matching_brackets(True)
         self.source_buffer.connect("changed", self._on_buffer_changed)
-        self.source_buffer.connect("mark-set", self._on_cursor_moved)
 
         self._search_settings = GtkSource.SearchSettings()
         self._search_settings.set_wrap_around(True)
@@ -586,6 +587,7 @@ class DocumentTab(Gtk.Box):
         )
 
         self.source_view = GtkSource.View.new_with_buffer(self.source_buffer)
+        self.source_buffer.connect("mark-set", self._on_cursor_moved)
         self.source_view.get_style_context().add_class("editor-source")
         self.source_view.set_show_line_numbers(True)
         self.source_view.set_highlight_current_line(True)
@@ -600,6 +602,7 @@ class DocumentTab(Gtk.Box):
         self.source_view.set_bottom_margin(12)
         self.source_view.set_editable(not self.readonly)
         self.source_view.set_cursor_visible(not self.readonly)
+        self.source_view.connect("populate-popup", self._on_source_context_menu)
 
         self._source_scrolled = Gtk.ScrolledWindow()
         self._source_scrolled.get_style_context().add_class("source-scrolled")
@@ -650,14 +653,26 @@ class DocumentTab(Gtk.Box):
         self._paned.pack2(self._preview_scrolled, True, False)
         self.pack_start(self._paned, True, True, 0)
 
+    def _on_source_context_menu(self, _view: GtkSource.View, menu: Gtk.Widget) -> None:
+        if (
+            self._on_add_excerpt is None
+            or not isinstance(menu, Gtk.Menu)
+            or not self.source_buffer.get_has_selection()
+        ):
+            return
+        item = Gtk.MenuItem(label="Add selection to note…")
+        item.connect("activate", lambda _item: self.request_add_excerpt(pane="source"))
+        menu.append(item)
+        item.show()
+
     def _on_webview_context_menu(
         self,
         _webview: WebKit2.WebView,
         context_menu: WebKit2.ContextMenu,
         _event: Gdk.Event,
-        _hit_test: WebKit2.HitTestResult,
+        hit_test: WebKit2.HitTestResult,
     ) -> bool:
-        """Strip destructive browser navigation items and add 'Add Review Comment'."""
+        """Add document actions to the embedded browser menu."""
         for item in list(context_menu.get_items()):
             if item.get_stock_action() in _DESTRUCTIVE_CONTEXT_ACTIONS:
                 context_menu.remove(item)
@@ -665,13 +680,19 @@ class DocumentTab(Gtk.Box):
         if context_menu.get_n_items() > 0:
             context_menu.append(WebKit2.ContextMenuItem.new_separator())
 
-        action = Gio.SimpleAction.new("add-review-comment", None)
-        action.connect("activate", lambda _a, _p: self.request_add_comment())
-        self._ctx_comment_action = action
-        comment_item = WebKit2.ContextMenuItem.new_from_gaction(
-            action, "Add Review Comment", None
-        )
-        context_menu.append(comment_item)
+        actions = [
+            ("add-review-comment", "Add Review Comment", self.request_add_comment),
+        ]
+        if self._on_add_excerpt is not None and hit_test.context_is_selection():
+            actions.append((
+                "add-selection-to-note", "Add selection to note…", self.request_add_excerpt,
+            ))
+        self._ctx_actions.clear()
+        for name, label, callback in actions:
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", lambda _a, _p, run=callback: run(pane="preview"))
+            self._ctx_actions.append(action)
+            context_menu.append(WebKit2.ContextMenuItem.new_from_gaction(action, label, None))
         return False
 
     # ------------------------------------------------------------------
@@ -1289,6 +1310,12 @@ class DocumentTab(Gtk.Box):
     def _on_cursor_moved(
         self, buf: GtkSource.Buffer, _location: Gtk.TextIter, mark: Gtk.TextMark
     ) -> None:
+        if (
+            self.source_view.is_focus()
+            and mark in (buf.get_insert(), buf.get_selection_bound())
+            and buf.get_has_selection()
+        ):
+            self._selection_pane = "source"
         if mark != buf.get_insert():
             return
         it = buf.get_iter_at_mark(mark)
@@ -1387,7 +1414,7 @@ class DocumentTab(Gtk.Box):
     def scroll_to_line(self, start_line: int, end_line: int | None = None) -> None:
         if start_line < 1:
             return
-        self.jump_to_line(start_line)
+        self._position_source_range(start_line, end_line)
         end_arg = "null" if end_line is None else str(int(end_line))
         self._eval_js(
             f"(function(){{"
@@ -1397,12 +1424,17 @@ class DocumentTab(Gtk.Box):
             f"}})();"
         )
 
-    def _deferred_scroll_to_line(
-        self, start_line: int, end_line: int | None
-    ) -> bool:
-        if not self._cleaned_up:
-            self.scroll_to_line(start_line, end_line)
-        return False
+    def _position_source_range(self, start_line: int, end_line: int | None) -> None:
+        self.jump_to_line(start_line)
+        if end_line is None:
+            return
+        buffer = self.source_buffer
+        start = buffer.get_iter_at_mark(buffer.get_insert())
+        if end_line < buffer.get_line_count():
+            end = buffer.get_iter_at_line(end_line)
+        else:
+            end = buffer.get_end_iter()
+        buffer.select_range(start, end)
 
     def jump_to_line(self, line_1based: int) -> None:
         self.restore_cursor(line_1based, 0)
@@ -1495,6 +1527,27 @@ class DocumentTab(Gtk.Box):
         elif msg_type == "checkbox-toggle":
             self._handle_checkbox_toggle(payload)
 
+        elif msg_type == "note-file-link" and self.note_binding:
+            uri = payload.get("uri")
+            if isinstance(uri, str) and urlparse(uri).scheme == "file":
+                self._follow_local_file(uri, open_new_tab=True)
+
+        elif msg_type == "unmapped-line":
+            start, end = payload.get("start"), payload.get("end")
+            if (type(start) is int and type(end) is int and start == self.cursor_line
+                    and self.view_mode == "preview" and not self.diff_active):
+                if self.readonly:
+                    buffer = self.source_buffer
+                    first = buffer.get_iter_at_line(start - 1)
+                    last = buffer.get_iter_at_line(min(end, buffer.get_line_count()))
+                    self.show_notice(f"Line {start} · {buffer.get_text(first, last, True)[:500]}")
+                else:
+                    self.set_view_mode("split", rerender=False)
+                    self._position_source_range(start, end)
+
+        elif msg_type == "preview-selection":
+            self._selection_pane = "preview"
+
         elif msg_type == "add-comment":
             heading = str(payload.get("heading") or self._current_heading_title())
             quote = str(payload.get("quote") or "")
@@ -1547,62 +1600,93 @@ class DocumentTab(Gtk.Box):
     # ------------------------------------------------------------------
     # Review Comments Flow
     # ------------------------------------------------------------------
-    def request_add_comment(self) -> None:
-        """Grab selection from Editor or WebKit Preview and open CommentEditorDialog."""
+    def request_add_comment(self, *, pane: str | None = None) -> None:
+        def use_selection(
+            quote: str, heading: str, start_line: int | None, _end_line: int | None,
+        ) -> None:
+            if start_line is not None:
+                heading = self._current_heading_for_line(start_line)
+            self._prompt_add_comment(
+                heading or self._current_heading_title(), quote.strip(), line=start_line,
+            )
+
+        self._request_selection(use_selection, pane=pane)
+
+    def request_add_excerpt(self, *, pane: str | None = None) -> None:
+        callback = self._on_add_excerpt
+        if callback is None:
+            return
+
+        def use_selection(
+            quote: str, heading: str, start_line: int | None, end_line: int | None,
+        ) -> None:
+            if not quote:
+                if self._on_status_message:
+                    self._on_status_message("Select text in the document to add to a note.")
+                return
+            callback(Excerpt(
+                quote=quote,
+                source_label=self.display_name,
+                source_path=self.current_file,
+                source_note_id=self.note_binding.note_id if self.note_binding else None,
+                start_line=start_line,
+                end_line=end_line,
+                heading=heading or None,
+            ))
+
+        self._request_selection(use_selection, pane=pane, for_excerpt=True)
+
+    def _request_selection(
+        self,
+        callback: Callable[[str, str, int | None, int | None], None],
+        *,
+        pane: str | None,
+        for_excerpt: bool = False,
+    ) -> None:
         if self._cleaned_up:
             return
 
-        # 1. Editor mode or Split mode with active editor selection/focus
-        bounds = self.source_buffer.get_selection_bounds()
-        if self.view_mode == "edit" or (
-            self.view_mode == "split" and (bool(bounds) or self.source_view.has_focus())
-        ):
-            if bounds:
-                start_it, end_it = bounds
-                quote = self.source_buffer.get_text(start_it, end_it, True).strip()
-                line = start_it.get_line() + 1
+        if pane is None:
+            if self.diff_active or self.view_mode == "preview":
+                pane = "preview"
+            elif self.view_mode == "edit":
+                pane = "source"
             else:
-                quote = ""
-                line = self.cursor_line
-            heading = self._current_heading_for_line(line)
-            self._prompt_add_comment(heading, quote, line=line)
+                pane = self._selection_pane
+                if pane is None and self.source_view.is_focus():
+                    pane = "source"
+
+        if pane == "source":
+            bounds = self.source_buffer.get_selection_bounds()
+            if not bounds:
+                callback("", "", self.cursor_line, None)
+                return
+            start, end = bounds
+            last = end.copy()
+            last.backward_char()
+            callback(self.source_buffer.get_text(start, end, True), "",
+                     start.get_line() + 1, last.get_line() + 1)
             return
 
-        # 2. Preview / Split mode: query WebKit selection via JS bridge
-        js = (
-            "(function(){"
-            "if (typeof window.__markveilGetSelectionPayload === 'function') {"
-            "  var p = window.__markveilGetSelectionPayload();"
-            "  if (typeof p === 'string') return p;"
-            "  return JSON.stringify(p || {});"
-            "}"
-            "var sel = window.getSelection();"
-            "var quote = (sel && !sel.isCollapsed) ? sel.toString().trim() : '';"
-            "return JSON.stringify({heading: '', quote: quote});"
-            "})();"
-        )
+        source_id = self.member_id
 
-        def _on_payload(raw: str | None) -> None:
-            heading = self._current_heading_title()
-            quote = ""
+        def on_payload(raw: str | None) -> None:
+            if self.member_id != source_id:
+                return
+            data = {}
             if raw:
                 try:
                     data = json.loads(raw)
                     if isinstance(data, str):
                         data = json.loads(data)
-                    if isinstance(data, dict):
-                        if data.get("heading"):
-                            heading = str(data["heading"])
-                        if data.get("quote"):
-                            quote = str(data["quote"])
+                    if not isinstance(data, dict):
+                        data = {}
                 except (json.JSONDecodeError, TypeError, ValueError) as exc:
-                    print(
-                        f"[markveil] Failed to parse selection payload: {exc}",
-                        file=sys.stderr,
-                    )
-            self._prompt_add_comment(heading, quote)
+                    print(f"[markveil] Failed to parse selection payload: {exc}", file=sys.stderr)
+            heading_key = "excerptHeading" if for_excerpt else "heading"
+            callback(str(data.get("quote") or ""), str(data.get(heading_key) or ""), None, None)
 
-        self._eval_js(js, callback=_on_payload)
+        self._eval_js("window.__markveilGetSelectionPayload?.()", callback=on_payload)
 
     def _prompt_add_comment(
         self,
@@ -1724,9 +1808,18 @@ class DocumentTab(Gtk.Box):
         ):
             decision.ignore()
             frag = unquote(parsed.fragment)
+            prefix = "markveil-note-"
+            if frag.startswith(prefix) and self._on_open_note is not None:
+                try:
+                    note_id = str(UUID(frag.removeprefix(prefix)))
+                except ValueError:
+                    pass
+                else:
+                    self._on_open_note(note_id)
+                    return True
             line_range = _parse_line_anchor(frag)
             if line_range is not None:
-                self.scroll_to_line(line_range[0], line_range[1])
+                self.scroll_to_line(*line_range)
             else:
                 self.scroll_to_slug(frag)
             return True
@@ -1734,46 +1827,12 @@ class DocumentTab(Gtk.Box):
         # Local file:// links
         if parsed.scheme == "file":
             decision.ignore()
-            local_path = _file_uri_to_path(uri.split("#", 1)[0])
-            target = Path(local_path)
-            if not target.is_file() and self.current_file:
-                rel_candidate = Path(self.current_file).parent / local_path.lstrip("/")
-                if rel_candidate.is_file():
-                    target = rel_candidate
-
-            if not target.is_file():
-                msg = f"Link target not found: {target.name or local_path}"
-                if self._on_status_message:
-                    self._on_status_message(msg)
-                else:
-                    self.show_notice(msg, Gtk.MessageType.WARNING)
-                return True
-
-            if is_supported_local_file(target) or target.suffix.lower() == ".cursorrules":
-                target_str = str(target.resolve())
-                frag = unquote(parsed.fragment) if parsed.fragment else None
-                if self.current_file and target_str == self.current_file and frag:
-                    line_range = _parse_line_anchor(frag)
-                    if line_range is not None:
-                        self.scroll_to_line(line_range[0], line_range[1])
-                    else:
-                        self.scroll_to_slug(frag)
-                    return True
-
-                open_new_tab = (
-                    decision_type == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION
-                    or nav_action.get_mouse_button() == 2
-                    or bool(nav_action.get_modifiers() & Gdk.ModifierType.CONTROL_MASK)
-                )
-                if open_new_tab and self._on_open_file_request:
-                    self._on_open_file_request(target_str, True, frag)
-                else:
-                    self.navigate_to_file(target_str, section=frag)
-            else:
-                if self._on_status_message:
-                    self._on_status_message(
-                        f"Unsupported local file type: {target.name}"
-                    )
+            open_new_tab = (
+                decision_type == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION
+                or nav_action.get_mouse_button() == 2
+                or bool(nav_action.get_modifiers() & Gdk.ModifierType.CONTROL_MASK)
+            )
+            self._follow_local_file(uri, open_new_tab=open_new_tab)
             return True
 
         # External http / https / mailto links
@@ -1790,6 +1849,44 @@ class DocumentTab(Gtk.Box):
         # Block javascript:, vbscript:, data:, and everything else
         decision.ignore()
         return True
+
+    def _follow_local_file(self, uri: str, *, open_new_tab: bool) -> None:
+        parsed = urlparse(uri)
+        local_path = _file_uri_to_path(uri.split("#", 1)[0])
+        target = Path(local_path)
+        if not target.is_file() and self.current_file:
+            rel_candidate = Path(self.current_file).parent / local_path.lstrip("/")
+            if rel_candidate.is_file():
+                target = rel_candidate
+
+        if not target.is_file():
+            msg = f"Link target not found: {target.name or local_path}"
+            if self._on_status_message:
+                self._on_status_message(msg)
+            else:
+                self.show_notice(msg, Gtk.MessageType.WARNING)
+            return
+
+        if is_supported_local_file(target) or target.suffix.lower() == ".cursorrules":
+            target_str = str(target.resolve())
+            frag = unquote(parsed.fragment) if parsed.fragment else None
+            if self.current_file and target_str == self.current_file and frag:
+                line_range = _parse_line_anchor(frag)
+                if line_range is not None:
+                    self.scroll_to_line(line_range[0], line_range[1])
+                else:
+                    self.scroll_to_slug(frag)
+                return
+
+            if (open_new_tab or self.note_binding) and self._on_open_file_request:
+                self._on_open_file_request(target_str, True, frag)
+            else:
+                self.navigate_to_file(target_str, section=frag)
+        else:
+            if self._on_status_message:
+                self._on_status_message(
+                    f"Unsupported local file type: {target.name}"
+                )
 
     def _confirm_standalone_leave(self) -> bool:
         """Fallback confirmation prompt when navigate_to_file runs without an app host."""
@@ -1874,12 +1971,10 @@ class DocumentTab(Gtk.Box):
         if self.watch_enabled:
             self._restart_file_monitor()
 
+        self.render_preview(initial_scroll_ratio=0.0, initial_section=section)
         line_range = _parse_line_anchor(section)
-        effective_section = None if line_range else section
-        self.render_preview(initial_scroll_ratio=0.0, initial_section=effective_section)
         if line_range is not None:
-            self.jump_to_line(line_range[0])
-            GLib.timeout_add(120, self._deferred_scroll_to_line, line_range[0], line_range[1])
+            self._position_source_range(*line_range)
 
         if self._on_file_navigated:
             self._on_file_navigated(resolved)

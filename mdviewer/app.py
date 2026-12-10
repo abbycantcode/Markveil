@@ -41,13 +41,14 @@ from mdviewer.dialogs import (  # noqa: E402
     prompt_discard_changes,
 )
 from mdviewer.diff_engine import diff_files, diff_git_head  # noqa: E402
+from mdviewer.excerpt_dialog import ExcerptDialog  # noqa: E402
 from mdviewer.gtk_styles import build_gtk_css, detect_system_dark  # noqa: E402
 from mdviewer.markdown_engine import HeadingItem  # noqa: E402
 from mdviewer.parked_work import Claim, Group, ParkedWork  # noqa: E402
 from mdviewer.project_document import ProjectDocument  # noqa: E402
 from mdviewer.review_comments import ReviewComment, ReviewSession  # noqa: E402
 from mdviewer.sidebar import DocumentSidebar  # noqa: E402
-from mdviewer.tab import DocumentTab  # noqa: E402
+from mdviewer.tab import DocumentTab, _parse_line_anchor  # noqa: E402
 from mdviewer.themes import (  # noqa: E402
     THEMES,
     THEME_ORDER,
@@ -453,6 +454,9 @@ class MarkdownViewerApp(Gtk.Application):
         self._add_menu_action(review, pop, "Visual Diff…", self.action_open_diff_picker, "Ctrl+D")
         self._menu_add_comment = self._add_menu_action(
             review, pop, "Add Review Comment", self.action_add_comment, "Ctrl+Shift+M"
+        )
+        self._menu_excerpt = self._add_menu_action(
+            review, pop, "Add selection to note…", self.action_add_excerpt
         )
         self._menu_export_reviews = self._add_menu_action(
             review, pop, "Export Review Comments…", self.action_export_reviews
@@ -1085,7 +1089,11 @@ class MarkdownViewerApp(Gtk.Application):
                 if existing.current_file == resolved:
                     self.notebook.set_current_page(idx)
                     if section:
-                        existing.scroll_to_slug(section)
+                        anchor = _parse_line_anchor(section)
+                        if anchor:
+                            existing.scroll_to_line(*anchor)
+                        else:
+                            existing.scroll_to_slug(section)
                     if line:
                         existing.scroll_to_line(line)
                     if watch and not existing.watch_enabled:
@@ -1150,6 +1158,54 @@ class MarkdownViewerApp(Gtk.Application):
         tab.bind_note(self.note_store, note)
         return self._add_tab(tab)
 
+    def action_add_excerpt(self) -> None:
+        tab = self.get_active_tab()
+        if tab:
+            tab.request_add_excerpt()
+
+    def _review_excerpt(self, excerpt) -> None:
+        try:
+            notes = self.note_store.list_recent()
+        except OSError as exc:
+            self.show_status_toast(f"Could not read destination notes: {exc}")
+            return
+        dialog = ExcerptDialog(self.window, excerpt, notes)
+        operation_id, new_note_id = str(uuid4()), str(uuid4())
+        try:
+            while dialog.run() == Gtk.ResponseType.ACCEPT:
+                destination = dialog.notes.get(dialog.destination.get_active_id())
+                note_id = destination.id if destination else new_note_id
+                tab = self._find_note_tab(note_id)
+                if tab and not self._flush_note(tab):
+                    dialog.message.set_text("Resolve the open note’s edits or select another destination.")
+                    continue
+                try:
+                    saved = self.note_store.append_excerpt(
+                        operation_id, note_id, destination.revision if destination else None,
+                        replace(excerpt, observation=dialog.get_observation()),
+                    )
+                except NoteConflict:
+                    try:
+                        dialog.set_notes(self.note_store.list_recent())
+                    except OSError as exc:
+                        dialog.message.set_text(f"Could not reload the destination: {exc}")
+                        continue
+                    if note_id in dialog.notes:
+                        dialog.message.set_text("The destination changed. Review its text and confirm again.")
+                    else:
+                        dialog.message.set_text("The destination was deleted. Choose where to save the excerpt.")
+                    continue
+                except (OSError, ValueError) as exc:
+                    dialog.message.set_text(f"Could not add the selection: {exc}")
+                    continue
+                tab = self._find_note_tab(saved.id)
+                if tab:
+                    tab.bind_note(self.note_store, saved)
+                self.show_status_toast(f"Added selection to “{saved.title}”.")
+                return
+        finally:
+            dialog.destroy()
+
     def _create_document_tab(self, **document_options) -> DocumentTab:
         return DocumentTab(
             theme_id=self.resolved_theme,
@@ -1164,6 +1220,8 @@ class MarkdownViewerApp(Gtk.Application):
             on_open_file_request=self._on_tab_open_file_request,
             on_always_allow_remote=self._on_always_allow_remote,
             on_comment_added=self._on_tab_comment_added,
+            on_add_excerpt=self._review_excerpt,
+            on_open_note=self.open_note,
             on_status_message=self.show_status_toast,
             on_confirm_leave=self._confirm_leave_tab,
             on_file_navigated=self._on_tab_file_navigated,
@@ -1331,6 +1389,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._menu_park.set_sensitive(has_tab)
         self._menu_copy_path.set_sensitive(has_tab and bool(tab.current_file))
         self._menu_add_comment.set_sensitive(has_tab and not tab.diff_active)
+        self._menu_excerpt.set_sensitive(has_tab and not tab.diff_active)
         self._menu_export_reviews.set_sensitive(has_tab and len(tab.review_session) > 0)
         self._menu_status_bar_btn.set_sensitive(not self.quick_mode)
         if self.sidebar is not None:

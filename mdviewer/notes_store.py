@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ import sqlite3
 import stat
 from uuid import uuid4
 
+from mdviewer.note_excerpts import Excerpt
 from mdviewer.note_similarity import fingerprint, score
 
 
@@ -60,12 +62,12 @@ def _private_directory(path: Path) -> None:
 
 def _schema(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version == 3:
+    if version == 4:
         return
     with db:
         db.execute("BEGIN IMMEDIATE")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3):
+        if version not in (0, 1, 2, 3, 4):
             raise OSError(f"Unsupported Inbox database version {version}")
         if version == 0:
             db.execute("""
@@ -97,7 +99,16 @@ def _schema(db: sqlite3.Connection) -> None:
                     active_index INTEGER NOT NULL, snapshot TEXT NOT NULL
                 )
             """)
-            db.execute("PRAGMA user_version = 3")
+        if version < 4:
+            db.execute("""
+                CREATE TABLE note_excerpts (
+                    operation_id TEXT PRIMARY KEY NOT NULL,
+                    destination_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                    excerpt TEXT NOT NULL
+                )
+            """)
+            db.execute("CREATE INDEX note_excerpts_by_destination ON note_excerpts(destination_id)")
+            db.execute("PRAGMA user_version = 4")
 
 
 class NoteStore:
@@ -264,6 +275,44 @@ class NoteStore:
             db.execute("INSERT INTO observations(source_id,target_id,body,created_utc) VALUES(?,?,?,?)",
                        (source_id, target_id, body, created))
             return Note(*target)
+
+    def append_excerpt(
+        self, op_id: str, destination_id: str, expected_revision: int | None, excerpt: Excerpt
+    ) -> Note:
+        """Save the excerpt and its metadata once, creating the note if requested."""
+        if not excerpt.quote:
+            raise ValueError("Select text to quote")
+        metadata = json.dumps(asdict(excerpt))
+        body = excerpt.markdown(new_note=expected_revision is None)
+        now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        with self._database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            saved = db.execute(
+                "SELECT destination_id, excerpt FROM note_excerpts WHERE operation_id=?", (op_id,)
+            ).fetchone()
+            if saved is not None:
+                if saved != (destination_id, metadata):
+                    raise NoteConflict("This excerpt operation was already saved")
+                row = db.execute(f"SELECT {_COLUMNS} FROM notes WHERE id=?", (destination_id,)).fetchone()
+                return Note(*row)
+
+            if expected_revision is None:
+                row = db.execute(
+                    "INSERT INTO notes(id, body, created_utc, updated_utc, revision, initial_digest) "
+                    "VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT(id) DO NOTHING "
+                    f"RETURNING {_COLUMNS}",
+                    (destination_id, body, now, now, sha256(body.encode("utf-8")).digest()),
+                ).fetchone()
+            else:
+                row = db.execute(
+                    "UPDATE notes SET body=body || ?, updated_utc=?, revision=revision+1 "
+                    f"WHERE id=? AND revision=? RETURNING {_COLUMNS}",
+                    ("\n\n" + body, now, destination_id, expected_revision),
+                ).fetchone()
+            if row is None:
+                raise NoteConflict("This note changed or was deleted in another window")
+            db.execute("INSERT INTO note_excerpts VALUES (?, ?, ?)", (op_id, destination_id, metadata))
+            return Note(*row)
 
     def add_root(self, path: str | Path) -> None:
         root = Path(path).expanduser()

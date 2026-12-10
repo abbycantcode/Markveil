@@ -2307,3 +2307,167 @@ def test_committed_park_reuses_surviving_member_after_restart(tmp_path, monkeypa
 
     _run_app_scenario(MarkdownViewerApp(), interrupt)
     _run_app_scenario(MarkdownViewerApp(), resume)
+
+
+def test_excerpt_selection_preserves_source_range_and_split_provenance():
+    from gi.repository import WebKit2
+
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.tab import DocumentTab
+
+    app = MarkdownViewerApp(LaunchOptions(files=[]))
+    captured = []
+
+    def verify(studio):
+        tab = studio._add_tab(DocumentTab(
+            initial_text="# Section\n\n\tα  \n\n    β  \n\nLast line\n",
+            display_name="My draft",
+            view_mode="split",
+            on_add_excerpt=captured.append,
+        ))
+        ready = []
+        _wait_for(lambda: not tab.webview.is_loading(), "preview did not finish loading")
+        tab._eval_js("typeof window.__markveilGetSelectionPayload", ready.append)
+        _wait_for(lambda: ready == ["function"], "preview selection bridge did not load")
+
+        tab.source_view.grab_focus()
+        buffer = tab.source_buffer
+        # Keep both selections alive even under X11 PRIMARY ownership changes.
+        buffer.remove_selection_clipboard(Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY))
+        buffer.select_range(buffer.get_iter_at_line(5), buffer.get_iter_at_line(2))
+        menu = Gtk.Menu()
+        tab.source_view.emit("populate-popup", menu)
+        item, = [
+            child for child in menu.get_children()
+            if child.get_label() == "Add selection to note…"
+        ]
+        item.activate()
+        assert len(captured) == 1
+        source = captured.pop()
+        assert source.quote == "\tα  \n\n    β  \n"
+        assert (source.start_line, source.end_line) == (3, 5)
+        assert source.source_label == "My draft"
+        assert source.source_path is None
+
+        tab.webview.grab_focus()
+        selected = []
+        tab._eval_js(
+            """(() => {
+                const range = document.createRange();
+                range.selectNodeContents(document.querySelector('.markdown-container code'));
+                window.getSelection().addRange(range);
+                return window.getSelection().toString();
+            })()""",
+            selected.append,
+        )
+        _wait_for(lambda: selected, "WebKit did not return the selected code")
+        assert selected[0].startswith("α") and selected[0].endswith("\n")
+        assert buffer.get_has_selection()
+        studio.window.set_focus(None)
+        tab.request_add_excerpt()
+        _wait_for(lambda: captured, "menu action did not use the preview selection")
+        preview = captured.pop()
+        assert preview.quote == selected[0]
+        assert preview.heading == "Section"
+        assert preview.start_line is preview.end_line is None
+
+        menu = WebKit2.ContextMenu.new()
+        hit_test = WebKit2.HitTestResult(context=WebKit2.HitTestResultContext.SELECTION)
+        event = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+        tab.webview.emit("context-menu", menu, event, hit_test)
+        item, = [
+            child for child in menu.get_items()
+            if child.get_gaction() is not None
+            and child.get_gaction().get_name() == "add-selection-to-note"
+        ]
+        item.get_gaction().activate(None)
+        _wait_for(lambda: captured, "preview context-menu action did not collect the quote")
+        assert captured.pop() == preview
+
+    _run_app_scenario(app, verify)
+
+
+def test_exported_excerpt_source_link_opens_encoded_path_at_range(tmp_path):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    from mdviewer.note_excerpts import Excerpt
+
+    source = tmp_path / "original # draft.txt"
+    source.write_text("First\n\nSelected\n\nEnd of selection\n\nOutside range\n")
+    exported = tmp_path / "exported.md"
+    excerpt = Excerpt(
+        "Selected\n\nEnd of selection", source.name, str(source), start_line=3, end_line=5,
+    )
+    exported.write_text(excerpt.markdown(new_note=True))
+    app = MarkdownViewerApp(LaunchOptions(files=[str(exported)]))
+
+    def verify(studio):
+        tab = studio.get_active_tab()
+        assert tab is not None
+        activated = []
+        tab._eval_js(
+            """(() => {
+                const link = document.querySelector('.markdown-container a');
+                if (!link) return false;
+                link.click();
+                return true;
+            })()""",
+            activated.append,
+        )
+        _wait_for(lambda: activated == ["true"], "exported source link was not activated")
+        _wait_for(lambda: tab.current_file == str(source), "encoded source path did not open")
+        assert tab.cursor_line == 3
+        assert tab.source_buffer.get_text(*tab.source_buffer.get_selection_bounds(), True) == (
+            "Selected\n\nEnd of selection\n"
+        )
+
+        highlighted = []
+        deadline = time.monotonic() + 4
+        while not highlighted and time.monotonic() < deadline:
+            tab._eval_js(
+                """Array.from(document.querySelectorAll('.mdv-line-highlight'))
+                    .map(el => el.textContent.trim()).join('|')""",
+                lambda result: highlighted.append(result) if result else None,
+            )
+            _pump_events(0.05)
+        assert highlighted == ["Selected||End of selection"]
+
+    _run_app_scenario(app, verify)
+
+
+def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_path):
+    from uuid import uuid4
+
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.note_excerpts import Excerpt
+
+    path = tmp_path / "field notes.md"
+    path.write_text("# Log\n\nFirst paragraph\n\nThe cited passage.\nNext line.\n")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(path)]))
+
+    def verify(studio):
+        source = studio.get_active_tab()
+        sample = Excerpt("The cited passage.", path.name, str(path), start_line=5, end_line=6)
+        note = studio.note_store.append_excerpt(str(uuid4()), str(uuid4()), None, sample)
+        note_tab = studio.open_note(note.id)
+        note_tab.set_view_mode("preview")
+        _pump_events(0.3)
+        note_tab._eval_js("document.querySelector('.markdown-container a').click()")
+        _wait_for(lambda: studio.get_active_tab() is source, "file reference did not focus its tab")
+        _wait_for(lambda: source._source_scrolled.get_visible(), "cited Markdown lines stayed hidden")
+        assert source.cursor_line == 5
+        assert source.source_buffer.get_text(*source.source_buffer.get_selection_bounds(), True) == (
+            "The cited passage.\nNext line.\n"
+        )
+
+        exported = tmp_path / "managed reference.md"
+        exported.write_text(Excerpt("Note quote", note.title, source_note_id=note.id).markdown())
+        ref_tab = studio.open_file(str(exported))
+        _pump_events(0.3)
+        ref_tab._eval_js("document.querySelector('.markdown-container a').click()")
+        _wait_for(lambda: studio.get_active_tab() is note_tab, "managed source reference did not open")
+
+    _run_app_scenario(app, verify)

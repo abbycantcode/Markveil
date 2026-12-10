@@ -104,6 +104,26 @@ Leave a Quick Note in the Inbox or choose a project to group related notes. In *
 
 After a capture saves, **View earlier note** appears when Markveil finds a close match in the same project, or among other unassigned notes. Read the earlier entry and choose **Keep both** or **Append dated observation**. Appending adds the new observation and its date to the earlier entry. The original capture stays searchable. You can close Quick Note without answering the suggestion.
 
+### Save a quotation with its source
+
+Select a passage in the editor or preview, then choose **Add selection to note…** from the context menu or **Review & Agent**. Check the source, add an optional observation, and choose an existing Inbox note or create one. Editor selections include the source line range. Preview selections include the location Markveil can identify. A file link opens the source on this computer. A managed-note link opens its Inbox entry in Markveil, and its ID remains readable in exports. An unsaved draft uses its tab label.
+
+For example, an exported excerpt from a local file can contain the following Markdown.
+
+````markdown
+### Excerpt
+
+Source: [survey.md](file:///home/reader/Field%20notes/survey.md#L12) · line 12
+
+```
+The west plot retained water overnight.
+```
+
+**Observation**
+
+Compare this with the east plot after the next rainfall.
+````
+
 ### Park work for later
 
 Choose **Park documents…**, select the tabs to close, and give the group a name. Use **Next step** for a reminder such as “Check the totals in the last table.” Markveil saves the group, including pending file edits and review comments, before closing the selected tabs.

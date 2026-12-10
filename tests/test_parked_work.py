@@ -150,7 +150,8 @@ def test_schema_upgrade_from_v2_keeps_existing_project_notes(tmp_path):
     project = store.create_project("Existing")
     note = store.create("one", "earlier note", project.id)
     with closing(sqlite3.connect(store.path)) as db, db:
-        db.execute("DROP TABLE IF EXISTS parked_groups")
+        db.execute("DROP TABLE note_excerpts")
+        db.execute("DROP TABLE parked_groups")
         db.execute("PRAGMA user_version=2")
     group = ParkedWork(NoteStore(store.path)).park("Group", "", [TabSnapshot("One", note_id=note.id)], 0)
     assert store.get(note.id) == note and store.list_projects() == [project]
