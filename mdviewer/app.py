@@ -471,12 +471,15 @@ class MarkdownViewerApp(Gtk.Application):
             button.get_accessible().set_description(", ".join(filter(None, (subtitle, shortcut))))
         content = Gtk.Box(spacing=18)
         labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        label = Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        label = Gtk.Label(label=title, xalign=0)
         labels.pack_start(label, False, False, 0)
         if subtitle:
+            label.set_ellipsize(Pango.EllipsizeMode.END)
             sublabel = Gtk.Label(label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.START)
             sublabel.get_style_context().add_class("menu-secondary")
             labels.pack_start(sublabel, False, False, 0)
+        else:
+            label.set_line_wrap(True)
         content.pack_start(labels, True, True, 0)
         if shortcut:
             hint = Gtk.Label(label=shortcut, xalign=1)

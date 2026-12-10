@@ -676,6 +676,10 @@ window.markveil-window .mdv-sidebar .open-documents row {{
 }}
 window.markveil-window .mdv-sidebar .open-documents row:selected {{
     font-weight: 600;
+    box-shadow: inset 2px 0 {t.accent};
+}}
+window.markveil-window .mdv-sidebar .open-documents row:selected:dir(rtl) {{
+    box-shadow: inset -2px 0 {t.accent};
 }}
 window.markveil-window .mdv-sidebar .open-documents row:not(:selected) image {{
     color: {t.muted};

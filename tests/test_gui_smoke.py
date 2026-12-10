@@ -653,8 +653,9 @@ def test_action_feedback_is_visible_without_the_status_bar(
     _run_app_scenario(app, verify)
 
 
+@pytest.mark.parametrize("dpi", (96, 144))
 def test_application_menu_recent_files_and_disabled_actions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dpi: int
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -685,8 +686,25 @@ def test_application_menu_recent_files_and_disabled_actions(
         assert not a._menu_copy_path.get_sensitive()
         assert not a._menu_recent_box.get_mapped()
         assert a._menu_btn.get_tooltip_text() is None
-        title_box = a._menu_copy_path.get_child().get_children()[0]
-        assert not title_box.get_children()[0].get_layout().is_ellipsized()
+
+        def assert_title_fits(button: Gtk.Button) -> None:
+            title_box = button.get_child().get_children()[0]
+            title = title_box.get_children()[0]
+            layout = title.get_layout()
+            assert title.get_mapped()
+            assert not layout.is_ellipsized(), title.get_text()
+            assert layout.get_pixel_size()[0] <= title.get_allocated_width()
+
+        assert_title_fits(a._menu_copy_path)
+
+        review = find_submenu(menu, "review")
+        assert review is not None
+        review.clicked()
+        _pump_events(0.2)
+        assert_title_fits(a._menu_add_comment)
+        assert_title_fits(a._agent_btn)
+        menu.set_property("visible-submenu", "main")
+        _pump_events(0.2)
 
         recent = find_submenu(menu, "recent")
         assert recent is not None
@@ -705,7 +723,13 @@ def test_application_menu_recent_files_and_disabled_actions(
         assert a._menu_btn.get_tooltip_text() == "Application menu"
         assert a._menu_copy_path.get_sensitive()
 
-    _run_app_scenario(app, verify)
+    settings = Gtk.Settings.get_default()
+    previous_dpi = settings.get_property("gtk-xft-dpi")
+    settings.set_property("gtk-xft-dpi", dpi * 1024)
+    try:
+        _run_app_scenario(app, verify)
+    finally:
+        settings.set_property("gtk-xft-dpi", previous_dpi)
 
 
 def test_editor_uses_readable_workspace_schemes(
