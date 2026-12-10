@@ -151,3 +151,20 @@ def test_project_choice_serializes_with_a_pending_edit(tmp_path):
     assert capture.close()
     note = store.get(capture.note_id)
     assert (note.body, note.project_id) == ("three", None)
+
+
+def test_failed_project_move_preserves_current_membership_and_typed_body(tmp_path):
+    from mdviewer.note_binding import NoteBinding
+    from mdviewer.notes_store import NoteConflict, NoteStore
+
+    store = NoteStore(tmp_path / "db")
+    first = store.create_project("One")
+    second = store.create_project("Two")
+    note = store.create("note", "initial", first.id)
+    binding = NoteBinding(store, note)
+    external = store.update(note.id, note.revision, "external")
+    binding.edit("pending local text")
+    assert not binding.set_project(second.id)
+    assert isinstance(binding.error, NoteConflict)
+    assert binding.body == "pending local text" and binding.project_id == first.id
+    assert store.get(note.id) == external

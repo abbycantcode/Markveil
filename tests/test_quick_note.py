@@ -55,8 +55,10 @@ def second_activation_and_immediate_dismissal(capture, tmp_path):
     plain_enter = SimpleNamespace(keyval=Gdk.KEY_Return, state=0)
     assert not window._key_press(window, plain_enter)
     window.editor.emit("insert-at-cursor", "\nsecond line\n")
-    assert window._key_press(window, SimpleNamespace(
-        keyval=Gdk.KEY_Return, state=Gdk.ModifierType.CONTROL_MASK))
+    with patch.object(capture.store, "suggestions", return_value=[]) as lookup:
+        assert window._key_press(window, SimpleNamespace(
+            keyval=Gdk.KEY_Return, state=Gdk.ModifierType.CONTROL_MASK))
+        lookup.assert_not_called()
     assert capture.get_windows() == []
     assert [n.body for n in window.binding.store.list_recent()] == ["a thought\nsecond line\n"]
 

@@ -27,6 +27,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self._dismissed_key = None
         self._earlier_notes = []
         self._destroyed = False
+        self._dismissing = False
         self._updating_project = False
 
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -129,7 +130,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
 
     def _suggest(self, binding: NoteBinding) -> None:
         key = (binding.note_id, binding.revision, binding.generation)
-        if self._destroyed or key in (self._lookup_key, self._dismissed_key):
+        if self._destroyed or self._dismissing or key in (self._lookup_key, self._dismissed_key):
             return
         self._clear_suggestions()
         self._lookup_key = key
@@ -274,7 +275,12 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
                 self.destroy()
 
     def dismiss(self) -> None:
-        if self.binding.close():
+        self._dismissing = True
+        try:
+            closed = self.binding.close()
+        finally:
+            self._dismissing = False
+        if closed:
             self.destroy()
         elif isinstance(self.binding.error, NoteConflict):
             self._resolve_conflict()
