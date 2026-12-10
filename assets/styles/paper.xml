@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="markveil-paper" name="Paper" version="1.0" parent-scheme="classic">
+  <style name="text" foreground="#242831" background="#FFFFFF"/>
+  <style name="selection" foreground="#172B4A" background="#DCE8FA"/>
+  <style name="selection-unfocused" foreground="#172B4A" background="#E9EFF7"/>
+  <style name="cursor" foreground="#194E9B"/>
+  <style name="current-line" background="#F2F5FA"/>
+  <style name="line-numbers" foreground="#626C7B" background="#F3F4F6"/>
+  <style name="current-line-number" foreground="#194E9B" background="#E7EDF7"/>
+  <style name="search-match" foreground="#493614" background="#F8E5AD"/>
+  <style name="bracket-match" foreground="#172B4A" background="#DCE8FA"/>
+  <style name="def:comment" foreground="#5B6573" italic="true"/>
+  <style name="def:heading" foreground="#233E67" bold="true"/>
+  <style name="def:type" use-style="def:heading"/>
+  <style name="def:statement" foreground="#314968" bold="true"/>
+  <style name="def:shebang" foreground="#5B6573"/>
+  <style name="def:keyword" foreground="#624078" bold="true"/>
+  <style name="def:string" foreground="#346144"/>
+  <style name="def:constant" foreground="#874224"/>
+  <style name="def:identifier" foreground="#2B6267"/>
+  <style name="def:link-text" foreground="#194E9B" underline="single"/>
+  <style name="markdown:header" use-style="def:heading"/>
+  <style name="markdown:link-text" use-style="def:link-text"/>
+  <style name="markdown:url" use-style="def:link-text"/>
+</style-scheme>

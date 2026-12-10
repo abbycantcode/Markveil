@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="markveil-obsidian" name="Obsidian" version="1.0" parent-scheme="oblivion">
+  <style name="text" foreground="#DCE5EF" background="#10151D"/>
+  <style name="selection" foreground="#F3F7FB" background="#2C4665"/>
+  <style name="selection-unfocused" foreground="#E6EDF3" background="#242F40"/>
+  <style name="cursor" foreground="#9BC4F3"/>
+  <style name="current-line" background="#1A2432"/>
+  <style name="line-numbers" foreground="#8795A7" background="#141B26"/>
+  <style name="current-line-number" foreground="#AED0F9" background="#1A2432"/>
+  <style name="search-match" foreground="#20180B" background="#DEC285"/>
+  <style name="bracket-match" foreground="#F3F7FB" background="#2C4665"/>
+  <style name="def:comment" foreground="#98A7B9" italic="true"/>
+  <style name="def:heading" foreground="#A8CCF4" bold="true"/>
+  <style name="def:type" use-style="def:heading"/>
+  <style name="def:statement" foreground="#DCE5EF" bold="true"/>
+  <style name="def:shebang" foreground="#98A7B9"/>
+  <style name="def:keyword" foreground="#C5AAE9" bold="true"/>
+  <style name="def:string" foreground="#A0C9A7"/>
+  <style name="def:constant" foreground="#E0B18B"/>
+  <style name="def:identifier" foreground="#97C7CC"/>
+  <style name="def:link-text" foreground="#8FBAF0" underline="single"/>
+  <style name="markdown:header" use-style="def:heading"/>
+  <style name="markdown:link-text" use-style="def:link-text"/>
+  <style name="markdown:url" use-style="def:link-text"/>
+</style-scheme>

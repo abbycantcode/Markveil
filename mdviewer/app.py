@@ -335,10 +335,15 @@ class MarkdownViewerApp(Gtk.Application):
         self._menu_btn.set_image(
             Gtk.Image.new_from_icon_name("open-menu-symbolic", Gtk.IconSize.BUTTON)
         )
-        self._menu_btn.set_tooltip_text("Application menu")
-        self._menu_btn.get_accessible().set_name("Application menu")
+        menu_label = "Application menu"
+        self._menu_btn.set_tooltip_text(menu_label)
+        self._menu_btn.get_accessible().set_name(menu_label)
         self._menu_popover = self._build_menu_popover(self._menu_btn)
         self._menu_btn.set_popover(self._menu_popover)
+        self._menu_btn.connect(
+            "toggled",
+            lambda button: button.set_tooltip_text(None if button.get_active() else menu_label),
+        )
         hb.pack_end(self._menu_btn)
 
         hb.pack_end(self._mode_selector)
@@ -367,11 +372,12 @@ class MarkdownViewerApp(Gtk.Application):
         pop.get_style_context().add_class("app-menu")
 
         def page(name: str, title: str = "") -> Gtk.Box:
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, margin=6)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=8)
+            box.get_style_context().add_class("menu-page")
             scrolled = Gtk.ScrolledWindow()
             scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             scrolled.set_propagate_natural_height(True)
-            scrolled.set_size_request(304, -1)
+            scrolled.set_size_request(310, -1)
             scrolled.add(box)
             pop.add(scrolled)
             pop.child_set_property(scrolled, "submenu", name)
@@ -390,7 +396,6 @@ class MarkdownViewerApp(Gtk.Application):
 
         def submenu(box: Gtk.Box, title: str, name: str) -> None:
             button = Gtk.ModelButton(text=title, menu_name=name)
-            button.get_style_context().add_class("menu-submenu")
             box.pack_start(button, False, False, 0)
 
         main = page("main")
@@ -417,7 +422,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._add_menu_action(main, pop, "Keyboard Shortcuts", self.action_shortcuts, "F1")
 
         recent = page("recent", "Recent Files")
-        self._menu_recent_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self._menu_recent_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         recent.pack_start(self._menu_recent_box, False, False, 0)
 
         review = page("review", "Review & Agent")
@@ -464,14 +469,17 @@ class MarkdownViewerApp(Gtk.Application):
         button.get_accessible().set_name(title)
         if shortcut or subtitle:
             button.get_accessible().set_description(", ".join(filter(None, (subtitle, shortcut))))
-        content = Gtk.Box(spacing=12)
+        content = Gtk.Box(spacing=18)
         labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        label = Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        label = Gtk.Label(label=title, xalign=0)
         labels.pack_start(label, False, False, 0)
         if subtitle:
+            label.set_ellipsize(Pango.EllipsizeMode.END)
             sublabel = Gtk.Label(label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.START)
             sublabel.get_style_context().add_class("menu-secondary")
             labels.pack_start(sublabel, False, False, 0)
+        else:
+            label.set_line_wrap(True)
         content.pack_start(labels, True, True, 0)
         if shortcut:
             hint = Gtk.Label(label=shortcut, xalign=1)

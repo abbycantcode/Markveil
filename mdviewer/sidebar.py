@@ -94,18 +94,20 @@ class DocumentSidebar(Gtk.Box):
         self.documents.set_selection_mode(Gtk.SelectionMode.SINGLE)
         files = Gtk.ScrolledWindow()
         files.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        files.set_max_content_height(156)
+        files.set_max_content_height(170)
         files.set_propagate_natural_height(True)
         files.add(self.documents)
         self.pack_start(files, False, False, 0)
 
         self.stack = Gtk.Stack()
-        self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(120)
         self.stack.connect("notify::visible-child-name", self._handle_stack_changed)
 
         self.switcher = Gtk.StackSwitcher()
         self.switcher.set_stack(self.stack)
         self.switcher.set_homogeneous(False)
+        self.switcher.set_spacing(2)
         self.switcher.get_style_context().add_class("sidebar-tabs")
         self.pack_start(self.switcher, False, False, 0)
 
@@ -120,6 +122,7 @@ class DocumentSidebar(Gtk.Box):
 
         self.pack_start(self.stack, True, True, 0)
         for button in self.switcher.get_children():
+            button.set_hexpand(True)
             label = button.get_child()
             if isinstance(label, Gtk.Label) and label.get_text() == "Agents":
                 button.set_tooltip_text("Browse agent environments")
@@ -129,7 +132,7 @@ class DocumentSidebar(Gtk.Box):
     # Tab Builders
     # ------------------------------------------------------------------
     def _build_outline_tab(self) -> None:
-        scrolled = Gtk.ScrolledWindow()
+        scrolled = Gtk.ScrolledWindow(margin_start=10, margin_end=10)
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
         # One pair of cell renderers serves the entire outline. Large documents
@@ -137,7 +140,7 @@ class DocumentSidebar(Gtk.Box):
         self._outline_list = Gtk.TreeView(headers_visible=False, activate_on_single_click=True)
         self._outline_list.get_style_context().add_class("document-outline")
         self._outline_list.get_accessible().set_name("Document outline")
-        label = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=4)
+        label = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=5)
         title = Gtk.TreeViewColumn("Heading", label, text=0, xpad=1, weight=2, underline=3)
         title.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         title.set_expand(True)
@@ -154,7 +157,7 @@ class DocumentSidebar(Gtk.Box):
         self._outline_content = Gtk.Stack()
         self._outline_content.add_named(scrolled, "headings")
         empty = Gtk.Label(label="No headings", xalign=0, valign=Gtk.Align.START,
-                          margin_top=10, margin_start=8)
+                          margin_top=10, margin_start=16)
         empty.get_style_context().add_class("muted-label")
         self._outline_content.add_named(empty, "empty")
         self.stack.add_titled(self._outline_content, "outline", "Outline")
@@ -217,7 +220,7 @@ class DocumentSidebar(Gtk.Box):
         self._comments_empty_lbl = Gtk.Label(label="No review comments", valign=Gtk.Align.START)
         self._comments_empty_lbl.get_style_context().add_class("muted-label")
         self._comments_empty_lbl.set_margin_top(4)
-        self._comments_empty_lbl.set_margin_start(2)
+        self._comments_empty_lbl.set_margin_start(4)
         self._comments_empty_lbl.set_line_wrap(True)
         self._comments_empty_lbl.set_xalign(0.0)
         self._comments_list.set_placeholder(self._comments_empty_lbl)

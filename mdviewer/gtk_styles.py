@@ -1,4 +1,4 @@
-"""Scoped Folio studio chrome, editor schemes, and WebKit background colors."""
+"""Scoped studio chrome, editor schemes, and WebKit background colors."""
 
 from __future__ import annotations
 
@@ -76,9 +76,9 @@ def get_gtksource_scheme_candidates(theme_id: str) -> tuple[str, ...]:
     resolved = resolve_theme_id(theme_id)
     candidates: dict[str, tuple[str, ...]] = {
         "folio": ("markveil-folio", "classic"),
-        "paper": ("Yaru", "Adwaita", "kate", "tango", "classic", "solarized-light"),
+        "paper": ("markveil-paper", "Yaru", "Adwaita", "kate", "tango", "classic", "solarized-light"),
         "sepia": ("solarized-light", "Yaru", "tango", "classic", "kate"),
-        "obsidian": ("Yaru-dark", "Adwaita-dark", "oblivion", "solarized-dark", "classic-dark"),
+        "obsidian": ("markveil-obsidian", "Yaru-dark", "Adwaita-dark", "oblivion", "solarized-dark", "classic-dark"),
         "nordic": ("oblivion", "Yaru-dark", "solarized-dark", "Adwaita-dark", "cobalt"),
     }
     return candidates[resolved]
@@ -640,9 +640,10 @@ window.markveil-window .mdv-sidebar list row {{
     background-image: none;
     background-color: transparent;
     padding: 3px 8px;
-    border-radius: 4px;
+    border-radius: 7px;
     color: {t.muted};
     min-height: 24px;
+    transition: background-color 110ms ease-out;
 }}
 window.markveil-window .mdv-sidebar list row label {{
     color: {t.text};
@@ -664,26 +665,24 @@ window.markveil-window .mdv-sidebar treeview.document-outline:selected {{
     background-color: {t.selection_bg};
     color: {t.selection_text};
 }}
-window.markveil-window .mdv-sidebar .open-documents row:selected {{
-    background-color: {t.accent};
-}}
-window.markveil-window .mdv-sidebar .open-documents row:selected label,
-window.markveil-window .mdv-sidebar .open-documents row:selected image,
-window.markveil-window .mdv-sidebar .open-documents row:selected .document-close image {{
-    color: {t.accent_contrast};
-}}
-window.markveil-window .mdv-sidebar .open-documents row:selected .document-close:hover {{
-    background-color: alpha({t.accent_contrast}, 0.14);
-}}
-window.markveil-window .mdv-sidebar .open-documents row:selected:focus {{
-    outline-color: {t.accent_contrast};
-}}
-window.markveil-window .open-documents row:selected {{
-    font-weight: bold;
-}}
 window.markveil-window .mdv-sidebar list row:selected label,
 window.markveil-window .mdv-sidebar list row:selected image {{
     color: {t.selection_text};
+}}
+window.markveil-window .mdv-sidebar .open-documents row {{
+    min-height: 25px;
+    padding: 4px 8px;
+    font-weight: 500;
+}}
+window.markveil-window .mdv-sidebar .open-documents row:selected {{
+    font-weight: 600;
+    box-shadow: inset 2px 0 {t.accent};
+}}
+window.markveil-window .mdv-sidebar .open-documents row:selected:dir(rtl) {{
+    box-shadow: inset -2px 0 {t.accent};
+}}
+window.markveil-window .mdv-sidebar .open-documents row:not(:selected) image {{
+    color: {t.muted};
 }}
 
 /* Sidebar & Bar Flat Buttons (with explicit enabled/hover/checked/disabled states) */
@@ -757,9 +756,9 @@ window.markveil-window .mdv-sidebar button.sidebar-action-btn {{
     background-color: {t.bg};
     color: {t.text};
     border: 1px solid {t.border_strong};
-    border-radius: 5px;
-    padding: 3px 9px;
-    font-size: 0.88em;
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 0.92em;
     opacity: 1.0;
 }}
 window.markveil-window .mdv-sidebar button.sidebar-action-btn label {{
@@ -792,10 +791,10 @@ window.markveil-window .mdv-sidebar button.sidebar-primary-btn {{
     background-color: {t.accent};
     color: {t.accent_contrast};
     border: 1px solid {t.accent};
-    border-radius: 5px;
-    padding: 3px 10px;
-    font-size: 0.88em;
-    font-weight: bold;
+    border-radius: 7px;
+    padding: 4px 10px;
+    font-size: 0.92em;
+    font-weight: 600;
     opacity: 1.0;
 }}
 window.markveil-window .mdv-sidebar button.sidebar-primary-btn label {{
@@ -822,27 +821,43 @@ window.markveil-window .mdv-sidebar button.sidebar-primary-btn:disabled label {{
 
 /* Sidebar tabs, current section, and row actions */
 window.markveil-window .sidebar-tabs {{
-    margin: 16px 8px 8px;
-    padding: 2px;
+    margin: 12px 10px 6px;
+    padding: 3px;
     background-color: {t.surface_alt};
-    border-radius: 7px;
+    border-radius: 9px;
 }}
 window.markveil-window .mdv-sidebar .sidebar-tabs button {{
     min-width: 0;
-    padding: 2px 1px;
-    border-radius: 5px;
-    font-size: 0.9em;
+    min-height: 22px;
+    padding: 3px;
+    border-radius: 6px;
+    font-size: 0.94em;
+    transition: background-color 110ms ease-out;
+}}
+window.markveil-window .mdv-sidebar .sidebar-tabs button label {{
+    color: {t.muted};
+    padding: 0;
+}}
+window.markveil-window .mdv-sidebar .sidebar-tabs button:hover {{
+    background-color: {t.surface};
 }}
 window.markveil-window .mdv-sidebar .sidebar-tabs button:checked {{
     background-color: {t.bg};
     border-color: {t.border};
-    box-shadow: 0 1px 2px alpha({t.heading}, 0.10);
+}}
+window.markveil-window .mdv-sidebar .sidebar-tabs button:hover label,
+window.markveil-window .mdv-sidebar .sidebar-tabs button:checked label {{
+    color: {t.heading};
 }}
 window.markveil-window .mdv-sidebar .document-close,
 window.markveil-window .mdv-sidebar .anchor-copy {{
     padding: 0 3px;
     min-width: 16px;
     min-height: 22px;
+    border-radius: 6px;
+}}
+window.markveil-window .mdv-sidebar .document-close:hover {{
+    background-color: alpha({t.heading}, 0.10);
 }}
 window.markveil-window .mdv-sidebar .anchor-copy {{
     opacity: 0;
@@ -853,19 +868,31 @@ window.markveil-window .mdv-sidebar .anchor-copy:focus {{
     opacity: 1;
 }}
 window.markveil-window .rail-heading {{
-    padding: 10px 12px 5px 17px;
+    padding: 8px 13px 4px 18px;
 }}
 window.markveil-window .mdv-sidebar .outline-title label {{
     font-weight: 600;
 }}
 window.markveil-window .rail-title {{
-    font-size: 0.96em;
     font-weight: 600;
     color: {t.heading};
 }}
 
 window.markveil-window .env-browser {{
     padding: 10px 12px 6px;
+}}
+window.markveil-window .mdv-sidebar .env-browser {{
+    padding: 8px 12px 6px;
+}}
+window.markveil-window .mdv-sidebar .env-browser entry,
+window.markveil-window .mdv-sidebar .env-browser combobox button.combo {{
+    min-height: 22px;
+    padding: 4px 8px;
+    border-radius: 7px;
+}}
+window.markveil-window .mdv-sidebar .env-browser .sidebar-section-title {{
+    font-size: 0.96em;
+    font-weight: 600;
 }}
 window.markveil-window .env-browser .env-results {{
     background-color: transparent;
@@ -887,7 +914,7 @@ window.markveil-window .env-browser .env-empty {{
 }}
 window.markveil-window .env-browser .env-meta,
 window.markveil-window .env-browser .env-count {{
-    font-size: 0.85em;
+    font-size: 0.9em;
 }}
 window.markveil-window .env-browser .env-results row,
 window.markveil-window .welcome-recent row {{
@@ -897,7 +924,10 @@ window.markveil-window .welcome-recent row {{
     min-height: 24px;
 }}
 window.markveil-window .env-browser .env-name {{
-    font-weight: 600;
+    font-weight: 500;
+}}
+window.markveil-window .mdv-sidebar .env-browser .env-results row {{
+    padding: 5px 8px;
 }}
 window.markveil-window .env-browser .env-results row.env-more label {{
     color: {t.accent};
@@ -960,6 +990,7 @@ window.markveil-window .mdv-statusbar button {{
     padding: 1px 5px;
 }}
 window.markveil-window paned > separator {{
+    background-image: none;
     min-width: 1px;
     background-color: {t.border};
 }}
@@ -1003,48 +1034,59 @@ window.markveil-window progressbar progress {{
 }}
 /* Application menu rows, annotations and submenu headers */
 popover.markveil-popover.app-menu {{
-    border-color: {t.border_strong};
-    border-radius: 8px;
+    background-color: {t.surface};
+    border-radius: 12px;
+    box-shadow: 0 3px 9px rgba(0, 0, 0, 0.16);
+    font-family: "IBM Plex Sans", "Cantarell", sans-serif;
 }}
 popover.markveil-popover.app-menu viewport {{
-    background-color: {t.bg};
+    background-image: none;
+    background-color: transparent;
 }}
-popover.markveil-popover.app-menu .menu-action,
-popover.markveil-popover.app-menu .menu-submenu,
-popover.markveil-popover.app-menu .menu-back,
-popover.markveil-popover.app-menu checkbutton {{
-    min-height: 25px;
-    padding: 4px 9px;
-    border-radius: 4px;
-}}
-popover.markveil-popover.app-menu .menu-back {{
-    font-weight: 700;
-}}
-popover.markveil-popover.app-menu modelbutton,
-popover.markveil-popover.app-menu modelbutton arrow {{
+popover.markveil-popover.app-menu .menu-page button,
+popover.markveil-popover.app-menu .menu-page modelbutton,
+popover.markveil-popover.app-menu .menu-page checkbutton {{
+    background-image: none;
+    background-color: transparent;
     color: {t.text};
+    border: none;
+    border-radius: 7px;
+    box-shadow: none;
+    text-shadow: none;
+    font-size: 1.03em;
+    font-weight: 500;
+    min-height: 22px;
+    padding: 5px 11px;
+    transition: background-color 110ms ease-out;
+}}
+popover.markveil-popover.app-menu .menu-page .menu-back {{
+    font-weight: 600;
+}}
+popover.markveil-popover.app-menu modelbutton arrow {{
+    color: {t.muted};
 }}
 popover.markveil-popover.app-menu separator {{
     background-color: {t.border};
-    margin: 0 7px;
+    margin: 0 8px;
 }}
-popover.markveil-popover.app-menu .menu-secondary,
-popover.markveil-popover.app-menu .menu-action:disabled label {{
+popover.markveil-popover.app-menu .menu-page label.menu-secondary {{
     color: {t.muted};
+    font-size: 0.9em;
+    font-weight: 400;
 }}
-popover.markveil-popover.app-menu .menu-secondary {{
-    font-size: 0.85em;
+popover.markveil-popover.app-menu .menu-page .menu-action:disabled label {{
+    color: {t.muted};
+    opacity: 0.82;
 }}
-popover.markveil-popover.app-menu .menu-action:disabled label {{
-    opacity: 0.75;
-}}
-popover.markveil-popover.app-menu checkbutton:hover {{
+popover.markveil-popover.app-menu .menu-page button:hover:not(:disabled),
+popover.markveil-popover.app-menu .menu-page modelbutton:hover,
+popover.markveil-popover.app-menu .menu-page checkbutton:hover {{
     background-color: {t.surface_alt};
 }}
-popover.markveil-popover.app-menu .menu-action:focus,
-popover.markveil-popover.app-menu modelbutton:focus,
-popover.markveil-popover.app-menu checkbutton:focus {{
-    outline: 1px solid {t.accent};
+popover.markveil-popover.app-menu .menu-page button:focus,
+popover.markveil-popover.app-menu .menu-page modelbutton:focus,
+popover.markveil-popover.app-menu .menu-page checkbutton:focus {{
+    outline: 1px solid alpha({t.accent}, 0.8);
     outline-offset: -2px;
 }}
 

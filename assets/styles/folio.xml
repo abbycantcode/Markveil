@@ -1,16 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <style-scheme id="markveil-folio" name="Folio" version="1.0" parent-scheme="classic">
-  <style name="text" foreground="#304736" background="#F4F5EC"/>
-  <style name="selection" foreground="#23392D" background="#D6DEC8"/>
-  <style name="cursor" foreground="#23392D"/>
-  <style name="current-line" background="#E9EDDD"/>
-  <style name="line-numbers" foreground="#62745D" background="#EDF0E3"/>
-  <style name="search-match" foreground="#23392D" background="#EFD793"/>
-  <style name="def:comment" foreground="#62745D" italic="true"/>
+  <style name="text" foreground="#28372E" background="#FDFDF6"/>
+  <style name="selection" foreground="#23392D" background="#DCE8D4"/>
+  <style name="selection-unfocused" foreground="#23392D" background="#E7EDDD"/>
+  <style name="cursor" foreground="#355845"/>
+  <style name="current-line" background="#F0F3E7"/>
+  <style name="line-numbers" foreground="#62705D" background="#F4F5EB"/>
+  <style name="current-line-number" foreground="#355845" background="#E7EDDD"/>
+  <style name="search-match" foreground="#463514" background="#F2DFA6"/>
+  <style name="bracket-match" foreground="#23392D" background="#DCE8D4"/>
+  <style name="def:comment" foreground="#5E6B57" italic="true"/>
   <style name="def:heading" foreground="#294F36" bold="true"/>
+  <style name="def:type" use-style="def:heading"/>
+  <style name="def:statement" foreground="#355845" bold="true"/>
+  <style name="def:shebang" foreground="#62705D"/>
   <style name="def:keyword" foreground="#4F3868" bold="true"/>
   <style name="def:string" foreground="#526524"/>
   <style name="def:constant" foreground="#824920"/>
   <style name="def:link-text" foreground="#315C4D" underline="single"/>
   <style name="def:identifier" foreground="#35615F"/>
+  <style name="markdown:header" use-style="def:heading"/>
+  <style name="markdown:link-text" use-style="def:link-text"/>
+  <style name="markdown:url" use-style="def:link-text"/>
 </style-scheme>
