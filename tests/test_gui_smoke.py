@@ -657,6 +657,7 @@ def test_application_menu_recent_files_and_disabled_actions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     from mdviewer.app import MarkdownViewerApp
 
     files = [tmp_path / folder / "notes.md" for folder in ("first", "second")]
@@ -683,6 +684,9 @@ def test_application_menu_recent_files_and_disabled_actions(
         assert not a._menu_save_as.get_sensitive()
         assert not a._menu_copy_path.get_sensitive()
         assert not a._menu_recent_box.get_mapped()
+        assert a._menu_btn.get_tooltip_text() is None
+        title_box = a._menu_copy_path.get_child().get_children()[0]
+        assert not title_box.get_children()[0].get_layout().is_ellipsized()
 
         recent = find_submenu(menu, "recent")
         assert recent is not None
@@ -698,7 +702,54 @@ def test_application_menu_recent_files_and_disabled_actions(
         assert a.get_active_tab().current_file == str(files[1])
         assert a.get_active_tab().view_mode == "preview"
         assert not menu.get_visible()
+        assert a._menu_btn.get_tooltip_text() == "Application menu"
         assert a._menu_copy_path.get_sensitive()
+
+    _run_app_scenario(app, verify)
+
+
+def test_editor_uses_readable_workspace_schemes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.themes import THEMES
+
+    doc = tmp_path / "contrast.md"
+    doc.write_text(
+        "# Editor contrast\n\nPlain text and a [link](https://example.org).\n", encoding="utf-8"
+    )
+    app = MarkdownViewerApp(LaunchOptions(files=[str(doc)], theme="paper"))
+
+    def style_colors(scheme, name: str):
+        tag = Gtk.TextTag()
+        scheme.get_style(name).apply(tag)
+        return tag.props.foreground_rgba, tag.props.background_rgba
+
+    def verify(a: MarkdownViewerApp) -> None:
+        tab = a.get_active_tab()
+        tab.set_view_mode("edit")
+        for theme_id in ("paper", "obsidian", "folio"):
+            if a.resolved_theme != theme_id:
+                a.set_theme(theme_id)
+            scheme = tab.source_buffer.get_style_scheme()
+            assert scheme.get_id() == f"markveil-{theme_id}"
+
+            ink, background = style_colors(scheme, "text")
+            _, current_line = style_colors(scheme, "current-line")
+            link, _ = style_colors(scheme, "markdown:link-text")
+            assert background != current_line
+            assert _blend_rgba(background, (0, 0, 0)) != _hex_to_rgb(THEMES[theme_id].surface)
+            for field in (background, current_line):
+                field_rgb = _blend_rgba(field, (0, 0, 0))
+                for fg in (ink, link):
+                    assert _contrast_ratio(_blend_rgba(fg, field_rgb), field_rgb) >= 4.5
+
+            for style in ("line-numbers", "selection", "search-match"):
+                fg, bg = style_colors(scheme, style)
+                bg_rgb = _blend_rgba(bg, (0, 0, 0))
+                assert _contrast_ratio(_blend_rgba(fg, bg_rgb), bg_rgb) >= 4.5, f"{theme_id}: {style}"
 
     _run_app_scenario(app, verify)
 
