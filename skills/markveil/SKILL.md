@@ -27,6 +27,7 @@ mdv -w --section "Migration Plan" PLAN.md >/dev/null 2>&1 &
 mdv -w --line 84 REPORT.md >/dev/null 2>&1 &
 ```
 
+- **Existing Studio window.** File launches reuse the running Studio and focus an already-open tab. Use `mdv --new-window -w PLAN.md` when a review needs a separate window.
 - **Read-only mode.** Pass `--readonly` when showing an immutable artifact or snapshot.
 
 ## 2. Launch visual diff reviews
