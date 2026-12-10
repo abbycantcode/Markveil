@@ -173,6 +173,7 @@ class DocumentTab(Gtk.Box):
         self.recovery_notice = restored.recovery_notice if restored else ""
         self.next_step = ""
         self.note_binding: NoteBinding | None = None
+        self.import_source: str | None = None
         self.edit_generation = 0
         if self.current_file and restored is None:
             self.current_file = str(Path(self.current_file).resolve())
@@ -812,6 +813,12 @@ class DocumentTab(Gtk.Box):
 
     def bind_note(self, store: NoteStore, note: Note) -> None:
         """Attach a committed Inbox revision; keep review comments on this tab."""
+        new_binding = self.note_binding is None or self.note_binding.note_id != note.id
+        if new_binding:
+            try:
+                self.import_source = store.import_source(note.id)
+            except OSError:
+                self.import_source = None
         if self.note_binding:
             if self.note_binding.note_id != note.id:
                 self.member_id = str(uuid4())
@@ -824,7 +831,10 @@ class DocumentTab(Gtk.Box):
             self.render_preview(initial_scroll_ratio=self.scroll_ratio)
         self.dirty = False
         self.source_buffer.set_modified(False)
-        self.hide_notice()
+        if new_binding and self.import_source:
+            self.show_notice(f"Imported from Sublime: {self.import_source}")
+        else:
+            self.hide_notice()
         self._notify_state_changed()
 
     def _on_note_status(self, binding: NoteBinding, message: str) -> None:

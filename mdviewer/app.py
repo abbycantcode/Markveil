@@ -416,6 +416,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._add_menu_action(main, pop, "Find Notes", self.action_find_notes, "Ctrl+Shift+F")
         self._menu_park = self._add_menu_action(main, pop, "Park documents…", self.action_park_documents)
         self._add_menu_action(main, pop, "Resume work…", self.action_resume_work)
+        self._add_menu_action(main, pop, "Import Sublime workspace…", self.action_import_sublime)
         self._add_menu_action(main, pop, "Open Clipboard", self.action_open_clipboard, "Ctrl+Shift+V")
         self._add_menu_action(main, pop, "Clipboard History", self.action_clipboard_history)
         submenu(main, "Recent Files", "recent")
@@ -1442,7 +1443,10 @@ class MarkdownViewerApp(Gtk.Application):
             window_title = f"{title} (unsaved)" if tab.dirty else title
             self.window.set_title(f"{window_title} — Markveil")
             self._location.set_text(title)
-            self._location.set_tooltip_text("Inbox" if tab.note_binding else tab.current_file)
+            location = tab.current_file
+            if tab.note_binding:
+                location = f"Inbox · Imported from Sublime: {tab.import_source}" if tab.import_source else "Inbox"
+            self._location.set_tooltip_text(location)
             self._location.get_accessible().set_description("Unsaved changes" if tab.dirty else "")
             row = self._document_rows.get(tab)
             if row is not None:
@@ -1644,6 +1648,52 @@ class MarkdownViewerApp(Gtk.Application):
 
     def action_open_inbox(self) -> None:
         self._show_notes_picker(inbox_only=True)
+
+    def action_import_sublime(self) -> None:
+        chooser = Gtk.FileChooserNative.new("Import Sublime workspace", self.window,
+                                             Gtk.FileChooserAction.OPEN, "Preview", "Cancel")
+        workspace_filter = Gtk.FileFilter()
+        workspace_filter.set_name("Sublime workspace (*.sublime-workspace)")
+        workspace_filter.add_pattern("*.sublime-workspace")
+        chooser.add_filter(workspace_filter)
+        try:
+            path = chooser.get_filename() if chooser.run() == Gtk.ResponseType.ACCEPT else None
+        finally:
+            chooser.destroy()
+        if path:
+            self._preview_sublime_workspace(path)
+
+    def _preview_sublime_workspace(self, path) -> None:
+        from mdviewer.sublime_dialog import SublimeImportDialog
+        from mdviewer.sublime_import import load_workspace
+
+        try:
+            workspace = load_workspace(path)
+            history = self.note_store.import_history(workspace.identity)
+        except (ValueError, OSError) as exc:
+            error = Gtk.MessageDialog(transient_for=self.window, modal=True,
+                                      message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
+                                      text="Could not preview the workspace")
+            error.format_secondary_text(str(exc))
+            try:
+                error.run()
+            finally:
+                error.destroy()
+            return
+        dialog = SublimeImportDialog(self.window, workspace, history, self.note_store)
+        try:
+            while dialog.run() == Gtk.ResponseType.ACCEPT:
+                try:
+                    imported, skipped = self.note_store.import_buffers(
+                        workspace.identity, dialog.selected_buffers(),
+                    )
+                except (ValueError, OSError) as exc:
+                    dialog.status.set_text(f"Could not import the selection: {exc}")
+                    continue
+                self.show_status_toast(f"Imported {imported} · skipped {skipped} previously imported.")
+                break
+        finally:
+            dialog.destroy()
 
     def action_keep_in_inbox(self) -> bool:
         tab = self.get_active_tab()

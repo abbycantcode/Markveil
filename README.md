@@ -130,6 +130,14 @@ Choose **Park documents…**, select the tabs to close, and give the group a nam
 
 Choose **Resume work…** from the welcome screen or the Studio menu. Select the group to reopen its documents at the saved cursor and see your next step. Other open tabs stay available. If a file has disappeared, Markveil keeps recoverable edits and review comments in a draft.
 
+### Import unsaved Sublime Text buffers
+
+In Studio, choose **Import Sublime workspace…** and open a named project's `.sublime-workspace` file. Preview the buffer names, snippets and sizes, select the drafts or unsaved file edits you want to keep, then choose **Import selected**. Each selected version becomes an Inbox note with its exact text. Opening it shows its Sublime source. A **File reference** has only a path and size in the workspace. Use **Add folder to Find Notes…** to search its original folder in place.
+
+Markveil supports the text-buffer workspace format verified with Sublime Text build **4215**, up to **16 MiB** and **2,048 buffers**. This format stores unsaved text in `buffers[].contents` and maps open text sheets to buffers by index. A `.sublime-project` file contains the project definition. For another workspace format, open the buffers in Sublime, save the ones you need as `.txt` or `.md`, and add their folder in **Find Notes**.
+
+Reopening the same workspace shows previously imported versions. Selecting one again counts it as skipped, including after its Inbox note was deleted. **Changed version** imports a separate note. Repeat detection uses the workspace's resolved path and a digest of the buffer text. Named buffers use the file path recorded by Sublime and its occurrence if repeated. Untitled buffers use their position in the buffer list. Moving the workspace or reordering untitled buffers can change which versions Markveil recognizes.
+
 ### Agentic environment discovery & classification
 Markveil discovers and classifies coding-agent files offline across both global user directories (`~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.cursor`, `~/.config/opencode`, `~/.grok`, plus standalone `~/.config/CLAUDE.md`, `~/.config/GEMINI.md`, and `~/.antigravity/GEMINI.md`) and project-local roots (repository-level `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `MEMORY.md`, and local `.claude/`, `.codex/`, `.agents/`, `.gemini/`, `.cursor/`, `.opencode/`, `skills/`, `agents/`, `rules/`, `references/`, and `prompts/` folders).
 

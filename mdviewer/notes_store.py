@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -13,10 +13,14 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from mdviewer.note_excerpts import Excerpt
 from mdviewer.note_similarity import fingerprint, score
+
+if TYPE_CHECKING:
+    from mdviewer.sublime_import import Buffer
 
 
 class NoteConflict(OSError):
@@ -62,12 +66,12 @@ def _private_directory(path: Path) -> None:
 
 def _schema(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version == 4:
+    if version == 5:
         return
     with db:
         db.execute("BEGIN IMMEDIATE")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4):
+        if version not in (0, 1, 2, 3, 4, 5):
             raise OSError(f"Unsupported Inbox database version {version}")
         if version == 0:
             db.execute("""
@@ -108,7 +112,19 @@ def _schema(db: sqlite3.Connection) -> None:
                 )
             """)
             db.execute("CREATE INDEX note_excerpts_by_destination ON note_excerpts(destination_id)")
-            db.execute("PRAGMA user_version = 4")
+        if version < 5:
+            db.execute("""
+                CREATE TABLE import_receipts (
+                    workspace_identity TEXT NOT NULL,
+                    buffer_identity TEXT NOT NULL,
+                    digest TEXT NOT NULL,
+                    note_id TEXT UNIQUE REFERENCES notes(id) ON DELETE SET NULL,
+                    source_title TEXT NOT NULL,
+                    source_path TEXT,
+                    PRIMARY KEY (workspace_identity, buffer_identity, digest)
+                )
+            """)
+            db.execute("PRAGMA user_version = 5")
 
 
 class NoteStore:
@@ -159,6 +175,58 @@ class NoteStore:
         with self._database() as db:
             row = db.execute(f"SELECT {_COLUMNS} FROM notes WHERE id=?", (note_id,)).fetchone()
             return Note(*row) if row is not None else None
+
+    def import_buffers(self, workspace_identity: str, buffers: Iterable[Buffer]) -> tuple[int, int]:
+        """Save the selected versions as Inbox notes and return imported and skipped counts."""
+        selected = tuple(buffers)
+        if not selected:
+            return 0, 0
+        imported = skipped = 0
+        with self._database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for buffer in selected:
+                body, digest = buffer.body, buffer.digest
+                if body is None or digest is None:
+                    raise ValueError("Select a buffer with embedded text")
+                key = (workspace_identity, buffer.identity, digest)
+                if db.execute(
+                    "SELECT 1 FROM import_receipts WHERE workspace_identity=? AND buffer_identity=? AND digest=?",
+                    key,
+                ).fetchone() is not None:
+                    skipped += 1
+                    continue
+                note_id = str(uuid4())
+                now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+                db.execute(
+                    "INSERT INTO notes(id, body, created_utc, updated_utc, revision, initial_digest) "
+                    "VALUES (?, ?, ?, ?, 1, ?)",
+                    (note_id, body, now, now, bytes.fromhex(digest)),
+                )
+                db.execute(
+                    "INSERT INTO import_receipts(workspace_identity, buffer_identity, digest, "
+                    "note_id, source_title, source_path) VALUES (?, ?, ?, ?, ?, ?)",
+                    (*key, note_id, buffer.title, buffer.path),
+                )
+                imported += 1
+        return imported, skipped
+
+    def import_history(self, workspace_identity: str) -> dict[str, set[str]]:
+        """Return previously imported digests for each buffer in the workspace."""
+        history: dict[str, set[str]] = {}
+        with self._database() as db:
+            for identity, digest in db.execute(
+                "SELECT buffer_identity, digest FROM import_receipts WHERE workspace_identity=?",
+                (workspace_identity,),
+            ):
+                history.setdefault(identity, set()).add(digest)
+        return history
+
+    def import_source(self, note_id: str) -> str | None:
+        with self._database() as db:
+            row = db.execute(
+                "SELECT COALESCE(source_path, source_title) FROM import_receipts WHERE note_id=?", (note_id,)
+            ).fetchone()
+            return row[0] if row is not None else None
 
     def update(self, note_id: str, expected_revision: int, body: str) -> Note:
         now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
