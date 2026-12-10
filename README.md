@@ -176,6 +176,9 @@ Press `Ctrl+Shift+A` to run a locally installed coding-agent CLI asynchronously 
 - **Default backend:** set `preferred_agent` in **Preferences** (or switch backends in the dialog to remember your choice).
 
 ### CLI and stdin piping
+
+Opening a Markdown file from the file manager opens a tab in the running Studio. Opening the same file again focuses its tab and preserves unsaved edits. Use `mdv --new-window` for a separate Studio window.
+
 Open multiple tabs, jump directly to `--line` or `--section`, launch split or edit views, or pipe command output into a rendered tab with `... | mdv -`.
 
 ### Clipboard studio (`Ctrl+Shift+V` / `Super+Shift+M`)
@@ -306,6 +309,7 @@ mdv --clipboard --theme obsidian
 | `-s`, `--split` | Open in side-by-side split edit/preview mode |
 | `-w`, `--watch` | Enable Watch mode (live reload and changed-block highlight) |
 | `-q`, `--quick` | Minimal reader mode |
+| `--new-window` | Open a separate Studio window |
 | `--quick-note` | Capture a multiline Inbox note |
 | `--readonly` | Disable editing and saving |
 | `--clipboard` | Open system clipboard with HTML-to-Markdown conversion |

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from copy import deepcopy
 from dataclasses import replace
+from io import StringIO
 from os.path import isfile
 from pathlib import Path
 from typing import Callable
@@ -23,7 +24,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer import APP_ID, clipboard as _clipboard_mod  # noqa: E402
-from mdviewer.cli import LaunchOptions  # noqa: E402
+from mdviewer.cli import LaunchOptions, parse_args  # noqa: E402
 from mdviewer.clipboard import read_clipboard_smart, write_clipboard_text  # noqa: E402
 from mdviewer.config import (  # noqa: E402
     AppConfig,
@@ -123,12 +124,14 @@ class MarkdownViewerApp(Gtk.Application):
         launch_options: LaunchOptions | None = None,
         *,
         application_id: str | None = APP_ID,
+        share_files: bool = False,
     ) -> None:
-        super().__init__(
-            application_id=application_id,
-            flags=Gio.ApplicationFlags.NON_UNIQUE,
-        )
-        self.launch_options: LaunchOptions = launch_options or LaunchOptions(files=[])
+        options = launch_options or LaunchOptions(files=[])
+        flags = Gio.ApplicationFlags.NON_UNIQUE
+        if application_id and share_files:
+            flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE | Gio.ApplicationFlags.HANDLES_OPEN
+        super().__init__(application_id=application_id, flags=flags)
+        self.launch_options = options
         self.config: AppConfig = load_config()
         self._saved_config = deepcopy(self.config)
         self._session_store = SessionStore()
@@ -174,6 +177,31 @@ class MarkdownViewerApp(Gtk.Application):
         if app_id:
             GLib.set_prgname(app_id)
             Gdk.set_program_class(app_id)
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        if self.window is None:
+            self.activate()
+        if command_line.get_is_remote():
+            # stdin and standalone modes have already been handled by the calling process.
+            try:
+                options = parse_args(command_line.get_arguments()[1:], stdin_stream=StringIO())
+            except SystemExit as exc:
+                return int(exc.code)
+            cwd = Path(command_line.get_cwd() or ".")
+            paths = [str(cwd / Path(name).expanduser()) for name in options.files]
+            self._open_launch_files(replace(options, files=paths))
+        self.window.present()
+        return 0
+
+    def do_open(self, files, _n_files, _hint) -> None:
+        paths = [file.get_path() for file in files if file.is_native()]
+        options = LaunchOptions(files=paths)
+        if self.window is None:
+            self.launch_options = options
+            self.activate()
+        else:
+            self._open_launch_files(options)
+        self.window.present()
 
     def do_activate(self) -> None:
         if self.window is not None:
@@ -649,19 +677,21 @@ class MarkdownViewerApp(Gtk.Application):
             return
 
         if opts.files:
-            for idx, file_path in enumerate(opts.files):
-                self.open_file(
-                    file_path,
-                    mode=opts.mode,
-                    watch=opts.watch,
-                    readonly=opts.readonly,
-                    line=opts.line if idx == 0 else None,
-                    section=opts.section if idx == 0 else None,
-                )
+            self._open_launch_files(opts)
             return
 
         if not (opts.quick or opts.readonly):
             self._restore_session()
+
+    def _open_launch_files(self, opts: LaunchOptions) -> None:
+        for idx, file_path in enumerate(opts.files):
+            tab = self.open_file(
+                file_path, mode=opts.mode, watch=opts.watch, readonly=opts.readonly,
+                line=opts.line if idx == 0 else None,
+                section=opts.section if idx == 0 else None,
+            )
+            if tab and opts.mode != "preview" and tab.view_mode != opts.mode:
+                tab.set_view_mode(opts.mode)
 
     def _open_clipboard_project(self, token: str) -> None:
         def unavailable() -> None:

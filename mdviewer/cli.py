@@ -41,6 +41,13 @@ class LaunchOptions:
     clipboard_project: str | None = None
     install_project_dock: bool = False
     quick_note: bool = False
+    new_window: bool = False
+
+    @property
+    def shares_studio(self) -> bool:
+        return not (self.new_window or self.quick or self.readonly or self.theme or self.clipboard
+                    or self.clipboard_project or self.clipboard_history_draft or self.diff_files
+                    or self.git_diff_file or self.stdin_text is not None)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -81,6 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Open in minimal distraction-free reader mode.",
     )
+    parser.add_argument("--new-window", action="store_true", help="Open a separate Studio window.")
     parser.add_argument("--quick-note", action="store_true",
                         help="Capture a note in the Inbox.")
     parser.add_argument(
@@ -248,6 +256,7 @@ def parse_args(
 
     return LaunchOptions(
         files=files,
+        new_window=ns.new_window,
         stdin_text=stdin_text,
         stdin_label="stdin.md",
         mode=mode,
@@ -320,5 +329,5 @@ def main(argv: list[str] | None = None) -> int:
 
     from mdviewer.app import MarkdownViewerApp
 
-    app = MarkdownViewerApp(launch_options=options)
-    return int(app.run([prog]))
+    app = MarkdownViewerApp(launch_options=options, share_files=options.shares_studio)
+    return int(app.run(full_argv if options.shares_studio else [prog]))

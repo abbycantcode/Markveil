@@ -936,7 +936,8 @@ class TestCli:
         captured: dict[str, object] = {}
 
         class FakeApp:
-            def __init__(self, launch_options=None):
+            def __init__(self, launch_options=None, *, share_files=False):
+                captured["share_files"] = share_files
                 captured["launch_options"] = launch_options
 
             def run(self, argv):
@@ -949,8 +950,9 @@ class TestCli:
 
         rc = cli.main(["md-viewer", "--edit", "notes.md"])
         assert rc == 0
-        assert captured["run_argv"] == ["md-viewer"]
+        assert captured["run_argv"] == ["md-viewer", "--edit", "notes.md"]
         assert isinstance(captured["launch_options"], cli.LaunchOptions)
+        assert captured["share_files"]
         assert captured["launch_options"].mode == "edit"
         assert captured["launch_options"].files == ["notes.md"]
 

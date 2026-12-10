@@ -2471,3 +2471,50 @@ def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_
         _wait_for(lambda: studio.get_active_tab() is note_tab, "managed source reference did not open")
 
     _run_app_scenario(app, verify)
+
+
+@pytest.mark.skipif(os.environ.get("MARKVEIL_TEST_X11") != "1", reason="requires a disposable session bus")
+def test_file_manager_launch_reuses_studio_and_preserves_dirty_tab(tmp_path, monkeypatch):
+    import subprocess
+
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    starter = tmp_path / "first.md"
+    starter.write_text("On disk\n")
+    second = tmp_path / "field #2.md"
+    second.write_text("First line\nSecond line\n")
+    third = tmp_path / "résumé.md"
+    third.write_text("# Three")
+    launcher = Path(__file__).resolve().parents[1] / "md_viewer.py"
+
+    def launch(*args):
+        child = subprocess.Popen([sys.executable, str(launcher), *args], cwd=tmp_path,
+                                 stdin=subprocess.DEVNULL)
+        try:
+            _wait_for(lambda: child.poll() is not None, "file launch started a separate Studio")
+            assert child.returncode == 0
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=5)
+
+    def verify(app):
+        first = app.get_active_tab()
+        first.source_buffer.set_text("Unsaved local edit")
+        launch(second.name, third.name)
+        assert [tab.current_file for tab in app.get_all_tabs()] == [str(starter), str(second), str(third)]
+        assert app.get_active_tab().current_file == str(third)
+        extra = tmp_path / "-extra.md"
+        extra.write_text("New tab\nJump here\n")
+        launch("--edit", "--line", "2", "--", extra.name)
+        assert app.get_active_tab().view_mode == "edit"
+        assert app.get_active_tab().cursor_line == 2
+        launch(starter.name)
+        assert app.get_active_tab() is first and first.get_text() == "Unsaved local edit"
+        assert len(app.get_all_tabs()) == 4
+        assert starter.read_text() == "On disk\n"
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(starter)]), share_files=True), verify)
