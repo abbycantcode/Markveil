@@ -59,3 +59,16 @@ def test_clearing_history_and_restoring_an_old_session_preserves_inbox(tmp_path,
     finally:
         store.close()
     assert NoteStore().get(note.id) == note
+
+
+def test_parked_member_identity_cursor_and_old_snapshot_defaults():
+    before = SessionSnapshot.from_json('{"active_tab":0,"tabs":[{"display_name":"Old.md"}]}')
+    old = before.tabs[0]
+    assert (old.member_id, old.cursor_line, old.cursor_column) == (None, 1, 0)
+    after = SessionSnapshot.from_json(
+        '{"active_tab":0,"tabs":[{"display_name":"Draft","member_id":"stable-member",'
+        '"cursor_line":9,"cursor_column":11}]}'
+    )
+    assert (after.tabs[0].member_id, after.tabs[0].cursor_line, after.tabs[0].cursor_column) == (
+        "stable-member", 9, 11,
+    )

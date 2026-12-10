@@ -6,11 +6,13 @@ import json
 import re
 import sys
 import time
+from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
+from uuid import uuid4
 
 import gi
 
@@ -163,6 +165,10 @@ class DocumentTab(Gtk.Box):
             clipboard_project = restored.clipboard_project
 
         self.current_file: str | None = file_path or None
+        self.member_id = (restored.member_id if restored else None) or str(uuid4())
+        self.resumed_members = dict(restored.resumed_members or {}) if restored else {}
+        self.recovery_notice = restored.recovery_notice if restored else ""
+        self.next_step = ""
         self.note_binding: NoteBinding | None = None
         self.edit_generation = 0
         if self.current_file and restored is None:
@@ -314,6 +320,12 @@ class DocumentTab(Gtk.Box):
 
         if watch_enabled and self.current_file:
             self.set_watch_enabled(True)
+        if restored is not None:
+            self.restore_cursor(restored.cursor_line, restored.cursor_column)
+            if restored.next_step:
+                self.show_next_step(restored.next_step)
+            if self.recovery_notice:
+                self.show_notice(self.recovery_notice, Gtk.MessageType.WARNING)
 
     # ------------------------------------------------------------------
     # UI Construction
@@ -743,8 +755,8 @@ class DocumentTab(Gtk.Box):
         finally:
             buffer.end_user_action()
 
-    def snapshot(self) -> TabSnapshot:
-        if self.note_binding and not self.note_binding.flush():
+    def snapshot(self, *, flush_note: bool = True) -> TabSnapshot:
+        if flush_note and self.note_binding and not self.note_binding.flush():
             raise OSError(f"Could not save “{self.display_name}”: {self.note_binding.error}")
         comments_dirty = self.has_unexported_comments()
         keep_comments = comments_dirty or not self.current_file
@@ -753,6 +765,7 @@ class DocumentTab(Gtk.Box):
             disk_digest = self._restored_disk_digest or sha256(
                 self._last_disk_text.encode("utf-8")
             ).hexdigest()
+        cursor = self.source_buffer.get_iter_at_mark(self.source_buffer.get_insert())
         return TabSnapshot(
             display_name=self.display_name,
             file_path=self.current_file,
@@ -764,15 +777,24 @@ class DocumentTab(Gtk.Box):
             text=self.get_text() if not self.note_binding and (self.dirty or keep_comments) else None,
             dirty=self.dirty,
             disk_digest=disk_digest,
-            comments=self.review_session.list() if keep_comments else None,
+            comments=deepcopy(self.review_session.list()) if keep_comments else None,
             comments_dirty=comments_dirty,
             clipboard_project=self.clipboard_project,
             note_id=self.note_binding.note_id if self.note_binding else None,
+            member_id=self.member_id,
+            cursor_line=cursor.get_line() + 1,
+            cursor_column=cursor.get_line_offset(),
+            resumed_members=dict(self.resumed_members) or None,
+            recovery_notice=self.recovery_notice,
+            next_step=self.next_step,
         )
 
     def bind_note(self, store: NoteStore, note: Note) -> None:
         """Attach a committed Inbox revision; keep review comments on this tab."""
         if self.note_binding:
+            if self.note_binding.note_id != note.id:
+                self.member_id = str(uuid4())
+                self.resumed_members.clear()
             self.note_binding.discard()
         self.note_binding = NoteBinding(store, note, on_status=self._on_note_status)
         self.display_name = note.title
@@ -1383,10 +1405,17 @@ class DocumentTab(Gtk.Box):
         return False
 
     def jump_to_line(self, line_1based: int) -> None:
+        self.restore_cursor(line_1based, 0)
+
+    def restore_cursor(self, line_1based: int, column: int) -> None:
         line_idx = max(0, int(line_1based) - 1)
         total = max(1, self.source_buffer.get_line_count())
         line_idx = min(line_idx, total - 1)
         it = self.source_buffer.get_iter_at_line(line_idx)
+        end = it.copy()
+        if not end.ends_line():
+            end.forward_to_line_end()
+        it.set_line_offset(min(max(0, column), end.get_line_offset()))
         self.source_buffer.place_cursor(it)
         self.source_view.scroll_to_iter(it, 0.15, True, 0.0, 0.2)
 
@@ -1816,6 +1845,11 @@ class DocumentTab(Gtk.Box):
                 return False
             self.note_binding = None
         self.clipboard_project = False
+        self.member_id = str(uuid4())
+        self.resumed_members.clear()
+        self.recovery_notice = ""
+        if self.next_step:
+            self.show_next_step("")
         self.current_file = resolved
         self.display_name = Path(resolved).name
         self.diff_active = False
@@ -2119,6 +2153,16 @@ class DocumentTab(Gtk.Box):
 
     def hide_notice(self) -> None:
         self._notice_infobar.hide()
+
+    def show_next_step(self, text: str) -> None:
+        self.next_step = text
+        if not hasattr(self, "_next_step_label"):
+            self._next_step_label = Gtk.Label(xalign=0, margin=6, selectable=True, wrap=True)
+            self._next_step_label.set_no_show_all(True)
+            self.pack_start(self._next_step_label, False, False, 0)
+            self.reorder_child(self._next_step_label, 0)
+        self._next_step_label.set_text(f"Next step: {text}" if text else "")
+        self._next_step_label.set_visible(bool(text))
 
     def show_empty_clipboard_prompt(self) -> None:
         """Focus the editor when the clipboard is empty."""

@@ -104,6 +104,12 @@ Leave a Quick Note in the Inbox or choose a project to group related notes. In *
 
 After a capture saves, **View earlier note** appears when Markveil finds a close match in the same project, or among other unassigned notes. Read the earlier entry and choose **Keep both** or **Append dated observation**. Appending adds the new observation and its date to the earlier entry. The original capture stays searchable. You can close Quick Note without answering the suggestion.
 
+### Park work for later
+
+Choose **Park documents…**, select the tabs to close, and give the group a name. Use **Next step** for a reminder such as “Check the totals in the last table.” Markveil saves the group, including pending file edits and review comments, before closing the selected tabs.
+
+Choose **Resume work…** from the welcome screen or the Studio menu. Select the group to reopen its documents at the saved cursor and see your next step. Other open tabs stay available. If a file has disappeared, Markveil keeps recoverable edits and review comments in a draft.
+
 ### Agentic environment discovery & classification
 Markveil discovers and classifies coding-agent files offline across both global user directories (`~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.cursor`, `~/.config/opencode`, `~/.grok`, plus standalone `~/.config/CLAUDE.md`, `~/.config/GEMINI.md`, and `~/.antigravity/GEMINI.md`) and project-local roots (repository-level `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `MEMORY.md`, and local `.claude/`, `.codex/`, `.agents/`, `.gemini/`, `.cursor/`, `.opencode/`, `skills/`, `agents/`, `rules/`, `references/`, and `prompts/` folders).
 

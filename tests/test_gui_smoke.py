@@ -2062,3 +2062,248 @@ def test_inbox_reload_reads_the_revision_present_when_confirmed(tmp_path, monkey
         assert tab.get_text() == "three"
 
     _run_app_scenario(app, verify)
+
+
+def test_save_a_parkable_copy_of_a_transient_tab(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    target = tmp_path / "kept.md"
+
+    def verify(app):
+        clip = app.open_text_tab(text="one\r\n\ttwo\n", clipboard_mode=True, mode="edit")
+        clip.review_session.add("One", "two", "check this")
+        assert app._park_unavailable(clip)
+        monkeypatch.setattr(Gtk.FileChooserNative, "run", lambda _: Gtk.ResponseType.ACCEPT)
+        monkeypatch.setattr(Gtk.FileChooserNative, "get_filename", lambda _: str(target))
+        copy = app._save_park_copy(clip, app.window)
+        assert copy.current_file == str(target) and not app._park_unavailable(copy)
+        assert target.read_bytes() == clip.get_text().encode() == copy.get_text().encode()
+        assert copy.review_session.list()[0].feedback == "check this"
+        assert copy.member_id != clip.member_id
+        assert clip.current_file is None and clip.clipboard_mode
+        assert app._save_park_copy(clip, app.window) is None
+
+    _run_app_scenario(MarkdownViewerApp(), verify)
+
+
+def test_park_exit_and_resume_mixed_documents(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    path = tmp_path / "Review.md"
+    path.write_text("# On disk\n", encoding="utf-8")
+    parked = []
+    identities = []
+    step = "Check the second observation."
+
+    def park(app):
+        unrelated = app.open_text_tab(text="leave open", display_name="Other", mode="edit")
+        file = app.open_file(str(path), mode="split", watch=True)
+        file.source_buffer.set_text("# Working\n\nreview me\n")
+        file.review_session.add("Working", "review me", "still unexported", 3)
+        note = app.note_store.create(str(uuid4()), "Inbox body")
+        managed = app.open_note(note.id)
+        managed.source_buffer.set_text("saved when parked")
+        draft = app.open_text_tab(text="first\nこんにちは\n", mode="edit")
+        draft.restore_cursor(2, 3)
+        identities.extend([file.member_id, managed.member_id, draft.member_id])
+        group = app.park_documents([draft, managed, file], "Research", step)
+        assert group and app.get_all_tabs() == [unrelated]
+        assert app.note_store.get(note.id).body == "saved when parked"
+        parked.append(group.id)
+        assert not app._on_window_delete(app.window, None)
+
+    _run_app_scenario(MarkdownViewerApp(), park)
+    assert path.read_text(encoding="utf-8") == "# On disk\n"
+
+    def resume(app):
+        unrelated, = app.get_all_tabs()
+        assert unrelated.get_text() == "leave open"
+        assert app.resume_work(parked[0])
+        assert app.get_all_tabs()[0] is unrelated
+        file, managed, draft = app.get_all_tabs()[1:]
+        assert [t.member_id for t in (file, managed, draft)] == identities
+        assert file.current_file == str(path) and file.watch_enabled
+        assert file.view_mode == "split" and file.dirty
+        assert file.get_text() == "# Working\n\nreview me\n"
+        assert file.review_session.list()[0].feedback == "still unexported"
+        assert managed.note_binding and managed.get_text() == "saved when parked"
+        assert draft.get_text() == "first\nこんにちは\n" and app.get_active_tab() is draft
+        assert (draft.snapshot().cursor_line, draft.snapshot().cursor_column) == (2, 3)
+        assert step in draft._next_step_label.get_text()
+        app.notebook.set_current_page(0)
+        assert app.resume_work(parked[0])
+        assert app.get_active_tab() is draft and len(app.get_all_tabs()) == 4
+        assert not app._on_window_delete(app.window, None)
+        assert app.parked_work.list_groups() == []
+    _run_app_scenario(MarkdownViewerApp(), resume)
+
+
+def test_parking_commit_failure_and_changed_comment(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    def verify(app):
+        first = app.open_text_tab(text="first")
+        second = app.open_text_tab(text="second")
+        comment = first.review_session.add("Heading", "q", "before commit")
+        original = app.parked_work.park
+
+        def fail(*args):
+            raise OSError("no space")
+        monkeypatch.setattr(app.parked_work, "park", fail)
+        assert app.park_documents([first, second], "Pair") is None
+        assert app.get_all_tabs() == [first, second]
+        assert app.parked_work.list_groups() == []
+
+        def commit_then_edit(*args):
+            group = original(*args)
+            first.review_session.update(comment.id, feedback="during commit")
+            return group
+        monkeypatch.setattr(app.parked_work, "park", commit_then_edit)
+        group = app.park_documents([first, second], "Pair")
+        assert app.get_all_tabs() == [first]
+        assert first.review_session.list()[0].feedback == "during commit"
+        assert app.resume_work(group.id)
+        assert len(app.get_all_tabs()) == 3
+        assert app.get_all_tabs()[1].review_session.list()[0].feedback == "before commit"
+    _run_app_scenario(MarkdownViewerApp(), verify)
+
+
+def test_resume_preserves_diverging_and_missing_file_versions(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    changed, conflict, missing, missing_dirty = [tmp_path / name for name in (
+        "changed.md", "conflict.md", "missing.md", "missing-dirty.md",
+    )]
+    for path in (changed, conflict, missing, missing_dirty):
+        path.write_text("original", encoding="utf-8")
+
+    def verify(app):
+        parked_edit = app.open_file(str(changed), mode="edit")
+        parked_edit.source_buffer.set_text("parked edit")
+        changed_on_disk = app.open_file(str(conflict), mode="edit")
+        changed_on_disk.source_buffer.set_text("parked conflict")
+        clean = app.open_file(str(missing))
+        edits = app.open_file(str(missing_dirty), mode="split", watch=True)
+        edits.source_buffer.set_text("recovered text")
+        edits.review_session.add("Missing", "recovered", "keep this review")
+        group = app.park_documents([parked_edit, changed_on_disk, clean, edits], "Files")
+        conflict.write_text("external edit", encoding="utf-8")
+        missing.unlink()
+        missing_dirty.unlink()
+        live = app.open_file(str(changed), mode="edit")
+        live.source_buffer.set_text("live edit")
+
+        assert app.resume_work(group.id)
+        _, recovered, restored_conflict, unavailable, recovered_missing = app.get_all_tabs()
+        assert live.current_file == str(changed) and live.get_text() == "live edit"
+        assert recovered.current_file is None and recovered.get_text() == "parked edit"
+        assert recovered.dirty and str(changed) in recovered.recovery_notice
+        assert restored_conflict.current_file == str(conflict)
+        assert restored_conflict.get_text() == "parked conflict" and restored_conflict.dirty
+        assert restored_conflict._conflict_infobar.get_visible()
+        assert conflict.read_text(encoding="utf-8") == "external edit"
+        assert unavailable.readonly and not unavailable.dirty
+        assert str(missing) in unavailable._notice_label.get_text()
+        assert recovered_missing.current_file is None and not recovered_missing.watch_enabled
+        assert recovered_missing.get_text() == "recovered text" and recovered_missing.dirty
+        assert recovered_missing.review_session.list()[0].feedback == "keep this review"
+        assert app.get_active_tab() is recovered_missing
+
+    _run_app_scenario(MarkdownViewerApp(), verify)
+
+
+def test_partial_resume_reuses_member_and_keeps_claim_until_session_commit(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.parked_work import ParkedWork
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    parked = []
+
+    def partial(app):
+        first = app.open_text_tab(text="first")
+        second = app.open_text_tab(text="second")
+        group = app.park_documents([first, second], "Pair")
+        parked.append(group.id)
+        create = app._create_document_tab
+
+        def fail_second(**options):
+            if options["restored"].text == "second":
+                raise OSError("second document unavailable")
+            return create(**options)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(app, "_create_document_tab", fail_second)
+            assert not app.resume_work(group.id)
+        first_restored, = app.get_all_tabs()
+        first_restored.source_buffer.set_text("edited after partial resume")
+        assert not app._on_window_delete(app.window, None)
+        assert len(app.parked_work.list_groups()) == 1
+
+    def retry(app):
+        group_id, = parked
+        first, = app.get_all_tabs()
+        assert app.resume_work(group_id)
+        assert app.get_all_tabs()[0] is first
+        assert [tab.get_text() for tab in app.get_all_tabs()] == [
+            "edited after partial resume", "second",
+        ]
+        competitor = ParkedWork(app.note_store)
+        with pytest.raises(BlockingIOError):
+            competitor.claim(group_id)
+
+        def fail(_snapshot):
+            raise OSError("session unavailable")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(app._session_store, "save", fail)
+            assert app._on_window_delete(app.window, None)
+            assert [group.id for group in competitor.list_groups()] == [group_id]
+        assert not app._on_window_delete(app.window, None)
+        assert competitor.list_groups() == []
+
+    _run_app_scenario(MarkdownViewerApp(), partial)
+    _run_app_scenario(MarkdownViewerApp(), retry)
+
+
+def test_committed_park_reuses_surviving_member_after_restart(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.session import SessionSnapshot
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    parked = []
+
+    def interrupt(app):
+        first = app.open_text_tab(text="survives in previous session")
+        second = app.open_text_tab(text="parked only")
+        app._session_store.save(SessionSnapshot([first.snapshot()], 0))
+
+        def interrupted(_tab):
+            raise InterruptedError("window stopped after commit")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(app, "_remove_tab", interrupted)
+            with pytest.raises(InterruptedError):
+                app.park_documents([first, second], "Interrupted")
+        group, = app.parked_work.list_groups()
+        parked.append(group.id)
+
+    def resume(app):
+        first, = app.get_all_tabs()
+        assert app.resume_work(parked[0])
+        assert app.get_all_tabs()[0] is first
+        assert [tab.get_text() for tab in app.get_all_tabs()] == [
+            "survives in previous session", "parked only",
+        ]
+
+    _run_app_scenario(MarkdownViewerApp(), interrupt)
+    _run_app_scenario(MarkdownViewerApp(), resume)

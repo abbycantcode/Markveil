@@ -60,12 +60,12 @@ def _private_directory(path: Path) -> None:
 
 def _schema(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version == 2:
+    if version == 3:
         return
     with db:
         db.execute("BEGIN IMMEDIATE")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version > 2:
+        if version not in (0, 1, 2, 3):
             raise OSError(f"Unsupported Inbox database version {version}")
         if version == 0:
             db.execute("""
@@ -89,7 +89,15 @@ def _schema(db: sqlite3.Connection) -> None:
                 )
             """)
             db.execute("CREATE INDEX observations_by_target ON observations(target_id)")
-            db.execute("PRAGMA user_version = 2")
+        if version < 3:
+            db.execute("""
+                CREATE TABLE parked_groups (
+                    id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, next_step TEXT NOT NULL,
+                    parked_utc TEXT NOT NULL, member_count INTEGER NOT NULL,
+                    active_index INTEGER NOT NULL, snapshot TEXT NOT NULL
+                )
+            """)
+            db.execute("PRAGMA user_version = 3")
 
 
 class NoteStore:

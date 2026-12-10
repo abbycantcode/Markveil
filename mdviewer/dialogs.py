@@ -168,6 +168,7 @@ class WelcomeView(Gtk.ScrolledWindow):
         on_open_file: Callable[[], None] | None = None,
         on_find_notes: Callable[[], None] | None = None,
         on_open_inbox: Callable[[], None] | None = None,
+        on_resume_work: Callable[[], None] | None = None,
         on_new_document: Callable[[], None] | None = None,
         on_open_clipboard: Callable[[], None] | None = None,
         on_open_clipboard_entry: Callable[[str, bool], None] | None = None,
@@ -219,6 +220,7 @@ class WelcomeView(Gtk.ScrolledWindow):
         launch_row("New document", "document-new-symbolic", "Ctrl+N", on_new_document)
         launch_row("Find Notes", "edit-find-symbolic", "Ctrl+Shift+F", on_find_notes)
         launch_row("Inbox", "mail-inbox-symbolic", "", on_open_inbox)
+        launch_row("Resume work…", "document-revert-symbolic", "", on_resume_work)
         clipboard_row = launch_row("Open clipboard", "edit-paste-symbolic", "Ctrl+Shift+V", on_open_clipboard)
         self._clip_history_btn = clipboard_history_button(
             "Recent clipboard captures", on_open_clipboard_entry, label_limit=48
