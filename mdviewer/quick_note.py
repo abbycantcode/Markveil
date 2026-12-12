@@ -12,7 +12,7 @@ gi.require_version("Atk", "1.0")
 from gi.repository import Atk, Gdk, GLib, Gtk  # noqa: E402
 
 from mdviewer.config import load_config  # noqa: E402
-from mdviewer.gtk_styles import build_gtk_css, detect_system_dark  # noqa: E402
+from mdviewer.gtk_styles import build_gtk_css, detect_system_dark, install_note_header  # noqa: E402
 from mdviewer.note_binding import NoteBinding  # noqa: E402
 from mdviewer.notes_store import NoteConflict, NoteStore  # noqa: E402
 from mdviewer.themes import resolve_theme_id  # noqa: E402
@@ -30,10 +30,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         screen = self.get_screen()
         Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
         self.connect("destroy", lambda _window: Gtk.StyleContext.remove_provider_for_screen(screen, css))
-        header = Gtk.HeaderBar(title=self.get_title(), has_subtitle=False,
-                               show_close_button=True, decoration_layout=":close")
-        header.get_style_context().add_class("main-headerbar")
-        self.set_titlebar(header)
+        install_note_header(self)
         self.set_default_size(460, 240)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.binding = NoteBinding(store, on_status=self._status_changed, preserve_cleared=True)

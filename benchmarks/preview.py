@@ -120,6 +120,13 @@ def benchmark(directory: Path, *, readme: bool = False, typing: bool = False) ->
             selector = "#why-markveil + p"
         else:
             line, selector = 2, ".markdown-container > p"
+
+        def wait_for_prefix(expected):
+            wait_until(lambda: (evaluate(
+                f"document.querySelector('{selector}')?.textContent",
+                loading_ok=True,
+            ) or "").startswith(expected))
+
         samples = []
         for i in range(7):
             # Type into an existing formatted paragraph near the top, away from EOF.
@@ -127,10 +134,7 @@ def benchmark(directory: Path, *, readme: bool = False, typing: bool = False) ->
             pos = tab.source_buffer.get_iter_at_line(line)
             start = perf_counter()
             tab.source_buffer.insert(pos, marker)
-            wait_until(lambda: (evaluate(
-                f"document.querySelector('{selector}')?.textContent",
-                loading_ok=True,
-            ) or "").startswith(marker))
+            wait_for_prefix(marker)
             samples.append((perf_counter() - start) * 1000)
         print(f"Split edit to updated paragraph: {median(samples):.2f} ms")
 
@@ -147,10 +151,7 @@ def benchmark(directory: Path, *, readme: bool = False, typing: bool = False) ->
                 prefix += char
                 start = perf_counter()
                 tab.source_buffer.insert_at_cursor(char)
-                wait_until(lambda: (evaluate(
-                    f"document.querySelector('{selector}')?.textContent",
-                    loading_ok=True,
-                ) or "").startswith(prefix + marker))
+                wait_for_prefix(prefix + marker)
                 times.append((perf_counter() - start) * 1000)
             print(f"Split typing, median: {median(times):.2f} ms")
             print(f"Split typing, p90: {sorted(times)[(9 * len(times) - 1) // 10]:.2f} ms")

@@ -24,6 +24,7 @@ def get_client_js(
     initial_section: str | None = None,
     follow_changed: bool = False,
     theme_id: str = "paper",
+    custom_layout: bool = False,
 ) -> str:
     """Return the inline client-side JS bundle configured for the active view."""
     resolved_theme = resolve_theme_id(theme_id)
@@ -37,6 +38,7 @@ def get_client_js(
             "initialScrollRatio": clamped_ratio,
             "initialSection": initial_section or "",
             "followChanged": bool(follow_changed),
+            "customLayout": custom_layout,
             "themeId": resolved_theme,
             "isDark": dark_flag,
             "mermaidThemeVariables": mermaid_vars,
@@ -524,7 +526,7 @@ def get_client_js(
         var headings = getDocumentHeadings();
         // Only plain document flow guarantees vertical order. Headings inside
         // tables or collapsed details still need the original DOM-order scan.
-        if (topLevelHeadings && headings.length > 16) {{
+        if (!CONFIG.customLayout && topLevelHeadings && headings.length > 16) {{
             var lo = 0, hi = headings.length;
             while (lo < hi) {{
                 var mid = Math.floor((lo + hi) / 2);

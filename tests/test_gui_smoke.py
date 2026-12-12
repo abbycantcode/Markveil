@@ -674,6 +674,14 @@ def test_launcher_resizes_and_reopens_recent_files(tmp_path, monkeypatch):
         a.window.resize(980, 650)
         _pump_events()
         assert all(hint.get_mapped() for hint in launcher._shortcut_hints)
+        # A transient size below the persistence threshold must still update
+        # the layout in both directions.
+        a.window.resize(380, 580)
+        _pump_events()
+        assert not any(hint.get_visible() for hint in launcher._shortcut_hints)
+        a.window.resize(980, 650)
+        _pump_events()
+        assert all(hint.get_mapped() for hint in launcher._shortcut_hints)
         path = tmp_path / "station.md"
         path.write_text("# Station\n")
         tab = a.open_file(str(path))
@@ -686,7 +694,8 @@ def test_launcher_resizes_and_reopens_recent_files(tmp_path, monkeypatch):
     _run_app_scenario(app, verify)
 
 
-def test_preview_scroll_only_updates_outline(tmp_path, monkeypatch):
+@pytest.mark.parametrize("custom_css", ["", "#stop-50 { display: none }"])
+def test_preview_scroll_only_updates_outline(tmp_path, monkeypatch, custom_css):
     from mdviewer.app import MarkdownViewerApp
     from mdviewer.cli import LaunchOptions
 
@@ -698,6 +707,7 @@ def test_preview_scroll_only_updates_outline(tmp_path, monkeypatch):
         + "## Bridge\n\n" + "More.\n\n" * 50
     )
     app = MarkdownViewerApp(LaunchOptions(files=[str(source)]))
+    app.custom_css = custom_css
 
     def verify(a):
         tab = a.get_active_tab()
@@ -791,6 +801,14 @@ def test_application_menu_recent_files_and_disabled_actions(
         path.write_text(f"# {path.parent.name}", encoding="utf-8")
     app = MarkdownViewerApp()
     app.config.recent_files = [str(path) for path in files]
+    actions = {
+        "notes": ("Find Notes", "action_find_notes"),
+        "clipboard": ("Clipboard history", "action_clipboard_history"),
+        "workspace": ("Resume work…", "action_resume_work"),
+    }
+    calls = []
+    for _, method in actions.values():
+        monkeypatch.setattr(app, method, lambda name=method: calls.append(name))
 
     def find_submenu(widget: Gtk.Widget, name: str) -> Gtk.ModelButton | None:
         if isinstance(widget, Gtk.ModelButton) and widget.get_property("menu-name") == name:
@@ -820,6 +838,20 @@ def test_application_menu_recent_files_and_disabled_actions(
             assert layout.get_pixel_size()[0] <= title.get_allocated_width()
 
         assert_title_fits(a._menu_copy_path)
+
+        for page, (title, method) in actions.items():
+            find_submenu(menu, page).clicked()
+            _pump_events(0.2)
+            assert menu.get_property("visible-submenu") == page
+            pane = next(c for c in menu.get_children() if menu.child_get_property(c, "submenu") == page)
+            buttons = pane.get_child().get_child().get_children()
+            action = next(b for b in buttons if b.get_accessible().get_name() == title)
+            assert_title_fits(action)
+            action.clicked()
+            assert calls.pop() == method
+            assert not menu.get_visible()
+            a._menu_btn.set_active(True)
+            _pump_events(0.2)
 
         review = find_submenu(menu, "review")
         assert review is not None

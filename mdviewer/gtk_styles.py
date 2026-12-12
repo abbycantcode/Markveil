@@ -5,6 +5,16 @@ from __future__ import annotations
 from mdviewer.themes import THEMES, resolve_theme_id
 
 
+def install_note_header(window):
+    from gi.repository import Gtk
+
+    header = Gtk.HeaderBar(title=window.get_title(), has_subtitle=False,
+                           show_close_button=True, decoration_layout=":close")
+    header.get_style_context().add_class("main-headerbar")
+    window.set_titlebar(header)
+    return header
+
+
 def detect_system_dark() -> bool:
     """Detect dark desktop preference via GNOME color-scheme, GTK settings, or theme luminance."""
     from gi.repository import Gio, Gtk

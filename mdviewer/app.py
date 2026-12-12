@@ -340,7 +340,7 @@ class MarkdownViewerApp(Gtk.Application):
             self.welcome_view.show_all()
         else:
             self.welcome_view.set_recent_files(self.config.recent_files)
-        self.welcome_view.set_compact(self.config.window_width < _NARROW_WIDTH)
+        self.welcome_view.set_compact(self._narrow_window)
         self._content_stack.set_visible_child_name("welcome")
 
     def _build_headerbar(self, win: Gtk.ApplicationWindow) -> None:
@@ -379,6 +379,7 @@ class MarkdownViewerApp(Gtk.Application):
 
         self._mode_selector = _ViewModeSelector(self._on_mode_changed)
         self._compact_header = self.config.window_width < 860
+        self._narrow_window = self.config.window_width < _NARROW_WIDTH
         self._mode_selector.set_compact(self._compact_header)
         hb.set_custom_title(self._mode_selector)
 
@@ -1439,7 +1440,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._open_btn.set_visible(has_tab)
         self._search_btn.set_visible(has_tab)
         self._sidebar_btn.set_visible(has_tab and not self.quick_mode)
-        self._location.set_visible(not show_sidebar or self.config.window_width >= _NARROW_WIDTH)
+        self._location.set_visible(not show_sidebar or not self._narrow_window)
         self._save_btn.set_visible(editing_controls)
         self._mode_selector.set_visible(editing_controls and not tab.diff_active)
         self._watch_btn.set_visible(has_tab and not self.quick_mode and bool(tab.current_file))
@@ -2297,10 +2298,13 @@ class MarkdownViewerApp(Gtk.Application):
             self._compact_header = compact
             self._mode_selector.set_compact(compact)
             self._watch_label.set_visible(not compact)
-        if (w < _NARROW_WIDTH) != (self.config.window_width < _NARROW_WIDTH):
-            self._location.set_visible(not self.sidebar.get_visible() or w >= _NARROW_WIDTH)
+        # Live layout must also track sizes too small to persist below.
+        narrow = w < _NARROW_WIDTH
+        if narrow != self._narrow_window:
+            self._narrow_window = narrow
+            self._location.set_visible(not self.sidebar.get_visible() or not narrow)
             if self.welcome_view is not None:
-                self.welcome_view.set_compact(w < _NARROW_WIDTH)
+                self.welcome_view.set_compact(narrow)
         if (
             w >= 400
             and h >= 300

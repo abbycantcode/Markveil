@@ -9,6 +9,7 @@ import threading
 
 import gi
 
+from mdviewer.gtk_styles import install_note_header
 from mdviewer.notes_search import FILE_LIMIT, Source, find_matches, match_source, reload_file, scan_folders
 from mdviewer.notes_store import note_title
 
@@ -70,10 +71,7 @@ class NotesPicker(Gtk.Window):
         self.get_style_context().add_class("markveil-window")
         self.set_default_size(780, 480)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
-        header = Gtk.HeaderBar(title=self.get_title(), has_subtitle=False,
-                               show_close_button=True, decoration_layout=":close")
-        header.get_style_context().add_class("main-headerbar")
-        self.set_titlebar(header)
+        header = install_note_header(self)
         refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU)
         refresh.set_tooltip_text("Refresh notes")
         refresh.get_accessible().set_name("Refresh notes")
@@ -408,7 +406,7 @@ class NotesPicker(Gtk.Window):
             if source.updated > 0:
                 date = datetime.fromtimestamp(source.updated).strftime("%Y-%m-%d")
             else:
-                date = "Unsaved" if source.dirty or source.key[0] == "draft" else "Open"
+                date = "Unsaved" if source.is_unsaved else "Open"
             self.model.append([match, source.title, match.excerpt, source.label, date])
         if len(self.model) and self.tree.get_selection().count_selected_rows() == 0:
             self.tree.get_selection().select_path(0)

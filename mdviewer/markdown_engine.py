@@ -1956,6 +1956,7 @@ def render_document(
     doc_css = get_document_css(resolved_theme)
     client_js = get_client_js(
         theme_id=resolved_theme,
+        custom_layout=bool(custom_css),
         vim_enabled=vim_enabled,
         initial_scroll_ratio=initial_scroll_ratio,
         initial_section=initial_section,
