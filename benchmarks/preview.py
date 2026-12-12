@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
 
 
-def benchmark(directory: Path, *, readme: bool = False) -> None:
+def benchmark(directory: Path, *, readme: bool = False, typing: bool = False) -> None:
     from mdviewer.app import MarkdownViewerApp
     from mdviewer.cli import LaunchOptions
     from mdviewer.tab import GLib, WebKit2
@@ -133,6 +133,27 @@ def benchmark(directory: Path, *, readme: bool = False) -> None:
             ) or "").startswith(marker))
             samples.append((perf_counter() - start) * 1000)
         print(f"Split edit to updated paragraph: {median(samples):.2f} ms")
+
+        if typing:
+            # Measure individual keystrokes after the split panes have settled,
+            # separately from the original burst and initial syntax highlighting.
+            tab.source_buffer.place_cursor(tab.source_buffer.get_iter_at_line(line))
+            tab.source_view.grab_focus()
+            prefix = ""
+            times = []
+            for char in "Check the first paragraph and verify every change.":
+                ready_at = perf_counter() + 0.045
+                wait_until(lambda: perf_counter() >= ready_at)
+                prefix += char
+                start = perf_counter()
+                tab.source_buffer.insert_at_cursor(char)
+                wait_until(lambda: (evaluate(
+                    f"document.querySelector('{selector}')?.textContent",
+                    loading_ok=True,
+                ) or "").startswith(prefix + marker))
+                times.append((perf_counter() - start) * 1000)
+            print(f"Split typing, median: {median(times):.2f} ms")
+            print(f"Split typing, p90: {sorted(times)[(9 * len(times) - 1) // 10]:.2f} ms")
     finally:
         for opened in app.get_all_tabs():
             opened.cleanup()
@@ -143,9 +164,10 @@ def benchmark(directory: Path, *, readme: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--readme", action="store_true", help="Use Markveil’s README as a rich Markdown workload")
+    parser.add_argument("--typing", action="store_true", help="Also measure paced single-character split edits")
     args = parser.parse_args()
     with TemporaryDirectory() as scratch:
         directory = Path(scratch)
         for key in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
             os.environ[key] = str(directory / key.lower())
-        benchmark(directory, readme=args.readme)
+        benchmark(directory, readme=args.readme, typing=args.typing)

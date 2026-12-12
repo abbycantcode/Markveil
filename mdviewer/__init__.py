@@ -2,7 +2,7 @@
 
 __app_name__ = "Markveil"
 __cli_name__ = "markveil"
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 APP_ID = "dev.abby.markveil"
 
 __all__ = ["__app_name__", "__cli_name__", "__version__"]

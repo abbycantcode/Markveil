@@ -1,6 +1,6 @@
 # Maintainer: Abhinav Jha <98319206+abbycantcode@users.noreply.github.com>
 pkgname=markveil
-pkgver=2.2.0
+pkgver=2.2.1
 pkgrel=1
 pkgdesc="Native GTK3 + WebKit2 Markdown studio for Linux and local coding-agent workflows"
 arch=('any')

@@ -61,6 +61,48 @@ def test_reference_definitions_require_document_context():
     assert ParagraphPreview.from_render(source, complete) is None
 
 
+@pytest.mark.parametrize("hard_breaks", [False, True])
+def test_typing_reuses_headings_until_paragraph_lines_or_gaps_move_them(hard_breaks):
+    def render(source):
+        return render_document(source, theme="folio", hard_breaks=hard_breaks,
+                               literal_domain_wildcards=hard_breaks)
+
+    original = "# Notes\n\nFirst.\n\n## More\n\nLast."
+    previous = render(original)
+    preview = ParagraphPreview.from_render(original, previous)
+    assert preview is not None
+    for index, source in enumerate((
+        original.replace("First.", "First **résumé** and `code`."),
+        original.replace("First.", "See [guide](./guide.md)."),
+        original.replace("First.", "Two lines.\nAnother *.example.org"),
+        original.replace("First.", "Separated.\n"),
+        "\n" + original,
+        original,
+    )):
+        edit = preview.update(source, previous, theme="folio", hard_breaks=hard_breaks)
+        assert edit is not None
+        if index < 2:
+            assert edit.result.headings is previous.headings
+        expected = render(source)
+        assert edit.result.headings == expected.headings
+        assert edit.result.body_markup == expected.body_markup
+        previous = edit.result
+
+
+def test_local_edits_skip_building_a_second_page(monkeypatch):
+    from mdviewer import markdown_engine
+
+    source = "# Notes\n\nInitial."
+    result = render_document(source)
+    preview = ParagraphPreview.from_render(source, result)
+    assert preview is not None
+    monkeypatch.setattr(markdown_engine, "get_client_js", lambda **_: pytest.fail("rebuilt page script"))
+    edit = preview.update(source + " New **text**.", result, theme="folio", hard_breaks=False)
+    assert edit is not None
+    assert edit.fragments == ["<p>Initial. New <strong>text</strong>.</p>"]
+    assert preview.update(source + " katex", edit.result, theme="folio", hard_breaks=False) is None
+
+
 @pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
 def test_unicode_line_separator_requires_full_heading_scan(separator):
     source = "# Guide\n\nAlpha"

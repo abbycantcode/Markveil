@@ -40,7 +40,7 @@ See the [desktop verification matrix](docs/clipboard-history-verification.md) fo
 ### Capture and find notes
 
 1. Run `mdv --quick-note` from another app’s launcher, or choose **Quick Note** from Markveil’s desktop actions. Type a thought. Enter starts a new line. **Ctrl+Enter** or **Esc** saves the note to the Inbox and closes the window. The first nonblank line supplies the title.
-2. Open Studio, press **Ctrl+Shift+F** for **Find Notes**, and choose **Add folder…**. Select a directory containing existing Markdown or plain-text notes. Markveil searches its `.md` and `.txt` files in place. Removing the folder from search leaves the files on disk.
+2. In Studio, choose **Notes → Find Notes** (**Ctrl+Shift+F**), then **Add folder…**. Select a directory containing existing Markdown or plain-text notes. Markveil searches its `.md` and `.txt` files in place. Removing the folder from search leaves the files on disk.
 3. Type a phrase from the middle of a note and press **Enter** on the result to open the matching passage. **Inbox** and **Selected folders** work across launches. **This window** includes ordinary drafts open in the current Studio window. If a file in a selected folder is open here, search uses the text in its tab, including unsaved edits. **Ctrl+F** searches the current document.
 
 For capture from a desktop shortcut, open GNOME **Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts**, add the command `mdv --quick-note`, and choose an available key combination. On other desktops, use the keyboard settings for a custom command. If the desktop cannot find `mdv`, enter its full path from `command -v mdv`.
@@ -75,13 +75,13 @@ Compare this with the east plot after the next rainfall.
 
 ### Park work for later
 
-Choose **Park documents…**, select the tabs to close, and give the group a name. Use **Next step** for a reminder such as “Check the totals in the last table.” Markveil saves the group, including pending file edits and review comments, before closing the selected tabs.
+In the Studio menu, choose **Workspace → Park documents…**, select the tabs to close, and give the group a name. Use **Next step** for a reminder such as “Check the totals in the last table.” Markveil saves the group, including pending file edits and review comments, before closing the selected tabs.
 
-Choose **Resume work…** from the welcome screen or the Studio menu. Select the group to reopen its documents at the saved cursor and see your next step. Other open tabs stay available. If a file has disappeared, Markveil keeps recoverable edits and review comments in a draft.
+Choose **Resume work…** on the welcome screen or **Workspace → Resume work…** in the Studio menu. Select the group to reopen its documents at the saved cursor and see your next step. Other open tabs stay available. If a file has disappeared, Markveil keeps recoverable edits and review comments in a draft.
 
 ### Import unsaved Sublime Text buffers
 
-In Studio, choose **Import Sublime workspace…** and open a named project's `.sublime-workspace` file. Preview the buffer names, snippets and sizes, select the drafts or unsaved file edits you want to keep, then choose **Import selected**. Each selected version becomes an Inbox note with its exact text. Opening it shows its Sublime source. A **File reference** has only a path and size in the workspace. Use **Add folder to Find Notes…** to search its original folder in place.
+In the Studio menu, choose **Workspace → Import Sublime workspace…** and open a named project's `.sublime-workspace` file. Preview the buffer names, snippets and sizes, select the drafts or unsaved file edits you want to keep, then choose **Import selected**. Each selected version becomes an Inbox note with its exact text. Opening it shows its Sublime source. A **File reference** has only a path and size in the workspace. Use **Add folder to Find Notes…** to search its original folder in place.
 
 Markveil supports the text-buffer workspace format verified with Sublime Text build **4215**, up to **16 MiB** and **2,048 buffers**. This format stores unsaved text in `buffers[].contents` and maps open text sheets to buffers by index. A `.sublime-project` file contains the project definition. For another workspace format, open the buffers in Sublime, save the ones you need as `.txt` or `.md`, and add their folder in **Find Notes**.
 
