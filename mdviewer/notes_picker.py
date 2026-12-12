@@ -9,6 +9,7 @@ import threading
 
 import gi
 
+from mdviewer.gtk_styles import install_note_header
 from mdviewer.notes_search import FILE_LIMIT, Source, find_matches, match_source, reload_file, scan_folders
 from mdviewer.notes_store import note_title
 
@@ -67,8 +68,15 @@ class NotesPicker(Gtk.Window):
                          transient_for=app.window, modal=True, destroy_with_parent=True)
         self.app = app
         self.inbox_only = inbox_only
-        self.set_default_size(760, 460)
+        self.get_style_context().add_class("markveil-window")
+        self.set_default_size(780, 480)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+        header = install_note_header(self)
+        refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU)
+        refresh.set_tooltip_text("Refresh notes")
+        refresh.get_accessible().set_name("Refresh notes")
+        refresh.connect("clicked", lambda *_: self.refresh())
+        header.pack_start(refresh)
 
         # The folder scan and query workers are independent, so typing can
         # search live drafts and the Inbox while the disk scan is in flight.
@@ -85,14 +93,14 @@ class NotesPicker(Gtk.Window):
         self._error = ""
         self._closed = False
 
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=12)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, border_width=16)
         self.add(content)
         self.search = Gtk.SearchEntry()
         self.search.set_placeholder_text("Find a title or passage")
         self.search.get_accessible().set_name("Find notes")
         content.pack_start(self.search, False, False, 0)
 
-        controls = Gtk.Box(spacing=8)
+        controls = Gtk.Box(spacing=14)
         content.pack_start(controls, False, False, 0)
         self.scopes = {}
         for label in (("Inbox",) if inbox_only else ("Inbox", "This window", "Selected folders")):
@@ -101,11 +109,8 @@ class NotesPicker(Gtk.Window):
             controls.pack_start(toggle, False, False, 0)
             self.scopes[label] = toggle
             toggle.connect("toggled", self._search_changed)
-        refresh = Gtk.Button.new_with_label("Refresh")
-        refresh.connect("clicked", lambda *_: self.refresh())
-        controls.pack_end(refresh, False, False, 0)
-
-        self._project_controls(content)
+        actions = Gtk.Box(spacing=8)
+        self._project_controls(controls, actions)
 
         self.model = Gtk.ListStore(object, str, str, str, str)
         self.tree = Gtk.TreeView(model=self.model)
@@ -113,7 +118,7 @@ class NotesPicker(Gtk.Window):
         self.tree.get_accessible().set_name("Matching notes")
         for i, (label, width) in enumerate((("Title", 145), ("Passage", 245),
                                            ("Source", 110), ("Date", 100)), 1):
-            cell = Gtk.CellRendererText()
+            cell = Gtk.CellRendererText(xpad=9, ypad=7)
             cell.set_property("ellipsize", Pango.EllipsizeMode.END)
             column = Gtk.TreeViewColumn(label, cell, text=i)
             column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
@@ -122,13 +127,17 @@ class NotesPicker(Gtk.Window):
             column.set_expand(label == "Passage")
             self.tree.append_column(column)
         scroll = Gtk.ScrolledWindow()
+        scroll.get_style_context().add_class("results-frame")
         scroll.add(self.tree)
         content.pack_start(scroll, True, True, 0)
 
         self.status = Gtk.Label(xalign=0)
+        self.status.get_style_context().add_class("muted-label")
         self.status.set_line_wrap(True)
-        content.pack_start(self.status, False, False, 0)
+        actions.pack_start(self.status, True, True, 0)
+        content.pack_start(actions, False, False, 0)
         if not inbox_only:
+            content.pack_start(Gtk.Separator(), False, False, 0)
             self._folder_controls(content)
         self.search.connect("changed", self._search_changed)
         self.search.connect("activate", lambda *_: self._activate())
@@ -140,8 +149,7 @@ class NotesPicker(Gtk.Window):
         self.connect("destroy", self._on_destroy)
         self.connect("show", self._shown)
 
-    def _project_controls(self, content):
-        controls = Gtk.Box(spacing=6)
+    def _project_controls(self, controls, actions):
         self.project_filter = Gtk.ComboBoxText()
         self.project_filter.get_accessible().set_name("Project filter")
         self.project_filter.append("all", "All projects")
@@ -153,13 +161,15 @@ class NotesPicker(Gtk.Window):
         self.move_project = Gtk.Button.new_with_label("Move to project…")
         self.move_project.set_sensitive(False)
         self.move_project.connect("clicked", self._move_dialog)
-        for widget in (self.project_filter, self.new_project, self.move_project):
-            controls.add(widget)
-        content.pack_start(controls, False, False, 0)
+        controls.pack_end(self.project_filter, False, False, 0)
+        actions.pack_end(self.move_project, False, False, 0)
+        actions.pack_end(self.new_project, False, False, 0)
 
     def _project_dialog(self, title, accept, control):
         dialog = Gtk.Dialog(title=title, transient_for=self, modal=True, destroy_with_parent=True)
+        dialog.get_style_context().add_class("markveil-window")
         dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.OK)
+        dialog.get_widget_for_response(Gtk.ResponseType.OK).get_style_context().add_class("suggested-action")
         dialog.set_default_response(Gtk.ResponseType.OK)
         area = dialog.get_content_area()
         area.set_border_width(12)
@@ -254,21 +264,26 @@ class NotesPicker(Gtk.Window):
             self.project_filter.handler_unblock(self._filter_handler)
 
     def _folder_controls(self, content):
-        controls = Gtk.Box(spacing=6)
+        controls = Gtk.Box(spacing=8)
+        self.folder_hint = Gtk.Label(label="Add a folder to search local Markdown and text files.",
+                                     xalign=0, wrap=True)
+        self.folder_hint.get_style_context().add_class("muted-label")
+        controls.pack_start(self.folder_hint, True, True, 0)
         self.roots = Gtk.ComboBoxText()
         self.roots.get_accessible().set_name("Selected folder path")
+        self.roots.set_no_show_all(True)
         controls.pack_start(self.roots, True, True, 0)
         add = Gtk.Button.new_with_label("Add folder…")
         add.connect("clicked", self._choose_folder)
         controls.add(add)
         self.remove = Gtk.Button.new_with_label("Remove folder")
+        self.remove.set_no_show_all(True)
+        self.remove.set_tooltip_text("Stop searching this folder. Its files stay in place.")
         self.remove.set_sensitive(False)
         self.remove.connect("clicked", lambda *_: self._change_root(
             self.app.note_store.remove_root, self.roots.get_active_text()))
         controls.add(self.remove)
         content.pack_start(controls, False, False, 0)
-        content.pack_start(Gtk.Label(label="Removing a folder stops searching it. Its files stay in place.",
-                                     xalign=0), False, False, 0)
 
     def _choose_folder(self, _button):
         chooser = Gtk.FileChooserDialog(title="Add folder to Find Notes", transient_for=self,
@@ -335,6 +350,9 @@ class NotesPicker(Gtk.Window):
             for root in roots:
                 self.roots.append_text(str(root))
             self.roots.set_active(roots.index(selected) if selected in roots else 0)
+            self.folder_hint.set_visible(not roots)
+            self.roots.set_visible(bool(roots))
+            self.remove.set_visible(bool(roots))
             self.remove.set_sensitive(bool(roots))
         self._search_changed()
         return False
@@ -385,7 +403,10 @@ class NotesPicker(Gtk.Window):
             if match is None:
                 break
             source = match.source
-            date = datetime.fromtimestamp(source.updated).strftime("%Y-%m-%d") if source.updated > 0 else "Open draft"
+            if source.updated > 0:
+                date = datetime.fromtimestamp(source.updated).strftime("%Y-%m-%d")
+            else:
+                date = "Unsaved" if source.is_unsaved else "Open"
             self.model.append([match, source.title, match.excerpt, source.label, date])
         if len(self.model) and self.tree.get_selection().count_selected_rows() == 0:
             self.tree.get_selection().select_path(0)
@@ -393,8 +414,10 @@ class NotesPicker(Gtk.Window):
             self.status.set_text(self._error)
         else:
             summary = f"{count} {'result' if count == 1 else 'results'}"
-            if not self.inbox_only:
-                summary += f" · {self._skipped} skipped · {FILE_LIMIT // (1024 ** 2)} MiB file limit"
+            if self._skipped:
+                summary += f" · {self._skipped} skipped"
+            if not self.inbox_only and self.roots.get_active() >= 0:
+                summary += f" · {FILE_LIMIT // (1024 ** 2)} MiB file limit"
             self.status.set_text(summary + (" · Searching…" if self._scanning else ""))
         return len(self.model) < count
 

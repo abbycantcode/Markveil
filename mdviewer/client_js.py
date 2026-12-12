@@ -24,6 +24,7 @@ def get_client_js(
     initial_section: str | None = None,
     follow_changed: bool = False,
     theme_id: str = "paper",
+    custom_layout: bool = False,
 ) -> str:
     """Return the inline client-side JS bundle configured for the active view."""
     resolved_theme = resolve_theme_id(theme_id)
@@ -37,6 +38,7 @@ def get_client_js(
             "initialScrollRatio": clamped_ratio,
             "initialSection": initial_section or "",
             "followChanged": bool(follow_changed),
+            "customLayout": custom_layout,
             "themeId": resolved_theme,
             "isDark": dark_flag,
             "mermaidThemeVariables": mermaid_vars,
@@ -51,6 +53,7 @@ def get_client_js(
     var userScrolled = false;
     var restoredInitialView = false;
     var documentHeadings = null;
+    var topLevelHeadings = true;
     var previewToken = document.currentScript.nonce;
     var paragraphRevision = 0;
 
@@ -150,10 +153,12 @@ def get_client_js(
         var root = document.querySelector(".markdown-container") || document.body;
         var list = root.querySelectorAll("h1, h2, h3, h4, h5, h6");
         var out = [];
+        topLevelHeadings = true;
         list.forEach(function(el) {{
             if (el.closest(".front-matter-card, .mermaid-error, .diff-container")) {{
                 return;
             }}
+            if (el.parentElement !== root) topLevelHeadings = false;
             out.push(el);
         }});
         documentHeadings = out;
@@ -456,6 +461,19 @@ def get_client_js(
     /* ---------------------------------------------------------------------
      * 4. Heading # Anchor Copy Buttons
      * ------------------------------------------------------------------- */
+    function copyHeading(e) {{
+        e.preventDefault();
+        e.stopPropagation();
+        var btn = e.currentTarget;
+        var heading = btn.parentElement;
+        var slug = heading.id;
+        if (!postToGtk({{ type: "copy-heading", slug: slug, text: cleanHeadingText(heading) }})) {{
+            copyText("#" + slug);
+        }}
+        btn.classList.add("copied");
+        setTimeout(function() {{ btn.classList.remove("copied"); }}, 1200);
+    }}
+
     function setupHeadingAnchors() {{
         getDocumentHeadings().forEach(function(heading) {{
             if (heading.querySelector(".heading-anchor")) return;
@@ -472,22 +490,7 @@ def get_client_js(
             btn.setAttribute("aria-label", "Copy heading reference for " + text);
             btn.textContent = "#";
 
-            btn.addEventListener("click", function(e) {{
-                e.preventDefault();
-                e.stopPropagation();
-                var posted = postToGtk({{
-                    type: "copy-heading",
-                    slug: slug,
-                    text: text
-                }});
-                if (!posted) {{
-                    copyText("#" + slug);
-                }}
-                btn.classList.add("copied");
-                setTimeout(function() {{
-                    btn.classList.remove("copied");
-                }}, 1200);
-            }});
+            btn.addEventListener("click", copyHeading);
 
             heading.appendChild(btn);
         }});
@@ -521,6 +524,17 @@ def get_client_js(
      * ------------------------------------------------------------------- */
     function getActiveHeading() {{
         var headings = getDocumentHeadings();
+        // Only plain document flow guarantees vertical order. Headings inside
+        // tables or collapsed details still need the original DOM-order scan.
+        if (!CONFIG.customLayout && topLevelHeadings && headings.length > 16) {{
+            var lo = 0, hi = headings.length;
+            while (lo < hi) {{
+                var mid = Math.floor((lo + hi) / 2);
+                if (headings[mid].getBoundingClientRect().top <= 96) lo = mid + 1;
+                else hi = mid;
+            }}
+            return headings[Math.max(0, lo - 1)];
+        }}
         var active = headings[0];
         for (var i = 0; i < headings.length; i++) {{
             if (headings[i].getBoundingClientRect().top > 96) break;
@@ -1039,7 +1053,7 @@ def get_client_js(
         requestAnimationFrame(function() {{
             restoreInitialPosition();
             mermaidDone.then(function() {{
-                documentHeadings = null;
+                if (window.mermaid) documentHeadings = null;
                 requestAnimationFrame(function() {{
                     restoreInitialPosition();
                     restoredInitialView = true;

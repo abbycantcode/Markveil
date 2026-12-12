@@ -156,6 +156,8 @@ class DocumentTab(Gtk.Box):
         initial_section: str | None = None,
         restored: TabSnapshot | None = None,
         on_state_changed: Callable[[DocumentTab], None] | None = None,
+        on_split_edit: Callable[[DocumentTab], None] | None = None,
+        on_heading_changed: Callable[[DocumentTab], None] | None = None,
         on_cursor_changed: Callable[[DocumentTab], None] | None = None,
         on_open_file_request: Callable[[str, bool, str | None], None] | None = None,
         on_always_allow_remote: Callable[[], None] | None = None,
@@ -221,7 +223,7 @@ class DocumentTab(Gtk.Box):
         self._page_settings: tuple | None = None
         self._context_report: DocumentContextReport | None = None
         self._context_source: str | None = None
-        self.reading_words = 0
+        self._reading_words: int | None = None
         self.review_session: ReviewSession = ReviewSession()
         self.active_heading_slug: str = ""
         self.scroll_ratio: float = 0.0
@@ -270,6 +272,8 @@ class DocumentTab(Gtk.Box):
 
         # Callbacks
         self._on_state_changed = on_state_changed
+        self._on_split_edit = on_split_edit
+        self._on_heading_changed = on_heading_changed
         self._on_cursor_changed = on_cursor_changed
         self._on_open_file_request = on_open_file_request
         self._on_always_allow_remote = on_always_allow_remote
@@ -449,13 +453,17 @@ class DocumentTab(Gtk.Box):
         self.pack_start(self._clipboard_bar, False, False, 0)
 
     def _build_watch_bar(self) -> None:
-        self._watch_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self._watch_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._watch_bar.get_style_context().add_class("search-bar")
 
+        self._watch_icon = Gtk.Image.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU)
+        self._watch_icon.get_style_context().add_class("watch-indicator")
+        self._watch_bar.pack_start(self._watch_icon, False, False, 0)
         self._watch_info_lbl = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self._watch_bar.pack_start(self._watch_info_lbl, True, True, 0)
 
         self._watch_pause_btn = Gtk.Button(label="Pause")
+        self._watch_pause_btn.get_style_context().add_class("tool-action")
         self._watch_pause_btn.connect("clicked", self._on_watch_pause_clicked)
         self._watch_bar.pack_start(self._watch_pause_btn, False, False, 0)
 
@@ -467,6 +475,7 @@ class DocumentTab(Gtk.Box):
         self._watch_bar.pack_start(self._watch_follow_btn, False, False, 0)
 
         self._watch_diff_btn = Gtk.Button(label="Last diff")
+        self._watch_diff_btn.get_style_context().add_class("tool-action")
         self._watch_diff_btn.set_tooltip_text("Compare with the previous revision")
         self._watch_diff_btn.set_sensitive(False)
         self._watch_diff_btn.connect("clicked", lambda _b: self.show_last_revision_diff())
@@ -496,6 +505,7 @@ class DocumentTab(Gtk.Box):
         self._diff_bar.pack_start(self._diff_layout, False, False, 0)
 
         back_btn = Gtk.Button(label="Close diff")
+        back_btn.get_style_context().add_class("tool-action")
         back_btn.connect("clicked", lambda _b: self.hide_diff_overlay())
         self._diff_bar.pack_end(back_btn, False, False, 0)
 
@@ -515,6 +525,7 @@ class DocumentTab(Gtk.Box):
         # Row 1: Find
         find_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._search_entry = Gtk.Entry()
+        self._search_entry.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "edit-find-symbolic")
         self._search_entry.set_placeholder_text("Find…")
         self._search_entry.set_width_chars(8)
         self._search_entry.set_size_request(100, -1)
@@ -566,10 +577,12 @@ class DocumentTab(Gtk.Box):
         self._replace_row.pack_start(self._replace_entry, True, True, 0)
 
         rep_btn = Gtk.Button(label="Replace")
+        rep_btn.get_style_context().add_class("tool-action")
         rep_btn.connect("clicked", lambda _b: self.replace_current())
         self._replace_row.pack_start(rep_btn, False, False, 0)
 
         rep_all_btn = Gtk.Button(label="Replace All")
+        rep_all_btn.get_style_context().add_class("tool-action")
         rep_all_btn.connect("clicked", lambda _b: self.replace_all())
         self._replace_row.pack_start(rep_all_btn, False, False, 0)
 
@@ -611,10 +624,13 @@ class DocumentTab(Gtk.Box):
         self.source_view.set_tab_width(4)
         self.source_view.set_insert_spaces_instead_of_tabs(True)
         self.source_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        self.source_view.set_left_margin(14)
-        self.source_view.set_right_margin(14)
-        self.source_view.set_top_margin(12)
-        self.source_view.set_bottom_margin(12)
+        self.source_view.set_left_margin(16)
+        self.source_view.set_right_margin(16)
+        self.source_view.set_top_margin(18)
+        self.source_view.set_bottom_margin(18)
+        self.source_view.set_pixels_above_lines(1)
+        self.source_view.set_pixels_below_lines(1)
+        self.source_view.set_pixels_inside_wrap(2)
         self.source_view.set_editable(not self.readonly)
         self.source_view.set_cursor_visible(not self.readonly)
         self.source_view.connect("populate-popup", self._on_source_context_menu)
@@ -1017,10 +1033,17 @@ class DocumentTab(Gtk.Box):
 
     context_report = property(get_context_report)
 
+    @property
+    def reading_words(self) -> int:
+        # The reading-time label is only visible in Preview.
+        if self._reading_words is None:
+            self._reading_words = len((self._context_source or "").split())
+        return self._reading_words
+
     def _set_context_source(self, text: str) -> None:
         self._context_source = text
         self._context_report = None
-        self.reading_words = len(text.split())
+        self._reading_words = None
 
     def render_preview(
         self,
@@ -1127,7 +1150,10 @@ class DocumentTab(Gtk.Box):
         args = [previous.nonce, edit.result.nonce, revision, size,
                 edit.start, edit.removed, "\n".join(edit.fragments)]
         self._apply_preview_edit("editParagraphs", args)
-        self._notify_state_changed()
+        if self.view_mode == "split" and self._on_split_edit is not None:
+            self._on_split_edit(self)
+        else:
+            self._notify_state_changed()
         return True
 
     def _apply_preview_edit(self, method: str, args: list) -> None:
@@ -1309,7 +1335,11 @@ class DocumentTab(Gtk.Box):
             if self._preview_update_id:
                 GLib.source_remove(self._preview_update_id)
             if self._paragraph_preview is not None:
-                self._preview_update_id = GLib.idle_add(self._flush_paragraph_edit)
+                # Coalesce the current input burst, then dispatch the small
+                # WebKit patch before GTK lays out and paints the source view.
+                self._preview_update_id = GLib.idle_add(
+                    self._flush_paragraph_edit, priority=GLib.PRIORITY_HIGH_IDLE
+                )
             else:
                 self._preview_update_id = GLib.timeout_add(self._full_preview_delay_ms, self._flush_preview_update)
         elif self.clipboard_project and self.view_mode == "preview" and not self._preview_update_id:
@@ -1526,7 +1556,8 @@ class DocumentTab(Gtk.Box):
             slug = str(payload.get("activeSlug") or "")
             if slug != self.active_heading_slug:
                 self.active_heading_slug = slug
-                self._notify_state_changed()
+                if not self._cleaned_up and self._on_heading_changed:
+                    self._on_heading_changed(self)
 
         elif msg_type == "copy-text":
             text = str(payload.get("text") or "")
@@ -2142,6 +2173,10 @@ class DocumentTab(Gtk.Box):
 
     def _update_watch_bar(self) -> None:
         rev_num = max(1, self.revision_count)
+        self._watch_icon.set_from_icon_name(
+            "media-playback-pause-symbolic" if self.watch_paused else "view-refresh-symbolic",
+            Gtk.IconSize.MENU,
+        )
         if self.watch_paused:
             status = f"{self.pending_updates} pending" if self.pending_updates else "Paused"
             detail = f"Paused at revision {rev_num}"

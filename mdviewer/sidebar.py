@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 
-from gi.repository import Gtk, Pango  # noqa: E402
+from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer.clipboard import write_clipboard_text  # noqa: E402
 from mdviewer.context_inspector import DocumentContextReport, SectionStats  # noqa: E402
@@ -100,8 +100,7 @@ class DocumentSidebar(Gtk.Box):
         self.pack_start(files, False, False, 0)
 
         self.stack = Gtk.Stack()
-        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self.stack.set_transition_duration(120)
+        self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
         self.stack.connect("notify::visible-child-name", self._handle_stack_changed)
 
         self.switcher = Gtk.StackSwitcher()
@@ -121,12 +120,25 @@ class DocumentSidebar(Gtk.Box):
         self.stack.add_titled(self.env_browser, "env", "Agents")
 
         self.pack_start(self.stack, True, True, 0)
-        for button in self.switcher.get_children():
+        # GtkStackSwitcher creates its final labels when each page becomes visible.
+        self.stack.show_all()
+        for button, icon in zip(self.switcher.get_children(), (
+            "view-list-bullet-symbolic", "markveil-context-symbolic",
+            "markveil-comments-symbolic", "utilities-terminal-symbolic",
+        )):
             button.set_hexpand(True)
             label = button.get_child()
-            if isinstance(label, Gtk.Label) and label.get_text() == "Agents":
+            if not isinstance(label, Gtk.Label):
+                continue
+            name = label.get_text()
+            button.remove(label)
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            content.add(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU))
+            content.add(label)
+            button.add(content)
+            button.get_accessible().set_name("Agent environments" if name == "Agents" else name)
+            if name == "Agents":
                 button.set_tooltip_text("Browse agent environments")
-                button.get_accessible().set_name("Agent environments")
 
     # ------------------------------------------------------------------
     # Tab Builders
@@ -140,24 +152,24 @@ class DocumentSidebar(Gtk.Box):
         self._outline_list = Gtk.TreeView(headers_visible=False, activate_on_single_click=True)
         self._outline_list.get_style_context().add_class("document-outline")
         self._outline_list.get_accessible().set_name("Document outline")
-        label = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=5)
-        title = Gtk.TreeViewColumn("Heading", label, text=0, xpad=1, weight=2, underline=3)
+        label = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=6)
+        title = Gtk.TreeViewColumn("Heading", label, text=0, xpad=1, weight=2)
         title.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         title.set_expand(True)
         self._outline_list.append_column(title)
-        copy = Gtk.CellRendererText(text="#", xalign=0.5)
+        copy = Gtk.CellRendererPixbuf(icon_name="markveil-link-symbolic", xalign=0.5)
         self._copy_column = Gtk.TreeViewColumn("Copy heading link", copy)
         self._copy_column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         self._copy_column.set_fixed_width(30)
         self._outline_list.append_column(self._copy_column)
         self._outline_list.set_fixed_height_mode(True)
-        self._outline_list.set_tooltip_column(4)
+        self._outline_list.set_tooltip_column(3)
         self._outline_list.connect("row-activated", self._handle_outline_activated)
         scrolled.add(self._outline_list)
         self._outline_content = Gtk.Stack()
         self._outline_content.add_named(scrolled, "headings")
-        empty = Gtk.Label(label="No headings", xalign=0, valign=Gtk.Align.START,
-                          margin_top=10, margin_start=16)
+        empty = Gtk.Label(label="Headings will appear here", valign=Gtk.Align.START,
+                          margin_top=20)
         empty.get_style_context().add_class("muted-label")
         self._outline_content.add_named(empty, "empty")
         self.stack.add_titled(self._outline_content, "outline", "Outline")
@@ -167,7 +179,9 @@ class DocumentSidebar(Gtk.Box):
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
         self._context_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._context_refresh_id = 0
         self._context_box.connect("map", self._show_context)
+        self._context_box.connect("unmap", self._cancel_context_refresh)
         self._context_box.set_margin_top(6)
         self._context_box.set_margin_bottom(10)
         scrolled.add(self._context_box)
@@ -217,10 +231,13 @@ class DocumentSidebar(Gtk.Box):
         self._comments_list.set_activate_on_single_click(True)
         self._comments_list.connect("row-activated", self._handle_comment_row_activated)
 
-        self._comments_empty_lbl = Gtk.Label(label="No review comments", valign=Gtk.Align.START)
+        self._comments_empty_lbl = Gtk.Label(
+            label="Select text and press Ctrl+Shift+M to add a comment.",
+            valign=Gtk.Align.START, max_width_chars=24,
+        )
         self._comments_empty_lbl.get_style_context().add_class("muted-label")
-        self._comments_empty_lbl.set_margin_top(4)
-        self._comments_empty_lbl.set_margin_start(4)
+        self._comments_empty_lbl.set_margin_top(10)
+        self._comments_empty_lbl.set_margin_start(6)
         self._comments_empty_lbl.set_line_wrap(True)
         self._comments_empty_lbl.set_xalign(0.0)
         self._comments_list.set_placeholder(self._comments_empty_lbl)
@@ -257,30 +274,32 @@ class DocumentSidebar(Gtk.Box):
             return
         self._shown_headings = headings
         self._outline_rows.clear()
-        model = Gtk.ListStore(str, int, int, int, str)
+        model = Gtk.ListStore(str, int, int, str)
         for heading in headings:
             row = model.append((
                 heading.text, 6 + 10 * (heading.level - 1),
                 Pango.Weight.BOLD if heading.level == 1 else Pango.Weight.NORMAL,
-                Pango.Underline.SINGLE if heading.slug == self._active_slug else Pango.Underline.NONE,
                 escape(f"H{heading.level}: {heading.text} (line {heading.line})"),
             ))
             self._outline_rows.setdefault(heading.slug, row)
         self._outline_list.set_model(model)
+        self._select_active_heading()
         self._outline_content.set_visible_child_name("headings" if headings else "empty")
 
     def set_active_heading(self, slug: str) -> None:
         slug = slug or ""
         if slug == self._active_slug:
             return
-        model = self._outline_list.get_model()
-        previous = self._outline_rows.get(self._active_slug)
-        if previous is not None:
-            model.set_value(previous, 3, Pango.Underline.NONE)
         self._active_slug = slug
-        active = self._outline_rows.get(slug)
+        self._select_active_heading()
+
+    def _select_active_heading(self) -> None:
+        selection = self._outline_list.get_selection()
+        active = self._outline_rows.get(self._active_slug)
         if active is not None:
-            model.set_value(active, 3, Pango.Underline.SINGLE)
+            selection.select_iter(active)
+        else:
+            selection.unselect_all()
 
     def _handle_outline_activated(self, _tree, path, column) -> None:
         if not self._shown_headings:
@@ -290,6 +309,7 @@ class DocumentSidebar(Gtk.Box):
             if self._on_heading_clicked:
                 self._on_heading_clicked(heading)
             return
+        self._select_active_heading()
         prefix = Path(self._current_file).name if self._current_file else ""
         ref = f"{prefix}#{heading.slug}" if prefix else f"#{heading.slug}"
         ok = write_clipboard_text(ref)
@@ -310,9 +330,27 @@ class DocumentSidebar(Gtk.Box):
         self._context_box.pack_start(card, False, False, 0)
         return card
 
-    def update_context(self, get_report: Callable[[], DocumentContextReport | None] | None) -> None:
+    def _cancel_context_refresh(self, *_args) -> None:
+        if self._context_refresh_id:
+            GLib.source_remove(self._context_refresh_id)
+            self._context_refresh_id = 0
+
+    def _refresh_context(self) -> bool:
+        self._context_refresh_id = 0
+        self._show_context()
+        return False
+
+    def update_context(
+        self, get_report: Callable[[], DocumentContextReport | None] | None, *, defer: bool = False
+    ) -> None:
+        self._cancel_context_refresh()
         self._get_report = get_report
-        if self._context_box.get_mapped():
+        if not self._context_box.get_mapped():
+            return
+        if defer:
+            # Rebuild the visible section list once after a burst of typing.
+            self._context_refresh_id = GLib.timeout_add(150, self._refresh_context)
+        else:
             self._show_context()
 
     def _show_context(self, _widget: Gtk.Widget | None = None) -> None:
@@ -456,7 +494,7 @@ class DocumentSidebar(Gtk.Box):
             sec_hdr = Gtk.Label(label="Tokens by section")
             sec_hdr.get_style_context().add_class("sidebar-section-title")
             sec_hdr.set_xalign(0.0)
-            sec_hdr.set_margin_start(8)
+            sec_hdr.set_margin_start(16)
             sec_hdr.set_margin_top(4)
             self._context_box.pack_start(sec_hdr, False, False, 0)
 

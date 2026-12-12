@@ -98,6 +98,28 @@ def workspace(tmp_path):
     parent.destroy()
 
 
+def test_folder_controls_and_live_note_labels(workspace):
+    w = workspace
+    w.app.note_store.remove_root(str(w.root))
+    w.add_tab("Fresh draft")
+    w.add_tab("Saved", w.root / "saved.md")
+    w.add_tab("Modified", w.root / "changed.md").dirty = True
+    picker = w.open()
+    until(lambda: not picker._scanning and len(picker.model) == 3)
+    assert {row[1]: row[4] for row in picker.model} == {
+        "Fresh draft": "Unsaved", "saved.md": "Open", "changed.md": "Unsaved"
+    }
+    assert picker.folder_hint.get_visible() and not picker.roots.get_visible()
+    assert not picker.remove.get_visible() and "file limit" not in picker.status.get_text()
+    picker._change_root(w.app.note_store.add_root, str(w.root))
+    until(lambda: picker.remove.get_visible() and "file limit" in picker.status.get_text())
+    assert picker.roots.get_visible() and not picker.folder_hint.get_visible()
+    picker.remove.clicked()
+    until(lambda: picker.folder_hint.get_visible() and len(picker.model) == 3)
+    assert not picker.roots.get_visible() and not picker.remove.get_visible()
+    assert "file limit" not in picker.status.get_text()
+
+
 def test_unicode_passage_keyboard_and_excluded_sources(workspace):
     from gi.repository import Gdk
     w = workspace

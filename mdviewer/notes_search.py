@@ -28,6 +28,10 @@ class Source:
     project_id: str | None = None
     revision: int = 0
 
+    @property
+    def is_unsaved(self) -> bool:
+        return self.dirty or self.key[0] == "draft"
+
     @cached_property
     def resolved_key(self):
         if self.key[0] == "file" and self.tab_id is not None:

@@ -13,11 +13,13 @@ class ExcerptDialog(Gtk.Dialog):
         super().__init__(title="Add selection to note", transient_for=parent, modal=True,
                          destroy_with_parent=True)
         self.set_default_size(560, 480)
+        self.get_style_context().add_class("markveil-window")
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        self.add_button("Add to note", Gtk.ResponseType.ACCEPT)
+        accept = self.add_button("Add to note", Gtk.ResponseType.ACCEPT)
+        accept.get_style_context().add_class("suggested-action")
         content = self.get_content_area()
-        content.set_border_width(12)
-        content.set_spacing(6)
+        content.set_border_width(16)
+        content.set_spacing(8)
 
         source = excerpt.source_path or excerpt.source_label
         if excerpt.start_line is not None:
@@ -46,12 +48,15 @@ class ExcerptDialog(Gtk.Dialog):
 
     def _text_area(self, content, label, *, editable):
         text = Gtk.TextView(editable=editable, cursor_visible=editable,
-                            wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=6, right_margin=6)
+                            wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=10, right_margin=10,
+                            top_margin=8, bottom_margin=8)
         text.get_accessible().set_name(label)
         scroll = Gtk.ScrolledWindow()
+        scroll.get_style_context().add_class("results-frame")
         scroll.set_min_content_height(52)
         scroll.add(text)
         heading = Gtk.Label(label=label, xalign=0)
+        heading.get_style_context().add_class("sidebar-section-title")
         heading.set_mnemonic_widget(text)
         content.pack_start(heading, False, False, 0)
         content.pack_start(scroll, True, True, 0)

@@ -15,9 +15,11 @@ class SublimeImportDialog(Gtk.Dialog):
         super().__init__(title="Import Sublime workspace", transient_for=parent,
                          destroy_with_parent=True, modal=True)
         self.store = store
+        self.get_style_context().add_class("markveil-window")
         self.set_default_size(800, 410)
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        self.add_button("Import selected", Gtk.ResponseType.ACCEPT)
+        accept = self.add_button("Import selected", Gtk.ResponseType.ACCEPT)
+        accept.get_style_context().add_class("suggested-action")
         self.set_response_sensitive(Gtk.ResponseType.ACCEPT, False)
         box = self.get_content_area()
         box.set_border_width(12)
@@ -49,7 +51,7 @@ class SublimeImportDialog(Gtk.Dialog):
                                               activatable=self.AVAILABLE, sensitive=self.AVAILABLE))
         for title, index in (("Buffer", self.TITLE), ("Status", self.STATUS),
                              ("Size", self.SIZE), ("Preview", self.SNIPPET)):
-            cell = Gtk.CellRendererText()
+            cell = Gtk.CellRendererText(xpad=9, ypad=6)
             column = Gtk.TreeViewColumn(title, cell, text=index)
             if index in (self.TITLE, self.SNIPPET):
                 cell.set_property("ellipsize", Pango.EllipsizeMode.END)
@@ -59,6 +61,7 @@ class SublimeImportDialog(Gtk.Dialog):
         tree.connect("row-activated", lambda _tree, path, _col: self.toggle(path))
         tree.connect("key-press-event", self._key_press)
         scroll = Gtk.ScrolledWindow()
+        scroll.get_style_context().add_class("results-frame")
         scroll.add(tree)
         box.pack_start(scroll, True, True, 0)
 

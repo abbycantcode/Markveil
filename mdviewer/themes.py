@@ -581,7 +581,7 @@ body {{
 .markdown-container {{
     max-width: 49rem;
     margin: 0 auto;
-    padding: clamp(1.25rem, 5vw, 3.5rem) clamp(1rem, 4vw, 2.75rem) 4rem;
+    padding: clamp(1.5rem, 5vw, 3.25rem) clamp(1.25rem, 5vw, 3rem) 4rem;
 }}
 
 .markdown-container:has(.diff-container),
@@ -615,16 +615,16 @@ h1, h2 {{
 }}
 
 h1 {{
-    font-size: clamp(2.1rem, 5.6vw, 3.1rem);
-    line-height: 1.08;
-    letter-spacing: -0.035em;
+    font-size: clamp(1.85rem, 5.4vw, 2.85rem);
+    line-height: 1.14;
+    letter-spacing: -0.028em;
     margin: 1.5rem 0 0.85rem;
 }}
 
 h2 {{
     font-size: clamp(1.45rem, 3.5vw, 1.82rem);
     letter-spacing: -0.018em;
-    margin-top: 1.35em;
+    margin-top: 1.18em;
 }}
 
 h3 {{
@@ -649,6 +649,7 @@ h6 {{
 }}
 
 .heading-anchor {{
+    -webkit-appearance: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -862,7 +863,7 @@ code {{
 .table-wrapper {{
     width: 100%;
     overflow-x: auto;
-    margin: 1.45rem 0;
+    margin: 1.15rem 0 1.5rem;
     border: 1px solid var(--border-color);
     border-radius: 8px;
 }}
@@ -886,7 +887,11 @@ th {{
     background-color: var(--surface-bg);
     color: var(--heading-color);
     font-weight: 620;
-    border-bottom: 1px solid var(--border-strong);
+    border-bottom: 1px solid var(--border-color);
+}}
+
+tbody tr:hover {{
+    background-color: var(--surface-bg);
 }}
 
 tr:last-child td {{
@@ -896,8 +901,10 @@ tr:last-child td {{
 /* Blockquotes */
 blockquote {{
     margin: 1.35rem 0;
-    padding: 0.35rem 0 0.35rem 1.1rem;
-    border-left: 2px solid var(--accent-color);
+    padding: 0.7rem 1rem;
+    background-color: var(--surface-bg);
+    border-inline-start: 3px solid var(--accent-color);
+    border-radius: 0 7px 7px 0;
     color: var(--text-color);
 }}
 
@@ -907,7 +914,7 @@ blockquote > :last-child {{
 
 blockquote blockquote {{
     margin: 0.75rem 0 0 0;
-    border-left-color: var(--border-strong);
+    border-inline-start-color: var(--border-strong);
     background-color: transparent;
 }}
 

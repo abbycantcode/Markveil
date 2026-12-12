@@ -377,6 +377,54 @@ def test_live_paragraph_edit_and_structural_fallback(tmp_path, monkeypatch):
     _run_app_scenario(app, verify)
 
 
+def test_split_typing_coalesces_updates_and_preserves_document_state(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    path = tmp_path / "notes.md"
+    path.write_text("# Start\n\nOriginal.\n\n## End\n\nFinish.")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(path)]))
+
+    def verify(a):
+        tab = a.get_active_tab()
+        _wait_for(lambda: tab.active_heading_slug == "start", "initial preview did not load")
+        tab.set_view_mode("split")
+        sidebar = a.sidebar
+        sidebar.set_active_tab("context")
+        _wait_for(lambda: sidebar._shown_report is not None, "missing initial context report")
+
+        syncs = []
+        sync = a._sync_ui_for_active_tab
+
+        def track_sync():
+            syncs.append(True)
+            sync()
+
+        monkeypatch.setattr(a, "_sync_ui_for_active_tab", track_sync)
+        before = tab.render_count
+        for prefix in ("Now ", "Two ", "One "):
+            tab.source_buffer.insert(tab.source_buffer.get_iter_at_line(2), prefix)
+        _wait_for(lambda: tab.render_count > before, "live update stalled")
+        assert tab.render_count == before + 1
+        assert tab.dirty and "unsaved" in a.window.get_title()
+        assert "One Two Now Original." in tab.last_render_result.body_markup
+
+        tab.source_buffer.insert(tab.source_buffer.get_iter_at_line(2), "Extra line.\n")
+        _wait_for(lambda: sidebar._shown_headings[-1].line == 6, "outline positions are stale")
+        _wait_for(lambda: sidebar._shown_report.words == len(tab.get_text().split()),
+                  "context did not catch up with split edits")
+        assert len(syncs) == 1  # Clean to dirty is the only change to the window controls.
+        assert tab._reading_words is None
+        tab.set_view_mode("preview")
+        assert tab.reading_words == len(tab.get_text().split())
+        assert a._reading_stats.get_text().startswith(f"{tab.reading_words} words")
+        assert tab.render_count == before + 2
+
+    _run_app_scenario(app, verify)
+
+
 def test_gui_multi_tab_and_readonly_quick_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -553,6 +601,7 @@ def test_folio_document_navigation(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
     def verify(a: MarkdownViewerApp) -> None:
         first = a.get_active_tab()
+        assert a.welcome_view is None  # Direct launches skip the hidden library.
         assert a.resolved_theme == "folio"
         assert first.render_count == 1
         assert first.view_mode == "preview"
@@ -591,8 +640,93 @@ def test_folio_document_navigation(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         assert a._location.get_tooltip_text() is None
         a.close_tab(draft, force=True)
         assert a._content_stack.get_visible_child_name() == "welcome"
+        assert a.welcome_view._recent_list.get_row_at_index(0).file_path == str(source)
         assert not a.sidebar.get_visible()
         assert not a._statusbar.get_visible()
+
+    _run_app_scenario(app, verify)
+
+
+def test_launcher_resizes_and_reopens_recent_files(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    app = MarkdownViewerApp()
+
+    def labels(widget):
+        if isinstance(widget, Gtk.Label):
+            yield widget
+        elif isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                yield from labels(child)
+
+    def verify(a):
+        launcher = a.welcome_view
+        assert all(hint.get_mapped() for hint in launcher._shortcut_hints)
+        a.window.resize(400, 580)
+        _pump_events()
+        assert a.window.get_size()[0] <= 400
+        assert not any(hint.get_visible() for hint in launcher._shortcut_hints)
+        actions = {"Open file…", "New document", "Open clipboard", "Resume work…", "Find Notes", "Inbox"}
+        assert actions <= {label.get_text() for label in labels(launcher)
+                           if label.get_mapped() and not label.get_layout().is_ellipsized()}
+        a.window.resize(980, 650)
+        _pump_events()
+        assert all(hint.get_mapped() for hint in launcher._shortcut_hints)
+        # A transient size below the persistence threshold must still update
+        # the layout in both directions.
+        a.window.resize(380, 580)
+        _pump_events()
+        assert not any(hint.get_visible() for hint in launcher._shortcut_hints)
+        a.window.resize(980, 650)
+        _pump_events()
+        assert all(hint.get_mapped() for hint in launcher._shortcut_hints)
+        path = tmp_path / "station.md"
+        path.write_text("# Station\n")
+        tab = a.open_file(str(path))
+        assert not launcher._recent_list.get_children()
+        a.close_tab(tab, force=True)
+        row = launcher._recent_list.get_row_at_index(0)
+        launcher._recent_list.emit("row-activated", row)
+        assert a.get_active_tab().current_file == str(path)
+
+    _run_app_scenario(app, verify)
+
+
+@pytest.mark.parametrize("custom_css", ["", "#stop-50 { display: none }"])
+def test_preview_scroll_only_updates_outline(tmp_path, monkeypatch, custom_css):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    source = tmp_path / "walk.md"
+    source.write_text(
+        "# Walk\n\n" + "One step.\n\n" * 5
+        + "".join(f"## Stop {i}\n\nOne step.\n\n" for i in range(100))
+        + "## Bridge\n\n" + "More.\n\n" * 50
+    )
+    app = MarkdownViewerApp(LaunchOptions(files=[str(source)]))
+    app.custom_css = custom_css
+
+    def verify(a):
+        tab = a.get_active_tab()
+        _wait_for(lambda: tab.active_heading_slug == "walk", "first heading never became active")
+        changes = []
+        monkeypatch.setattr(a, "_sync_ui_for_active_tab", lambda: changes.append(True))
+        tab._eval_js("document.querySelector('#bridge').scrollIntoView()")
+        _wait_for(lambda: tab.active_heading_slug == "bridge", "scroll did not reach Bridge")
+        model, selected = a.sidebar._outline_list.get_selection().get_selected()
+        assert model.get_value(selected, 0) == "Bridge"
+        tab._eval_js("document.querySelector('#stop-4').scrollIntoView()")
+        _wait_for(lambda: tab.active_heading_slug == "stop-4", "upward scroll missed Stop 4")
+        copied = []
+        monkeypatch.setattr("mdviewer.tab.write_clipboard_text", lambda ref: copied.append(ref) or True)
+        tab._eval_js("document.querySelector('#stop-4 .heading-anchor').click()")
+        _wait_for(lambda: copied, "heading button did not copy a link")
+        assert copied == ["walk.md#stop-4"]
+        assert not changes
+        assert tab.render_count == 1
 
     _run_app_scenario(app, verify)
 
@@ -667,6 +801,14 @@ def test_application_menu_recent_files_and_disabled_actions(
         path.write_text(f"# {path.parent.name}", encoding="utf-8")
     app = MarkdownViewerApp()
     app.config.recent_files = [str(path) for path in files]
+    actions = {
+        "notes": ("Find Notes", "action_find_notes"),
+        "clipboard": ("Clipboard history", "action_clipboard_history"),
+        "workspace": ("Resume work…", "action_resume_work"),
+    }
+    calls = []
+    for _, method in actions.values():
+        monkeypatch.setattr(app, method, lambda name=method: calls.append(name))
 
     def find_submenu(widget: Gtk.Widget, name: str) -> Gtk.ModelButton | None:
         if isinstance(widget, Gtk.ModelButton) and widget.get_property("menu-name") == name:
@@ -696,6 +838,20 @@ def test_application_menu_recent_files_and_disabled_actions(
             assert layout.get_pixel_size()[0] <= title.get_allocated_width()
 
         assert_title_fits(a._menu_copy_path)
+
+        for page, (title, method) in actions.items():
+            find_submenu(menu, page).clicked()
+            _pump_events(0.2)
+            assert menu.get_property("visible-submenu") == page
+            pane = next(c for c in menu.get_children() if menu.child_get_property(c, "submenu") == page)
+            buttons = pane.get_child().get_child().get_children()
+            action = next(b for b in buttons if b.get_accessible().get_name() == title)
+            assert_title_fits(action)
+            action.clicked()
+            assert calls.pop() == method
+            assert not menu.get_visible()
+            a._menu_btn.set_active(True)
+            _pump_events(0.2)
 
         review = find_submenu(menu, "review")
         assert review is not None

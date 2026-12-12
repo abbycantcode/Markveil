@@ -58,6 +58,7 @@ from mdviewer.themes import (  # noqa: E402
 
 _VIEW_MODE_CYCLE = ("preview", "split", "edit")
 _CONFIG_SAVE_DEBOUNCE_MS = 300
+_NARROW_WIDTH = 620
 
 
 def _read_custom_css(path_str: str) -> str:
@@ -83,16 +84,17 @@ class _ViewModeSelector(Gtk.Box):
         self._labels: list[Gtk.Label] = []
         group = None
         for mode, name, icon in (
-            ("preview", "Preview", "view-paged-symbolic"),
-            ("split", "Split", "view-dual-symbolic"),
+            ("preview", "Preview", "view-reveal-symbolic"),
+            ("split", "Split", "markveil-split-symbolic"),
             ("edit", "Edit", "document-edit-symbolic"),
         ):
             button = Gtk.RadioButton.new_from_widget(group)
             group = button
             button.set_mode(False)
+            button.set_focus_on_click(False)
             button.set_tooltip_text(f"{name} view (Ctrl+E to cycle)")
             button.get_accessible().set_name(f"{name} view")
-            content = Gtk.Box(spacing=5)
+            content = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
             content.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU), False, False, 0)
             label = Gtk.Label(label=name)
             label.set_no_show_all(True)
@@ -217,12 +219,14 @@ class MarkdownViewerApp(Gtk.Application):
         self._apply_theme_css()
 
         assert self.window is not None
-        # Size the first frame using only the controls visible on the launcher.
+        # File and session launches skip constructing the launcher entirely.
         self.window.get_child().show_all()
         self.window.get_titlebar().show_all()
         self._sync_chrome_visibility()
         self.window.show()
         self._process_launch_options()
+        if self.get_active_tab() is None:
+            self._show_welcome()
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
 
@@ -234,10 +238,11 @@ class MarkdownViewerApp(Gtk.Application):
         win.get_style_context().add_class("markveil-window")
         win.set_default_size(self.config.window_width, self.config.window_height)
         win.set_position(Gtk.WindowPosition.CENTER)
-        icon_candidates = (
-            Path(__file__).resolve().parent.parent / "assets" / "icons" / "markveil-128.png",
-            Path(__file__).resolve().parent.parent / "assets" / "icons" / "markveil.svg",
-        )
+        icons = Path(__file__).resolve().parent.parent / "assets" / "icons"
+        theme = Gtk.IconTheme.get_default()
+        if str(icons) not in theme.get_search_path():
+            theme.append_search_path(str(icons))
+        icon_candidates = (icons / "markveil-128.png", icons / "markveil.svg")
         icon_loaded = False
         for icon_path in icon_candidates:
             if icon_path.is_file():
@@ -299,19 +304,6 @@ class MarkdownViewerApp(Gtk.Application):
         self._content_stack.set_hhomogeneous(False)
         self._content_stack.set_transition_type(Gtk.StackTransitionType.NONE)
 
-        self.welcome_view = WelcomeView(
-            recent_files=self.config.recent_files,
-            on_open_file=self.action_open_file,
-            on_new_document=self.action_new_tab,
-            on_open_clipboard=self.action_open_clipboard,
-            on_open_clipboard_entry=self._open_clipboard_history_entry,
-            on_open_recent=self.open_file,
-            on_find_notes=self.action_find_notes,
-            on_open_inbox=self.action_open_inbox,
-            on_resume_work=self.action_resume_work,
-        )
-        self._content_stack.add_named(self.welcome_view, "welcome")
-
         self.notebook = Gtk.Notebook()
         self.notebook.set_scrollable(True)
         self.notebook.set_show_border(False)
@@ -331,17 +323,36 @@ class MarkdownViewerApp(Gtk.Application):
 
         win.add(root)
 
+    def _show_welcome(self) -> None:
+        if self.welcome_view is None:
+            self.welcome_view = WelcomeView(
+                recent_files=self.config.recent_files,
+                on_open_file=self.action_open_file,
+                on_new_document=self.action_new_tab,
+                on_open_clipboard=self.action_open_clipboard,
+                on_open_clipboard_entry=self._open_clipboard_history_entry,
+                on_open_recent=self.open_file,
+                on_find_notes=self.action_find_notes,
+                on_open_inbox=self.action_open_inbox,
+                on_resume_work=self.action_resume_work,
+            )
+            self._content_stack.add_named(self.welcome_view, "welcome")
+            self.welcome_view.show_all()
+        else:
+            self.welcome_view.set_recent_files(self.config.recent_files)
+        self.welcome_view.set_compact(self._narrow_window)
+        self._content_stack.set_visible_child_name("welcome")
+
     def _build_headerbar(self, win: Gtk.ApplicationWindow) -> None:
         hb = Gtk.HeaderBar(spacing=4)
         hb.set_show_close_button(True)
         hb.get_style_context().add_class("main-headerbar")
 
         hb.set_has_subtitle(False)
-        self._location = Gtk.Label(label="Workspace")
+        self._location = Gtk.Label(label="Workspace", margin_start=8, margin_end=6)
         self._location.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        self._location.set_max_width_chars(36)
+        self._location.set_max_width_chars(24)
         self._location.get_style_context().add_class("location")
-        hb.set_custom_title(self._location)
 
         self._sidebar_btn = Gtk.ToggleButton()
         self._sidebar_btn.set_image(
@@ -359,15 +370,18 @@ class MarkdownViewerApp(Gtk.Application):
         self._open_btn.connect("clicked", lambda _b: self.action_open_file())
         hb.pack_start(self._open_btn)
 
-        self._save_btn = Gtk.Button.new_from_icon_name("document-save-symbolic", Gtk.IconSize.BUTTON)
+        self._save_btn = Gtk.Button.new_from_icon_name("markveil-save-symbolic", Gtk.IconSize.BUTTON)
         self._save_btn.get_accessible().set_name("Save")
         self._save_btn.set_tooltip_text("Save (Ctrl+S)")
         self._save_btn.connect("clicked", lambda _b: self.action_save())
         hb.pack_start(self._save_btn)
+        hb.pack_start(self._location)
 
         self._mode_selector = _ViewModeSelector(self._on_mode_changed)
         self._compact_header = self.config.window_width < 860
+        self._narrow_window = self.config.window_width < _NARROW_WIDTH
         self._mode_selector.set_compact(self._compact_header)
+        hb.set_custom_title(self._mode_selector)
 
         # --- End controls (packed right-to-left) ---
         self._menu_btn = Gtk.MenuButton()
@@ -385,23 +399,29 @@ class MarkdownViewerApp(Gtk.Application):
         )
         hb.pack_end(self._menu_btn)
 
-        hb.pack_end(self._mode_selector)
-
-        self._watch_btn = Gtk.ToggleButton(label="" if self._compact_header else "Watch")
-        self._watch_btn.set_always_show_image(True)
-        self._watch_btn.set_image(Gtk.Image.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.BUTTON))
-        self._watch_btn.get_accessible().set_name("Watch file for changes")
-        self._watch_btn.set_tooltip_text("Watch for file changes (Ctrl+Shift+W)")
-        self._watch_btn.connect("toggled", self._on_watch_btn_toggled)
-        hb.pack_end(self._watch_btn)
-
         self._search_btn = Gtk.Button.new_from_icon_name(
             "edit-find-symbolic", Gtk.IconSize.BUTTON
         )
         self._search_btn.set_tooltip_text("Find (Ctrl+F)")
         self._search_btn.get_accessible().set_name("Find")
         self._search_btn.connect("clicked", lambda _b: self.action_open_search(False))
-        hb.pack_start(self._search_btn)
+        hb.pack_end(self._search_btn)
+
+        self._watch_btn = Gtk.ToggleButton()
+        watch = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+        watch.add(Gtk.Image.new_from_icon_name("markveil-watch-symbolic", Gtk.IconSize.MENU))
+        self._watch_label = Gtk.Label(label="Watch")
+        self._watch_label.set_no_show_all(True)
+        self._watch_label.set_visible(not self._compact_header)
+        watch.add(self._watch_label)
+        self._watch_btn.add(watch)
+        self._watch_btn.get_accessible().set_name("Watch file for changes")
+        self._watch_btn.set_tooltip_text("Watch for file changes (Ctrl+Shift+W)")
+        self._watch_btn.connect("toggled", self._on_watch_btn_toggled)
+        hb.pack_end(self._watch_btn)
+        for button in (self._sidebar_btn, self._open_btn, self._save_btn,
+                       self._watch_btn, self._search_btn, self._menu_btn):
+            button.set_valign(Gtk.Align.CENTER)
 
         win.set_titlebar(hb)
 
@@ -438,16 +458,26 @@ class MarkdownViewerApp(Gtk.Application):
             box.pack_start(button, False, False, 0)
 
         main = page("main")
-        self._add_menu_action(main, pop, "New Document", self.action_new_tab, "Ctrl+N")
-        self._add_menu_action(main, pop, "Quick Note", self.action_quick_note)
-        self._add_menu_action(main, pop, "Inbox", self.action_open_inbox)
-        self._add_menu_action(main, pop, "Find Notes", self.action_find_notes, "Ctrl+Shift+F")
-        self._menu_park = self._add_menu_action(main, pop, "Park documents…", self.action_park_documents)
-        self._add_menu_action(main, pop, "Resume work…", self.action_resume_work)
-        self._add_menu_action(main, pop, "Import Sublime workspace…", self.action_import_sublime)
-        self._add_menu_action(main, pop, "Open Clipboard", self.action_open_clipboard, "Ctrl+Shift+V")
-        self._add_menu_action(main, pop, "Clipboard History", self.action_clipboard_history)
+        self._add_menu_action(main, pop, "New document", self.action_new_tab, "Ctrl+N")
+        self._add_menu_action(main, pop, "Open file…", self.action_open_file, "Ctrl+O")
         submenu(main, "Recent Files", "recent")
+        submenu(main, "Notes", "notes")
+        submenu(main, "Clipboard", "clipboard")
+        submenu(main, "Workspace", "workspace")
+
+        notes = page("notes", "Notes")
+        self._add_menu_action(notes, pop, "Quick Note", self.action_quick_note)
+        self._add_menu_action(notes, pop, "Inbox", self.action_open_inbox)
+        self._add_menu_action(notes, pop, "Find Notes", self.action_find_notes, "Ctrl+Shift+F")
+
+        clipboard = page("clipboard", "Clipboard")
+        self._add_menu_action(clipboard, pop, "Open clipboard", self.action_open_clipboard, "Ctrl+Shift+V")
+        self._add_menu_action(clipboard, pop, "Clipboard history", self.action_clipboard_history)
+
+        workspace = page("workspace", "Workspace")
+        self._menu_park = self._add_menu_action(workspace, pop, "Park documents…", self.action_park_documents)
+        self._add_menu_action(workspace, pop, "Resume work…", self.action_resume_work)
+        self._add_menu_action(workspace, pop, "Import Sublime workspace…", self.action_import_sublime)
 
         separator(main)
         self._menu_save_as = self._add_menu_action(
@@ -502,14 +532,14 @@ class MarkdownViewerApp(Gtk.Application):
         self._menu_status_bar_btn.connect("toggled", self._on_status_bar_menu_toggled)
         view.pack_start(self._menu_status_bar_btn, False, False, 0)
 
-        for box in (main, recent, review, view):
+        for box in (main, notes, clipboard, workspace, recent, review, view):
             box.show_all()
         pop.connect("show", self._refresh_recent_menu)
         return pop
 
     def _size_menu_page(self, _popover: Gtk.Popover, page: Gtk.ScrolledWindow) -> None:
         height = self.window.get_allocated_height() if self.window is not None else 500
-        page.set_max_content_height(max(160, min(440, height - 80)))
+        page.set_max_content_height(max(160, min(600, height - 96)))
 
     def _add_menu_action(
         self,
@@ -1251,6 +1281,8 @@ class MarkdownViewerApp(Gtk.Application):
             custom_css=self.custom_css,
             split_ratio=self.config.split_ratio,
             on_state_changed=self._on_tab_state_changed,
+            on_split_edit=self._on_tab_split_edit,
+            on_heading_changed=self._on_tab_heading_changed,
             on_cursor_changed=self._on_tab_cursor_changed,
             on_open_file_request=self._on_tab_open_file_request,
             on_always_allow_remote=self._on_always_allow_remote,
@@ -1267,8 +1299,6 @@ class MarkdownViewerApp(Gtk.Application):
     def _record_recent_file(self, resolved_path: str) -> None:
         add_recent_file(self.config, resolved_path)
         self._schedule_config_save()
-        if self.welcome_view is not None:
-            self.welcome_view.set_recent_files(self.config.recent_files)
 
     def _confirm_leave_tab(self, tab: DocumentTab, *, closing: bool = False) -> bool:
         """Confirm discarding/saving unsaved edits or unexported review comments."""
@@ -1333,7 +1363,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._update_notebook_tab_bar()
 
         if self.notebook.get_n_pages() == 0:
-            self._content_stack.set_visible_child_name("welcome")
+            self._show_welcome()
 
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
@@ -1410,6 +1440,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._open_btn.set_visible(has_tab)
         self._search_btn.set_visible(has_tab)
         self._sidebar_btn.set_visible(has_tab and not self.quick_mode)
+        self._location.set_visible(not show_sidebar or not self._narrow_window)
         self._save_btn.set_visible(editing_controls)
         self._mode_selector.set_visible(editing_controls and not tab.diff_active)
         self._watch_btn.set_visible(has_tab and not self.quick_mode and bool(tab.current_file))
@@ -2160,6 +2191,17 @@ class MarkdownViewerApp(Gtk.Application):
         if tab is self.get_active_tab():
             self._sync_cursor_label(tab)
 
+    def _on_tab_split_edit(self, tab: DocumentTab) -> None:
+        # Dirty state and cursor changes have their own notifications.
+        if tab is self.get_active_tab():
+            self.sidebar.update_outline(tab.headings, tab.current_file)
+            self.sidebar.update_context(tab.get_context_report, defer=True)
+
+    def _on_tab_heading_changed(self, tab: DocumentTab) -> None:
+        # Scrolling only needs to move the outline highlight.
+        if tab is self.get_active_tab():
+            self.sidebar.set_active_heading(tab.active_heading_slug)
+
     def _on_tab_file_navigated(self, resolved_path: str) -> None:
         self._record_recent_file(resolved_path)
 
@@ -2255,7 +2297,14 @@ class MarkdownViewerApp(Gtk.Application):
         if compact != self._compact_header:
             self._compact_header = compact
             self._mode_selector.set_compact(compact)
-            self._watch_btn.set_label("" if compact else "Watch")
+            self._watch_label.set_visible(not compact)
+        # Live layout must also track sizes too small to persist below.
+        narrow = w < _NARROW_WIDTH
+        if narrow != self._narrow_window:
+            self._narrow_window = narrow
+            self._location.set_visible(not self.sidebar.get_visible() or not narrow)
+            if self.welcome_view is not None:
+                self.welcome_view.set_compact(narrow)
         if (
             w >= 400
             and h >= 300

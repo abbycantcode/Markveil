@@ -155,7 +155,7 @@ class _WelcomeColumn(Gtk.Box):
 
     def do_get_preferred_width(self) -> tuple[int, int]:
         minimum, natural = Gtk.Box.do_get_preferred_width(self)
-        return minimum, max(680, natural)
+        return minimum, max(640, natural)
 
 
 class WelcomeView(Gtk.ScrolledWindow):
@@ -185,46 +185,67 @@ class WelcomeView(Gtk.ScrolledWindow):
         outer.set_valign(Gtk.Align.START)
         outer.set_margin_start(16)
         outer.set_margin_end(16)
-        outer.set_margin_top(32)
+        outer.set_margin_top(44)
         outer.set_margin_bottom(24)
 
-        title = Gtk.Label(label="Documents", xalign=0)
+        brand = Gtk.Box(spacing=12, margin_bottom=24)
+        logo = Path(__file__).resolve().parent.parent / "assets" / "icons" / "markveil-48.png"
+        if logo.is_file():
+            brand.add(Gtk.Image.new_from_file(str(logo)))
+        title = Gtk.Label(label="Markveil", xalign=0)
         title.get_style_context().add_class("welcome-title")
-        outer.pack_start(title, False, False, 0)
+        brand.add(title)
+        outer.pack_start(brand, False, False, 0)
 
-        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        actions = Gtk.Grid(column_homogeneous=True, column_spacing=12, row_spacing=4)
         actions.get_style_context().add_class("welcome-actions")
         outer.pack_start(actions, False, False, 0)
-        def launch_row(
-            title: str, icon: str, shortcut: str, callback: Callable[[], None] | None
+        self._shortcut_hints: list[Gtk.Label] = []
+
+        def launch_button(
+            column: int, row: int, title: str, icon: str, shortcut: str,
+            callback: Callable[[], None] | None,
         ) -> Gtk.Box:
-            row = Gtk.Box(spacing=0)
-            row.get_style_context().add_class("launch-row")
+            group = Gtk.Box(spacing=2)
             button = Gtk.Button()
+            button.get_style_context().add_class("launch-command" if row else "launch-primary")
+            if (column, row) == (0, 0):
+                button.get_style_context().add_class("suggested-action")
             button.get_accessible().set_name(title)
             button.set_tooltip_text(f"{title} ({shortcut})" if shortcut else title)
-            content = Gtk.Box(spacing=12)
-            content.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), False, False, 0)
-            content.pack_start(Gtk.Label(label=title, xalign=0), True, True, 0)
-            hint = Gtk.Label(label=shortcut)
-            hint.get_style_context().add_class("shortcut-hint")
-            content.pack_end(hint, False, False, 0)
+            content = Gtk.Box(spacing=10)
+            content.add(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON))
+            label = Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            content.pack_start(label, True, True, 0)
+            if shortcut:
+                hint = Gtk.Label(label=shortcut, valign=Gtk.Align.CENTER,
+                                 ellipsize=Pango.EllipsizeMode.END)
+                hint.get_style_context().add_class("shortcut-hint")
+                hint.set_no_show_all(True)
+                self._shortcut_hints.append(hint)
+                content.pack_end(hint, False, False, 0)
             button.add(content)
             if callback:
                 button.connect("clicked", lambda _b: callback())
-            row.pack_start(button, True, True, 0)
-            actions.pack_start(row, False, False, 0)
-            return row
+            group.pack_start(button, True, True, 0)
+            actions.attach(group, column, row, 1, 1)
+            return group
 
-        launch_row("Open file…", "document-open-symbolic", "Ctrl+O", on_open_file)
-        launch_row("New document", "document-new-symbolic", "Ctrl+N", on_new_document)
-        launch_row("Find Notes", "edit-find-symbolic", "Ctrl+Shift+F", on_find_notes)
-        launch_row("Inbox", "mail-inbox-symbolic", "", on_open_inbox)
-        launch_row("Resume work…", "document-revert-symbolic", "", on_resume_work)
-        clipboard_row = launch_row("Open clipboard", "edit-paste-symbolic", "Ctrl+Shift+V", on_open_clipboard)
+        launch_button(0, 0, "Open file…", "document-open-symbolic", "Ctrl+O", on_open_file)
+        launch_button(1, 0, "New document", "document-new-symbolic", "Ctrl+N", on_new_document)
+        clipboard_row = launch_button(
+            0, 1, "Open clipboard", "edit-paste-symbolic", "Ctrl+Shift+V", on_open_clipboard
+        )
+        clipboard_row.get_style_context().add_class("launch-clipboard")
+        launch_button(1, 1, "Find Notes", "edit-find-symbolic", "Ctrl+Shift+F", on_find_notes)
+        launch_button(0, 2, "Resume work…", "document-revert-symbolic", "", on_resume_work)
+        launch_button(1, 2, "Inbox", "mail-inbox-symbolic", "", on_open_inbox)
+
         self._clip_history_btn = clipboard_history_button(
             "Recent clipboard captures", on_open_clipboard_entry, label_limit=48
         )
+        self._clip_history_btn.get_style_context().add_class("launch-command")
+        self._clip_history_btn.get_style_context().add_class("launch-history")
         self._clip_history_btn.set_label("")
         self._clip_history_btn.set_image(
             Gtk.Image.new_from_icon_name("document-open-recent-symbolic", Gtk.IconSize.MENU)
@@ -237,7 +258,6 @@ class WelcomeView(Gtk.ScrolledWindow):
         library.set_vhomogeneous(False)
         library.set_hhomogeneous(False)
         switcher = Gtk.StackSwitcher(stack=library)
-        switcher.set_halign(Gtk.Align.START)
         switcher.get_style_context().add_class("library-tabs")
         outer.pack_start(switcher, False, False, 0)
         outer.pack_start(library, False, False, 0)
@@ -247,10 +267,12 @@ class WelcomeView(Gtk.ScrolledWindow):
         self._recent_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self._recent_list.set_activate_on_single_click(True)
         self._recent_list.connect("row-activated", self._handle_recent_activated)
-        empty = Gtk.Label(label="Drop a file here to open it.")
+        empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         empty.get_style_context().add_class("empty-library")
+        empty.add(Gtk.Image.new_from_icon_name("folder-open-symbolic", Gtk.IconSize.DND))
+        empty.add(Gtk.Label(label="Drop a file here to open it"))
         self._recent_list.set_placeholder(empty)
-        empty.show()
+        empty.show_all()
         library.add_titled(self._recent_list, "recent", "Recent files")
 
         self.env_browser = AgenticEnvBrowser(on_open_recent, project_root=project_root)
@@ -260,6 +282,11 @@ class WelcomeView(Gtk.ScrolledWindow):
 
         self.add(outer)
         self.set_recent_files(recent_files or [])
+
+    def set_compact(self, compact: bool) -> None:
+        # Keep the shortcuts available in tooltips when the labels need the space.
+        for hint in self._shortcut_hints:
+            hint.set_visible(not compact)
 
     def set_recent_files(self, paths: list[str]) -> None:
         for child in list(self._recent_list.get_children()):
@@ -278,7 +305,8 @@ class WelcomeView(Gtk.ScrolledWindow):
                 False, False, 0,
             )
             name = Gtk.Label(label=path.name, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
-            name.set_max_width_chars(28)
+            name.set_max_width_chars(32)
+            name.get_style_context().add_class("recent-name")
             labels.pack_start(name, False, True, 0)
 
             parent_path = path.parent
@@ -735,6 +763,7 @@ class PreferencesDialog(Gtk.Dialog):
             Gtk.ResponseType.ACCEPT,
         )
         self.set_default_response(Gtk.ResponseType.ACCEPT)
+        self.get_widget_for_response(Gtk.ResponseType.ACCEPT).get_style_context().add_class("suggested-action")
         self.set_default_size(480, -1)
 
         content = self.get_content_area()
@@ -881,7 +910,7 @@ class ShortcutsDialog(Gtk.Dialog):
 
     _GROUPS: tuple[tuple[str, list[tuple[str, str]]], ...] = (
         (
-            "FILES & TABS",
+            "Files and tabs",
             [
                 ("Ctrl+N", "New document tab"),
                 ("Ctrl+O", "Open file"),
@@ -895,7 +924,7 @@ class ShortcutsDialog(Gtk.Dialog):
             ],
         ),
         (
-            "VIEWS & NAVIGATION",
+            "Views and navigation",
             [
                 ("Ctrl+E", "Cycle Preview / Split / Edit"),
                 ("Ctrl+\\", "Toggle Split view"),
@@ -910,7 +939,7 @@ class ShortcutsDialog(Gtk.Dialog):
             ],
         ),
         (
-            "AGENT STUDIO & SEARCH",
+            "Agent Studio and search",
             [
                 ("Ctrl+F", "Find in document"),
                 ("Ctrl+Shift+F", "Find Notes"),
@@ -935,40 +964,31 @@ class ShortcutsDialog(Gtk.Dialog):
             modal=True,
         )
         self.get_style_context().add_class("markveil-window")
-        self.add_button("Close", Gtk.ResponseType.CLOSE)
-        self.set_default_size(560, 540)
+        close = self.add_button("Close", Gtk.ResponseType.CLOSE)
+        close.set_margin_end(12)
+        close.set_margin_top(8)
+        close.set_margin_bottom(8)
+        self.set_default_size(580, 540)
 
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        box.set_margin_top(12)
-        box.set_margin_bottom(12)
-        box.set_margin_start(16)
-        box.set_margin_end(16)
-
+        grid = Gtk.Grid(column_spacing=18, row_spacing=6, margin=16)
+        row = 0
         for group_title, items in self._GROUPS:
-            hdr = Gtk.Label(label=group_title)
-            hdr.get_style_context().add_class("sidebar-section-title")
-            hdr.set_xalign(0.0)
-            box.pack_start(hdr, False, False, 0)
+            hdr = Gtk.Label(label=group_title, xalign=0, margin_top=12 if row else 0, margin_bottom=6)
+            hdr.get_style_context().add_class("shortcut-title")
+            grid.attach(hdr, 0, row, 2, 1)
+            row += 1
+            for keys, desc in items:
+                kl = Gtk.Label(label=keys, halign=Gtk.Align.START)
+                kl.get_style_context().add_class("shortcut-key")
+                dl = Gtk.Label(label=desc, wrap=True, xalign=0, hexpand=True)
+                grid.attach(kl, 0, row, 1, 1)
+                grid.attach(dl, 1, row, 1, 1)
+                row += 1
 
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            card.get_style_context().add_class("context-metric-card")
-            grid = Gtk.Grid(column_spacing=18, row_spacing=6)
-            for idx, (keys, desc) in enumerate(items):
-                kl = Gtk.Label()
-                kl.set_markup(f"<tt><b>{GLib.markup_escape_text(keys)}</b></tt>")
-                kl.set_xalign(0.0)
-                dl = Gtk.Label(label=desc)
-                dl.set_xalign(0.0)
-                dl.set_hexpand(True)
-                grid.attach(kl, 0, idx, 1, 1)
-                grid.attach(dl, 1, idx, 1, 1)
-            card.pack_start(grid, False, False, 0)
-            box.pack_start(card, False, False, 0)
-
-        scrolled.add(box)
+        scrolled.add(grid)
         self.get_content_area().pack_start(scrolled, True, True, 0)
         self.show_all()
 
@@ -1012,7 +1032,7 @@ class CommentEditorDialog(Gtk.Dialog):
 
         # Editable Section / Heading
         sec_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        sec_lbl = Gtk.Label(label="Section:", xalign=0.0)
+        sec_lbl = Gtk.Label(label="Section", xalign=0.0)
         sec_lbl.get_style_context().add_class("sidebar-section-title")
         sec_row.pack_start(sec_lbl, False, False, 0)
 
@@ -1023,8 +1043,8 @@ class CommentEditorDialog(Gtk.Dialog):
         content.pack_start(sec_row, False, False, 0)
 
         # Optional Quote field
-        quote_lbl = Gtk.Label(label="Quote (optional):", xalign=0.0)
-        quote_lbl.get_style_context().add_class("muted-label")
+        quote_lbl = Gtk.Label(label="Quote (optional)", xalign=0.0)
+        quote_lbl.get_style_context().add_class("sidebar-section-title")
         content.pack_start(quote_lbl, False, False, 0)
 
         quote_scrolled = Gtk.ScrolledWindow()
@@ -1033,7 +1053,8 @@ class CommentEditorDialog(Gtk.Dialog):
         quote_scrolled.set_min_content_height(46)
         quote_scrolled.set_max_content_height(78)
 
-        self._quote_view = Gtk.TextView()
+        self._quote_view = Gtk.TextView(left_margin=10, right_margin=10, top_margin=8, bottom_margin=8)
+        self._quote_view.get_accessible().set_name("Quote")
         self._quote_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         self._quote_view.get_buffer().set_text((quote or "").strip())
         quote_scrolled.add(self._quote_view)
@@ -1041,7 +1062,7 @@ class CommentEditorDialog(Gtk.Dialog):
 
         # Feedback field
         fb_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        fb_lbl = Gtk.Label(label="Feedback:", xalign=0.0)
+        fb_lbl = Gtk.Label(label="Feedback", xalign=0.0)
         fb_lbl.get_style_context().add_class("sidebar-section-title")
         fb_hdr.pack_start(fb_lbl, True, True, 0)
 
@@ -1055,7 +1076,8 @@ class CommentEditorDialog(Gtk.Dialog):
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scrolled.set_min_content_height(100)
 
-        self._textview = Gtk.TextView()
+        self._textview = Gtk.TextView(left_margin=10, right_margin=10, top_margin=8, bottom_margin=8)
+        self._textview.get_accessible().set_name("Feedback")
         self._textview.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         self._textview.get_buffer().set_text(initial_feedback)
         self._textview.get_buffer().connect("changed", self._sync_validation)

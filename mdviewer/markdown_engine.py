@@ -1878,6 +1878,57 @@ def _build_vendor_asset_tags(nonce: str, paths: tuple[Path, ...]) -> str:
     return "\n".join(tags)
 
 
+def _convert_markdown(
+    ctx: _PreprocessContext,
+    pygments_style: str,
+    task_source_lines: list[int],
+    *,
+    hard_breaks: bool,
+    literal_domain_wildcards: bool,
+    allow_remote_images: bool,
+) -> tuple[str, int]:
+    md, task_ext = _get_markdown_converter(pygments_style, hard_breaks, literal_domain_wildcards)
+    task_ext.set_source_lines(task_source_lines)
+    try:
+        md.reset()
+        raw_md_html = md.convert(ctx.text)
+    finally:
+        task_ext.set_source_lines([])
+
+    if ctx.placeholders:
+        raw_md_html = _unwrap_block_placeholders(raw_md_html, ctx.token_prefix)
+
+    # Sanitize Markdown HTML BEFORE restoring trusted escaped Mermaid/KaTeX/Code/front-matter.
+    sanitized_html, blocked_remote_images = sanitize_html(
+        raw_md_html,
+        allow_remote_images=allow_remote_images,
+    )
+    sanitized_html = _wrap_tables(sanitized_html)
+
+    if ctx.placeholders:
+        ph_re = re.compile(
+            rf"{re.escape(ctx.token_prefix)}(?:MERMAID|MATHBLOCK|MATHINLINE|CODEBLOCK)\d+X"
+        )
+        sanitized_html = ph_re.sub(
+            lambda m: ctx.placeholders.get(m.group(0), m.group(0)),
+            sanitized_html,
+        )
+    return sanitized_html, blocked_remote_images
+
+
+def render_paragraph_slice(text: str, *, theme: str, hard_breaks: bool) -> str | None:
+    """Render independent paragraphs through the document converter without a second page shell."""
+    style = get_pygments_style(resolve_theme_id(theme))
+    ctx = _preprocess_code_first(text, pygments_style=style)
+    if ctx.placeholders:
+        return None
+    markup, blocked = _convert_markdown(
+        ctx, style, [], hard_breaks=hard_breaks,
+        literal_domain_wildcards=hard_breaks, allow_remote_images=False,
+    )
+    return None if blocked or _vendor_assets(markup) else markup
+
+
 def render_document(
     text: str,
     file_path: str | None = None,
@@ -1905,6 +1956,7 @@ def render_document(
     doc_css = get_document_css(resolved_theme)
     client_js = get_client_js(
         theme_id=resolved_theme,
+        custom_layout=bool(custom_css),
         vim_enabled=vim_enabled,
         initial_scroll_ratio=initial_scroll_ratio,
         initial_section=initial_section,
@@ -1935,32 +1987,10 @@ def render_document(
             pygments_style=pygments_style,
         )
 
-        md, task_ext = _get_markdown_converter(pygments_style, hard_breaks, literal_domain_wildcards)
-        task_ext.set_source_lines(task_source_lines)
-        try:
-            md.reset()
-            raw_md_html = md.convert(ctx.text)
-        finally:
-            task_ext.set_source_lines([])
-
-        if ctx.placeholders:
-            raw_md_html = _unwrap_block_placeholders(raw_md_html, ctx.token_prefix)
-
-        # Sanitize Markdown HTML BEFORE restoring trusted escaped Mermaid/KaTeX/Code/front-matter.
-        sanitized_html, blocked_remote_images = sanitize_html(
-            raw_md_html,
-            allow_remote_images=allow_remote_images,
+        sanitized_html, blocked_remote_images = _convert_markdown(
+            ctx, pygments_style, task_source_lines, hard_breaks=hard_breaks,
+            literal_domain_wildcards=literal_domain_wildcards, allow_remote_images=allow_remote_images,
         )
-        sanitized_html = _wrap_tables(sanitized_html)
-
-        if ctx.placeholders:
-            ph_re = re.compile(
-                rf"{re.escape(ctx.token_prefix)}(?:MERMAID|MATHBLOCK|MATHINLINE|CODEBLOCK)\d+X"
-            )
-            sanitized_html = ph_re.sub(
-                lambda m: ctx.placeholders.get(m.group(0), m.group(0)),
-                sanitized_html,
-            )
 
         covered_lines: set[int] = set()
         if changed_lines:

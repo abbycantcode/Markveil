@@ -11,13 +11,26 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Atk", "1.0")
 from gi.repository import Atk, Gdk, GLib, Gtk  # noqa: E402
 
+from mdviewer.config import load_config  # noqa: E402
+from mdviewer.gtk_styles import build_gtk_css, detect_system_dark, install_note_header  # noqa: E402
 from mdviewer.note_binding import NoteBinding  # noqa: E402
 from mdviewer.notes_store import NoteConflict, NoteStore  # noqa: E402
+from mdviewer.themes import resolve_theme_id  # noqa: E402
 
 
 class QuickNoteWindow(Gtk.ApplicationWindow):
     def __init__(self, application: Gtk.Application, store: NoteStore) -> None:
         super().__init__(application=application, title="Quick Note")
+        self.get_style_context().add_class("markveil-window")
+        self.get_style_context().add_class("quick-note")
+        selection = load_config().theme
+        theme = resolve_theme_id(selection, system_dark=selection == "auto" and detect_system_dark())
+        css = Gtk.CssProvider()
+        css.load_from_data(build_gtk_css(theme).encode())
+        screen = self.get_screen()
+        Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        self.connect("destroy", lambda _window: Gtk.StyleContext.remove_provider_for_screen(screen, css))
+        install_note_header(self)
         self.set_default_size(460, 240)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.binding = NoteBinding(store, on_status=self._status_changed, preserve_cleared=True)
@@ -30,22 +43,23 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self._dismissing = False
         self._updating_project = False
 
-        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        layout.set_border_width(12)
+        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.add(layout)
-        self.project = Gtk.ComboBoxText()
-        self.project.get_accessible().set_name("Project")
-        self.project.set_halign(Gtk.Align.START)
-        layout.pack_start(self.project, False, False, 0)
-        self.editor = Gtk.TextView()
+        self.editor = Gtk.TextView(left_margin=18, right_margin=18, top_margin=16, bottom_margin=16,
+                                   pixels_above_lines=2, pixels_inside_wrap=2)
         self.editor.get_accessible().set_name("Note text")
         self.editor.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         scroll = Gtk.ScrolledWindow()
         scroll.add(self.editor)
         layout.pack_start(scroll, True, True, 0)
-        footer = Gtk.Box(spacing=8)
+        footer = Gtk.Box(spacing=10)
+        footer.get_style_context().add_class("note-footer")
         layout.pack_start(footer, False, False, 0)
-        self.status = Gtk.Label(label="Inbox", xalign=0)
+        self.project = Gtk.ComboBoxText()
+        self.project.get_accessible().set_name("Project")
+        footer.pack_start(self.project, False, False, 0)
+        self.status = Gtk.Label(label="Ctrl+Enter to save", xalign=0)
+        self.status.get_style_context().add_class("muted-label")
         self.status.set_line_wrap(True)
         self.status.get_accessible().set_role(Atk.Role.STATUSBAR)
         footer.pack_start(self.status, True, True, 0)
@@ -58,6 +72,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self.view_earlier.connect("clicked", self._view_earlier)
         footer.pack_start(self.view_earlier, False, False, 0)
         done = Gtk.Button.new_with_label("Done")
+        done.get_style_context().add_class("suggested-action")
         done.set_tooltip_text("Save and close (Ctrl+Enter or Escape)")
         done.connect("clicked", lambda _button: self.dismiss())
         footer.pack_start(done, False, False, 0)
@@ -88,6 +103,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         choice = selector.get_active_id()
         if choice == "new":
             dialog = Gtk.Dialog(title="New project", transient_for=self, modal=True)
+            dialog.get_style_context().add_class("markveil-window")
             dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
             dialog.add_button("Create", Gtk.ResponseType.ACCEPT)
             entry = Gtk.Entry(placeholder_text="Project name", activates_default=True, margin=8)
@@ -113,7 +129,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self.binding.edit(buffer.get_text(*buffer.get_bounds(), True))
 
     def _status_changed(self, binding: NoteBinding, text: str) -> None:
-        self.status.set_text(text or "Inbox")
+        self.status.set_text(text or "Ctrl+Enter to save")
         self.retry.set_visible(binding.error is not None)
         if text == "Saved" and binding.note:
             self._suggest(binding)
@@ -154,6 +170,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         notes = self._earlier_notes
         key = self._lookup_key
         dialog = Gtk.Dialog(title="Earlier note", transient_for=self, modal=True)
+        dialog.get_style_context().add_class("markveil-window")
         dialog.set_default_size(440, 300)
         dialog.add_button("Close", Gtk.ResponseType.CANCEL)
         dialog.add_button("Keep both", Gtk.ResponseType.REJECT)
