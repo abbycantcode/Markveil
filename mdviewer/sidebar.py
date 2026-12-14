@@ -659,7 +659,7 @@ class DocumentSidebar(Gtk.Box):
 
     def _handle_copy_review(self, _btn: Gtk.Button) -> None:
         source_name = self._current_file or "Document"
-        md = export_markdown(source_name, self._current_comments)
+        md = export_markdown(source_name, self._current_comments, include_metadata=False)
         ok = write_clipboard_text(md)
         if self._on_status_message:
             self._on_status_message(

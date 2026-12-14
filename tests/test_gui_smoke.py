@@ -2611,7 +2611,7 @@ def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_
         note = studio.note_store.append_excerpt(str(uuid4()), str(uuid4()), None, sample)
         note_tab = studio.open_note(note.id)
         note_tab.set_view_mode("preview")
-        _pump_events(0.3)
+        _wait_for(lambda: not note_tab.webview.is_loading(), "excerpt preview did not load")
         note_tab._eval_js("document.querySelector('.markdown-container a').click()")
         _wait_for(lambda: studio.get_active_tab() is source, "file reference did not focus its tab")
         if path.suffix == ".md":
@@ -2624,7 +2624,7 @@ def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_
         exported = tmp_path / "managed reference.md"
         exported.write_text(Excerpt("Note quote", note.title, source_note_id=note.id).markdown())
         ref_tab = studio.open_file(str(exported))
-        _pump_events(0.3)
+        _wait_for(lambda: not ref_tab.webview.is_loading(), "reference preview did not load")
         ref_tab._eval_js("document.querySelector('.markdown-container a').click()")
         _wait_for(lambda: studio.get_active_tab() is note_tab, "managed source reference did not open")
 

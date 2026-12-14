@@ -7,6 +7,7 @@ import re
 import sys
 import time
 from copy import deepcopy
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable
@@ -130,6 +131,15 @@ def _file_uri_to_path(uri: str) -> str:
         return url2pathname(unquote(parsed.path))
 
 
+@dataclass(frozen=True)
+class _DiskVersion:
+    """Check exact bytes even when the editor normalizes line endings."""
+
+    text: str
+    digest: str
+    etag: str | None
+
+
 class DocumentTab(Gtk.Box):
     """Self-contained document studio tab with Preview, Split, Edit, Watch Mode, Diff, and Search."""
 
@@ -247,9 +257,8 @@ class DocumentTab(Gtk.Box):
         self.pending_updates: int = 0
         self._file_monitor: Gio.FileMonitor | None = None
         self._watch_debounce_id: int = 0
-        self._ignore_monitor_until: float = 0.0
-        self._last_disk_text: str = ""
-        self._restored_disk_digest: str | None = None
+        self._disk_digest: str | None = None
+        self._conflict_digest: str | None = None
         self._remote_img_banner_dismissed: bool = False
 
         # Diff overlay state
@@ -296,19 +305,17 @@ class DocumentTab(Gtk.Box):
         self.vim_editor.set_enabled(vim_editing and not self.readonly)
 
         # Load initial content
-        if initial_text is not None:
-            text = initial_text
-        elif self.current_file:
-            text = self._read_disk_file(self.current_file)
-        else:
-            text = ""
-
-        self._last_disk_text = text
-        if restored is not None and restored.dirty and self.current_file:
-            self._last_disk_text = self._read_disk_file(self.current_file)
-            if restored.disk_digest != sha256(self._last_disk_text.encode("utf-8")).hexdigest():
-                self._restored_disk_digest = restored.disk_digest
-                self._conflict_infobar.show()
+        text = initial_text or ""
+        if self.current_file:
+            disk = self._read_disk_file(self.current_file)
+            if restored is not None and restored.dirty:
+                self._disk_digest = restored.disk_digest
+                if disk and disk.digest != self._disk_digest:
+                    self._show_conflict(disk)
+            elif disk:
+                self._disk_digest = disk.digest
+                if initial_text is None:
+                    text = disk.text
         self._record_revision(text)
         self._set_buffer_text(text, mark_clean=True)
         if restored is not None and restored.dirty:
@@ -355,16 +362,18 @@ class DocumentTab(Gtk.Box):
         # 1. Conflict InfoBar (dirty + file changed externally)
         self._conflict_infobar = Gtk.InfoBar()
         self._conflict_infobar.set_message_type(Gtk.MessageType.WARNING)
-        self._conflict_label = Gtk.Label(label="The file changed on disk while you were editing.")
+        self._conflict_label = Gtk.Label()
         self._conflict_label.set_xalign(0.0)
         self._conflict_label.set_line_wrap(True)
         self._conflict_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self._conflict_infobar.get_content_area().pack_start(
             self._conflict_label, True, True, 0
         )
-        self._conflict_infobar.add_button("Reload", 1).set_tooltip_text("Reload from disk")
-        self._conflict_infobar.add_button("Diff", 2).set_tooltip_text("Compare with the file on disk")
-        self._conflict_infobar.add_button("Keep edits", 3)
+        self._conflict_infobar.add_button("Discard & reload", 1)
+        self._conflict_infobar.add_button("Compare", 2)
+        self._keep_edits_btn = self._conflict_infobar.add_button("Allow overwrite", 3)
+        self._keep_edits_btn.set_tooltip_text("Allow your next save to replace this version on disk")
+        self._cancel_reload_btn = self._conflict_infobar.add_button("Cancel", Gtk.ResponseType.CANCEL)
         self._conflict_infobar.connect("response", self._on_conflict_response)
         self._conflict_infobar.show_all()
         self._conflict_infobar.set_no_show_all(True)
@@ -812,11 +821,6 @@ class DocumentTab(Gtk.Box):
             raise OSError(f"Could not save “{self.display_name}”: {self.note_binding.error}")
         comments_dirty = self.has_unexported_comments()
         keep_comments = comments_dirty or not self.current_file
-        disk_digest = None
-        if self.current_file and self.dirty:
-            disk_digest = self._restored_disk_digest or sha256(
-                self._last_disk_text.encode("utf-8")
-            ).hexdigest()
         cursor = self.source_buffer.get_iter_at_mark(self.source_buffer.get_insert())
         return TabSnapshot(
             display_name=self.display_name,
@@ -828,7 +832,7 @@ class DocumentTab(Gtk.Box):
             clipboard_was_html=self._clipboard_was_html,
             text=self.get_text() if not self.note_binding and (self.dirty or keep_comments) else None,
             dirty=self.dirty,
-            disk_digest=disk_digest,
+            disk_digest=self._disk_digest if self.current_file and self.dirty else None,
             comments=deepcopy(self.review_session.list()) if keep_comments else None,
             comments_dirty=comments_dirty,
             clipboard_project=self.clipboard_project,
@@ -892,17 +896,21 @@ class DocumentTab(Gtk.Box):
         finally:
             self._suppress_buffer_changed = False
 
-    def _read_file_text(self, path: str | Path) -> str:
-        newline = "" if self.clipboard_project else None
-        with Path(path).open(encoding="utf-8", errors="replace", newline=newline) as stream:
-            return stream.read()
-
-    def _read_disk_file(self, path: str) -> str:
+    def _read_disk_file(self, path: str, *, navigating: bool = False) -> _DiskVersion | None:
         try:
-            return self._read_file_text(path)
-        except OSError as exc:
-            self.show_notice(f"Could not read {Path(path).name}: {exc}", Gtk.MessageType.ERROR)
-            return ""
+            if not Path(path).is_file():
+                raise OSError("File is missing or inaccessible")
+            _, data, etag = Gio.File.new_for_path(path).load_contents(None)
+        except (OSError, GLib.Error) as exc:
+            self.show_notice(
+                f"Could not read {Path(path).name}: {exc}. Use Save As to keep a copy.",
+                Gtk.MessageType.ERROR,
+            )
+            return None
+        text = data.decode("utf-8", errors="replace")
+        if navigating or not self.clipboard_project:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        return _DiskVersion(text, sha256(data).hexdigest(), etag)
 
     def _configure_source_language(self) -> None:
         if self.view_mode == "preview":
@@ -928,6 +936,35 @@ class DocumentTab(Gtk.Box):
         self.last_updated_ts = ts
         self._update_watch_bar()
 
+    def _write_document(self, path: str, text: str) -> bool:
+        """Check the original contents on every write, independent of Watch."""
+        etag = None
+        try:
+            target = Path(path)
+            if self.current_file and (
+                path == self.current_file
+                or target.resolve() == Path(self.current_file)
+                or (target.exists() and Path(self.current_file).exists() and target.samefile(self.current_file))
+            ):
+                disk = self._read_disk_file(path)
+                if disk is None:
+                    return False
+                if disk.digest != self._disk_digest:
+                    self._show_conflict(disk)
+                    return False
+                etag = disk.etag
+
+            data = text.encode("utf-8")
+            # Check the etag again at replacement, and let GIO choose a safe
+            # write strategy for regular files, symbolic links and hard links.
+            Gio.File.new_for_path(path).replace_contents(data, etag, False, Gio.FileCreateFlags.NONE)
+        except (GLib.Error, OSError) as exc:
+            self.show_notice(f"Failed to save file: {exc}", Gtk.MessageType.ERROR)
+            return False
+        self._disk_digest = sha256(data).hexdigest()
+        self.pending_updates = 0
+        return True
+
     def save(self, target_path: str | None = None) -> bool:
         if self.readonly:
             self.show_notice("Document is open in read-only mode.", Gtk.MessageType.WARNING)
@@ -949,11 +986,7 @@ class DocumentTab(Gtk.Box):
 
         self.vim_editor.interrupt()
         text = self.get_text()
-        try:
-            self._ignore_monitor_until = time.monotonic() + 0.6
-            Path(dest).write_text(text, encoding="utf-8")
-        except OSError as exc:
-            self.show_notice(f"Failed to save file: {exc}", Gtk.MessageType.ERROR)
+        if not self._write_document(dest, text):
             return False
 
         old_file = self.current_file
@@ -961,9 +994,7 @@ class DocumentTab(Gtk.Box):
         self.display_name = Path(self.current_file).name
         self.dirty = False
         self.source_buffer.set_modified(False)
-        self._last_disk_text = text
-        self._restored_disk_digest = None
-        self._conflict_infobar.hide()
+        self._dismiss_conflict()
         self._record_revision(text)
         self._configure_source_language()
         self._refresh_agentic_meta()
@@ -984,19 +1015,22 @@ class DocumentTab(Gtk.Box):
         if not self.current_file:
             self.render_preview(initial_scroll_ratio=self.scroll_ratio)
             return
-        disk_text = self._read_disk_file(self.current_file)
-        self._apply_disk_text(disk_text, highlight_changes=highlight_changes, clear_conflict=True)
+        disk = self._read_disk_file(self.current_file)
+        if disk is None:
+            return
+        if self.dirty:
+            self._show_conflict(disk, manual_reload=True)
+            return
+        self._apply_disk_text(disk, highlight_changes=highlight_changes)
 
     def _apply_disk_text(
-        self, disk_text: str, *, highlight_changes: bool = True, clear_conflict: bool = False
+        self, disk: _DiskVersion, *, highlight_changes: bool = True
     ) -> None:
-        changed = compute_changed_lines(self.get_text(), disk_text) if highlight_changes else None
-        self._last_disk_text = disk_text
-        self._restored_disk_digest = None
-        if clear_conflict:
-            self._conflict_infobar.hide()
-        self._set_buffer_text(disk_text, mark_clean=True)
-        self._record_revision(disk_text)
+        changed = compute_changed_lines(self.get_text(), disk.text) if highlight_changes else None
+        self._disk_digest = disk.digest
+        self._conflict_infobar.hide()
+        self._set_buffer_text(disk.text, mark_clean=True)
+        self._record_revision(disk.text)
         self._refresh_agentic_meta()
         self.pending_updates = 0
         self._update_watch_bar()
@@ -1631,20 +1665,25 @@ class DocumentTab(Gtk.Box):
             return
 
         was_clean = not self.dirty
-        self._set_buffer_text(new_text, mark_clean=False)
-
-        if was_clean and self.current_file:
-            try:
-                self._ignore_monitor_until = time.monotonic() + 0.6
-                Path(self.current_file).write_text(new_text, encoding="utf-8")
-                self._last_disk_text = new_text
-                self.dirty = False
-                self.source_buffer.set_modified(False)
-                self._record_revision(new_text)
-            except OSError:
-                self.dirty = True
-        else:
-            self.dirty = True
+        # Keep the checkbox and existing edits undoable even if saving fails.
+        offset = next(i for i, (a, b) in enumerate(zip(old_text, new_text)) if a != b)
+        self.vim_editor.interrupt()
+        buffer = self.source_buffer
+        self._suppress_buffer_changed = True
+        buffer.begin_user_action()
+        try:
+            start = buffer.get_iter_at_offset(offset)
+            buffer.delete(start, buffer.get_iter_at_offset(offset + 1))
+            buffer.insert(start, new_text[offset])
+        finally:
+            buffer.end_user_action()
+            self._suppress_buffer_changed = False
+        self.dirty = True
+        if was_clean and self.current_file and self._write_document(self.current_file, new_text):
+            self.dirty = False
+            buffer.set_modified(False)
+            self._dismiss_conflict()
+            self._record_revision(new_text)
 
         if self.note_binding:
             self.note_binding.edit(new_text)
@@ -1986,6 +2025,10 @@ class DocumentTab(Gtk.Box):
             elif not self._confirm_standalone_leave():
                 return False
 
+        disk = self._read_disk_file(resolved, navigating=True)
+        if disk is None:
+            return False
+
         if push_history and self.current_file and self.current_file != resolved:
             self.history_back.append(self.current_file)
             self.history_forward.clear()
@@ -2013,14 +2056,12 @@ class DocumentTab(Gtk.Box):
         self.review_session = ReviewSession()
         self._load_sidecar_reviews()
 
-        text = self._read_disk_file(resolved)
-        self._last_disk_text = text
-        self._restored_disk_digest = None
+        self._disk_digest = disk.digest
         self._conflict_infobar.hide()
         self.revisions.clear()
         self.revision_count = 0
-        self._record_revision(text)
-        self._set_buffer_text(text, mark_clean=True)
+        self._record_revision(disk.text)
+        self._set_buffer_text(disk.text, mark_clean=True)
         self._configure_source_language()
         self._refresh_agentic_meta()
         if self.watch_enabled:
@@ -2127,8 +2168,6 @@ class DocumentTab(Gtk.Box):
     ) -> None:
         if self._cleaned_up or not self.watch_enabled:
             return
-        if time.monotonic() < self._ignore_monitor_until:
-            return
         if event_type not in (
             Gio.FileMonitorEvent.CHANGED,
             Gio.FileMonitorEvent.CHANGES_DONE_HINT,
@@ -2146,15 +2185,8 @@ class DocumentTab(Gtk.Box):
         self._watch_debounce_id = 0
         if self._cleaned_up or not self.watch_enabled or not self.current_file:
             return False
-        path = Path(self.current_file)
-        if not path.is_file():
-            return False
-        try:
-            disk_text = self._read_file_text(path)
-        except OSError:
-            return False
-
-        if disk_text == self._last_disk_text:
+        disk = self._read_disk_file(self.current_file)
+        if disk is None or disk.digest == self._disk_digest:
             return False
 
         if self.watch_paused:
@@ -2164,11 +2196,10 @@ class DocumentTab(Gtk.Box):
             return False
 
         if self.dirty:
-            self._conflict_infobar.show_all()
-            self._conflict_infobar.show()
+            self._show_conflict(disk)
             return False
 
-        self._apply_disk_text(disk_text)
+        self._apply_disk_text(disk)
         return False
 
     def _update_watch_bar(self) -> None:
@@ -2355,32 +2386,66 @@ class DocumentTab(Gtk.Box):
         self.render_preview(initial_scroll_ratio=0.0)
         self._notify_state_changed()
 
-    def _on_conflict_response(self, bar: Gtk.InfoBar, response_id: int) -> None:
-        if response_id == 1:  # Reload from Disk
-            bar.hide()
-            self.reload_from_disk(highlight_changes=True)
-        elif response_id == 2:  # View Diff (Disk vs Buffer)
-            if self.current_file:
-                disk_text = self._read_disk_file(self.current_file)
-                buf_text = self.get_text()
+    def _dismiss_conflict(self) -> None:
+        self._conflict_infobar.hide()
+        if self.diff_active and self._diff_source_kind == "conflict":
+            self.hide_diff_overlay()
 
-                def _regen(m: str) -> DiffReport:
-                    return diff_texts(
-                        disk_text,
-                        buf_text,
-                        old_label="On Disk",
-                        new_label="Your Edits",
-                        mode=m,
-                    )
+    def _show_conflict(self, disk: _DiskVersion, *, manual_reload: bool = False) -> None:
+        # Keep the version offered to the user stable across further Watch events.
+        if self._conflict_infobar.get_visible():
+            if self._cancel_reload_btn.get_visible() == manual_reload:
+                return
+            self._dismiss_conflict()
+        self._conflict_digest = disk.digest
+        self._conflict_label.set_text(
+            "Reloading will discard your unsaved edits."
+            if manual_reload else
+            "File changed on disk. Save a copy with Ctrl+Shift+S or choose which version to keep."
+        )
+        self._keep_edits_btn.set_visible(not manual_reload)
+        self._cancel_reload_btn.set_visible(manual_reload)
+        self._conflict_infobar.set_show_close_button(not manual_reload)
+        self._conflict_infobar.show()
 
-                self.show_diff_report(
-                    _regen("unified"), "conflict", mode="unified", regenerate_fn=_regen
+    def _on_conflict_response(self, _bar: Gtk.InfoBar, response_id: int) -> None:
+        if response_id not in (1, 2, 3) or not self.current_file:
+            self._dismiss_conflict()
+            return
+
+        disk = self._read_disk_file(self.current_file)
+        if disk is None:
+            return
+        if response_id == 2:  # Compare the latest disk version with the draft.
+            self._conflict_digest = disk.digest
+            buf_text = self.get_text()
+
+            def _regen(m: str) -> DiffReport:
+                return diff_texts(
+                    disk.text, buf_text, old_label="On Disk", new_label="Your Edits", mode=m,
                 )
-        elif response_id == 3:  # Keep My Edits
-            bar.hide()
-            self._restored_disk_digest = None
-            if self.current_file:
-                self._last_disk_text = self._read_disk_file(self.current_file)
+
+            self.show_diff_report(
+                _regen("unified"), "conflict", mode="unified", regenerate_fn=_regen
+            )
+            return
+        if disk.digest != self._conflict_digest:
+            self._conflict_digest = disk.digest
+            self._conflict_label.set_text("File changed again. Compare the latest version before continuing.")
+            if self.diff_active and self._diff_source_kind == "conflict":
+                self.hide_diff_overlay()
+            return
+
+        self._dismiss_conflict()
+        if response_id == 1:  # Discard & reload
+            self._apply_disk_text(disk)
+        else:  # Allow overwrite on the next save, subject to another version check.
+            self._disk_digest = disk.digest
+            self.dirty = True
+            self.source_buffer.set_modified(True)
+            self._notify_state_changed()
+            if self._on_status_message:
+                self._on_status_message("Kept your edits. Press Ctrl+S to replace the version on disk.")
 
     def _on_remote_img_response(self, bar: Gtk.InfoBar, response_id: int) -> None:
         bar.hide()

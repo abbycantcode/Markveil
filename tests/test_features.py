@@ -382,7 +382,7 @@ class TestReviewComments:
         assert session.delete("missing-id") is False
         assert len(session) == 1
 
-        md = review_comments.export_markdown("/tmp/PLAN.md", session.list())
+        md = review_comments.export_markdown("/tmp/PLAN.md", session.list(), include_metadata=False)
         expected = (
             "# Review: PLAN.md\n\n"
             "## Architecture\n\n"
@@ -425,6 +425,7 @@ class TestReviewComments:
         assert loaded[1].heading == "Security"
         assert loaded[1].quote == ""
         assert loaded[1].feedback == "Confirm CSP nonce behavior."
+        assert loaded == session.list()
 
         # Exact Markdown round-trip parity
         re_exported = review_comments.export_markdown(str(doc), loaded)
@@ -434,6 +435,60 @@ class TestReviewComments:
         count = session2.load_from_sidecar(sidecar)
         assert count == 2
         assert session2.has_unexported_changes is False
+
+    def test_headings_and_examples_inside_feedback_are_not_new_comments(self, tmp_path):
+        session = review_comments.ReviewSession()
+        session.add("Rollout", "Before\n\nAfter", "## Rollback\n\nSpecify a limit.", line=14)
+        example = review_comments.export_markdown("Example.md", session.list())
+        session.add("Rollout", "", f"Try this:\n\n```md\n{example}```\n\n## Also\nVerify.", line=35)
+        session.add("C#", "_No review comments._", "Keep this label.")
+
+        path = tmp_path / "PLAN.review.md"
+        path.write_text(review_comments.export_markdown("PLAN.md", session.list()))
+        assert review_comments.load_review_markdown(path) == session.list()
+        path.write_text(path.read_text().replace("Verify.", "Retest."))
+        assert review_comments.load_review_markdown(path)[1].feedback.endswith("Retest.")
+
+    def test_legacy_sidecar_with_repeated_sections_and_empty_review(self, tmp_path):
+        path = tmp_path / "PLAN.review.md"
+        path.write_text(
+            "# Review: PLAN.md\n\n## Release\n\n> first\n\nFeedback:\nPlease check.\n"
+            "\n## Release\n\n**Feedback:** Another point.\n"
+        )
+        first, second = review_comments.load_review_markdown(path)
+        assert first.id != second.id
+        assert first.line is second.line is None
+        assert first.quote == "first"
+        assert [first.feedback, second.feedback] == ["Please check.", "Another point."]
+        path.write_text(review_comments.export_markdown("PLAN.md", []))
+        assert review_comments.load_review_markdown(path) == []
+
+    def test_duplicated_marker_keeps_comments_independently_editable(self, tmp_path):
+        session = review_comments.ReviewSession()
+        original = session.add("Overview", "Quote", "Question?", line=9)
+        path = tmp_path / "PLAN.review.md"
+        text = review_comments.export_markdown("PLAN.md", [original, original])
+        path.write_text(text)
+        first, second = review_comments.load_review_markdown(path)
+        assert first == original
+        assert first.id != second.id
+        assert second.feedback == first.feedback
+
+    def test_legacy_prefix_and_damaged_metadata_keep_visible_feedback(self, tmp_path):
+        session = review_comments.ReviewSession()
+        original = session.add("Release", "", "Check the title.\n\n## Example", line=5)
+        original.created_at = "2025-04-01T11:12:13+00:00"
+        other = session.add("Rollout", "", "Keep the date.", line=8)
+        path = tmp_path / "PLAN.review.md"
+        exported = review_comments.export_markdown("PLAN.md", session.list())
+        path.write_text(
+            "# Review: PLAN.md\n\n## Old\n\nFeedback:\nOriginal.\n\n"
+            + exported.removeprefix("# Review: PLAN.md\n\n").replace("line=8", "line=unknown")
+        )
+        legacy, loaded, damaged = review_comments.load_review_markdown(path)
+        assert legacy.feedback == "Original."
+        assert loaded == original
+        assert damaged.feedback == other.feedback and damaged.line is None
 
 
 # ---------------------------------------------------------------------------
