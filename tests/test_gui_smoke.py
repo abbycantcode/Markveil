@@ -2562,6 +2562,7 @@ def test_exported_excerpt_source_link_opens_encoded_path_at_range(tmp_path):
     def verify(studio):
         tab = studio.get_active_tab()
         assert tab is not None
+        _wait_for(lambda: not tab.webview.is_loading(), "exported excerpt did not load")
         activated = []
         tab._eval_js(
             """(() => {
@@ -2581,13 +2582,18 @@ def test_exported_excerpt_source_link_opens_encoded_path_at_range(tmp_path):
 
         highlighted = []
         deadline = time.monotonic() + 4
-        while not highlighted and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
+            highlighted.clear()
             tab._eval_js(
                 """Array.from(document.querySelectorAll('.mdv-line-highlight'))
                     .map(el => el.textContent.trim()).join('|')""",
-                lambda result: highlighted.append(result) if result else None,
+                highlighted.append,
             )
-            _pump_events(0.05)
+            # Allow only one outstanding query while WebKit loads the source.
+            while not highlighted and time.monotonic() < deadline:
+                _pump_events(0.05)
+            if highlighted and highlighted[0]:
+                break
         assert highlighted == ["Selected||End of selection"]
 
     _run_app_scenario(app, verify)
