@@ -25,7 +25,7 @@ from pygments.lexers import get_lexer_by_name
 import yaml
 
 from mdviewer.client_js import get_client_js
-from mdviewer.sanitizer import sanitize_html
+from mdviewer.sanitizer import RenderPlaceholders, sanitize_html
 from mdviewer.themes import (
     get_bg_hex,
     get_document_css,
@@ -282,9 +282,34 @@ def render_front_matter_html(meta: dict | None) -> str:
     if not meta:
         return ""
 
+    # PyYAML aliases share objects. Check the cost of the expanded representation
+    # before calling str() on any container, including nested lists and mappings.
+    remaining_items = 2048
+    remaining_chars = 65536
+
+    def fits(value: object, depth: int = 0) -> bool:
+        nonlocal remaining_items, remaining_chars
+        if depth > 12 or remaining_items <= 0 or remaining_chars <= 0:
+            return False
+        remaining_items -= 1
+        if isinstance(value, dict):
+            return all(fits(k, depth + 1) and fits(v, depth + 1) for k, v in value.items())
+        if isinstance(value, (list, tuple, set)):
+            return all(fits(item, depth + 1) for item in value)
+        try:
+            remaining_chars -= len(value) if isinstance(value, (str, bytes)) else len(str(value))
+        except ValueError:  # Integer too large for decimal conversion.
+            return False
+        return remaining_chars >= 0
+
     rows: list[str] = []
     for k, v in meta.items():
-        if isinstance(v, list):
+        if not fits(k):
+            rows.append('<tr><td colspan="2">…</td></tr>')
+            break
+        if not fits(v):
+            val_str = "…"
+        elif isinstance(v, list):
             val_str = ", ".join(html.escape(str(item), quote=True) for item in v)
         elif v is None:
             val_str = ""
@@ -766,6 +791,7 @@ class _DomainWildcardInlineProcessor(InlineProcessor):
 class _PreprocessContext:
     text: str
     placeholders: dict[str, str]
+    placeholder_source: dict[str, str]
     block_line_ranges: dict[str, tuple[int, int]]
     token_prefix: str
 
@@ -814,6 +840,7 @@ def _preprocess_code_first(
     """Protect 3+ backtick/tilde fences first, then inline code, then math."""
     token_prefix = f"XMDPX{secrets.token_hex(4).upper()}"
     placeholders: dict[str, str] = {}
+    placeholder_source: dict[str, str] = {}
     protected_code_blocks: dict[str, str] = {}
     block_line_ranges: dict[str, tuple[int, int]] = {}
     counter = 0
@@ -888,6 +915,9 @@ def _preprocess_code_first(
             block_line_ranges[tok] = (start_line, end_line)
             out_parts.append(tok)
 
+        if tok in placeholders:
+            placeholder_source[tok] = raw_fence
+
     text = "".join(out_parts)
 
     # 2. Transform GitHub alerts while fenced code blocks are protected.
@@ -906,6 +936,7 @@ def _preprocess_code_first(
     # 4. Extract display math blocks: $$ ... $$ and \[ ... \]
     def repl_display_math(m: re.Match[str]) -> str:
         tok = next_token("MATHBLOCK")
+        placeholder_source[tok] = m[0]
         placeholders[tok] = _make_math_block_container(m.group(1))
         return f"\n\n{tok}\n\n"
 
@@ -917,6 +948,7 @@ def _preprocess_code_first(
     # 5. Extract inline math: $...$ and \(...\)
     def repl_inline_math(m: re.Match[str]) -> str:
         tok = next_token("MATHINLINE")
+        placeholder_source[tok] = m[0]
         placeholders[tok] = _make_math_inline_container(m.group(1))
         return tok
 
@@ -938,6 +970,7 @@ def _preprocess_code_first(
     return _PreprocessContext(
         text=text,
         placeholders=placeholders,
+        placeholder_source=placeholder_source,
         block_line_ranges=block_line_ranges,
         token_prefix=token_prefix,
     )
@@ -1507,8 +1540,13 @@ def _render_structured_document(
                 "</details>"
             )
         elif kind == "yaml":
-            docs = list(yaml.safe_load_all(text))
-            valid_message += f" ({len(docs)} doc)"
+            try:
+                count = sum(1 for _ in yaml.safe_load_all(text))
+                valid_message += f" ({count} doc)"
+            except (AttributeError, ValueError, OverflowError, RecursionError):
+                # PyYAML's scalar constructors can raise native Python exceptions,
+                # e.g. for a malformed explicit timestamp or an invalid date.
+                error = "Invalid value or excessive nesting"
         elif kind == "toml":
             tomllib.loads(text)
     except json.JSONDecodeError as exc:
@@ -1895,25 +1933,19 @@ def _convert_markdown(
     finally:
         task_ext.set_source_lines([])
 
+    placeholders = None
     if ctx.placeholders:
         raw_md_html = _unwrap_block_placeholders(raw_md_html, ctx.token_prefix)
+        placeholders = RenderPlaceholders(
+            ctx.token_prefix, ctx.placeholders, ctx.placeholder_source,
+        )
 
-    # Sanitize Markdown HTML BEFORE restoring trusted escaped Mermaid/KaTeX/Code/front-matter.
     sanitized_html, blocked_remote_images = sanitize_html(
         raw_md_html,
         allow_remote_images=allow_remote_images,
+        placeholders=placeholders,
     )
-    sanitized_html = _wrap_tables(sanitized_html)
-
-    if ctx.placeholders:
-        ph_re = re.compile(
-            rf"{re.escape(ctx.token_prefix)}(?:MERMAID|MATHBLOCK|MATHINLINE|CODEBLOCK)\d+X"
-        )
-        sanitized_html = ph_re.sub(
-            lambda m: ctx.placeholders.get(m.group(0), m.group(0)),
-            sanitized_html,
-        )
-    return sanitized_html, blocked_remote_images
+    return _wrap_tables(sanitized_html), blocked_remote_images
 
 
 def render_paragraph_slice(text: str, *, theme: str, hard_breaks: bool) -> str | None:

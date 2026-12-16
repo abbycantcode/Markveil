@@ -217,6 +217,19 @@ class TestContextInspector:
         assert r6.is_skill_doc is True
         assert r6.warnings == []
 
+    def test_metadata_fields_ignore_nested_yaml_containers(self):
+        from mdviewer.agentic_env import sync_live_metadata
+
+        text = (
+            "---\nname: Example\ndescription: &items [*items]\n"
+            "globs: ['*.md', *items]\ntriggers: *items\n---\n# Guide\n"
+        )
+        report = context_inspector.analyze_document(text, file_path="SKILL.md")
+        assert any("description" in warning for warning in report.warnings)
+        meta = sync_live_metadata({}, text, 10)
+        assert meta["globs"] == ["*.md"]
+        assert meta["triggers"] == []
+
     def test_mdc_rule_and_agent_checks(self, tmp_path):
         mdc_path = tmp_path / ".cursor" / "rules" / "style.mdc"
         mdc_path.parent.mkdir(parents=True)

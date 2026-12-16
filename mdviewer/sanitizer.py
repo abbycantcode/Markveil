@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import html
 from html.parser import HTMLParser
 import re
@@ -139,6 +140,7 @@ _SAFE_RASTER_DATA_RE = re.compile(
     re.IGNORECASE,
 )
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_ARIA_NAME_RE = re.compile(r"aria-[a-z0-9_-]+")
 
 
 def _clean_url(raw_url: str) -> str:
@@ -192,7 +194,7 @@ def _classify_img_src(raw_url: str, allow_remote_images: bool) -> tuple[str, str
 def _is_allowed_attr(tag: str, attr_name: str) -> bool:
     if attr_name.startswith("on") or attr_name in ("srcdoc", "formaction"):
         return False
-    if attr_name in GLOBAL_ALLOWED_ATTRS or attr_name.startswith("aria-"):
+    if attr_name in GLOBAL_ALLOWED_ATTRS or _ARIA_NAME_RE.fullmatch(attr_name):
         return True
     allowed_for_tag = TAG_ALLOWED_ATTRS.get(tag)
     return bool(allowed_for_tag and attr_name in allowed_for_tag)
@@ -212,12 +214,32 @@ def _format_attrs(attrs: list[tuple[str, str | None]]) -> str:
     return " " + " ".join(parts)
 
 
+@dataclass(slots=True)
+class RenderPlaceholders:
+    """Only the renderer supplies trusted markup. Attributes use literal source."""
+
+    prefix: str
+    markup: dict[str, str]
+    source: dict[str, str]
+    pattern: re.Pattern[str] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.pattern = re.compile(rf"{re.escape(self.prefix)}[A-Z]+\d+X")
+
+    def restore(self, text: str, *, attribute: bool) -> str:
+        if self.prefix not in text:
+            return text
+        values = self.source if attribute else self.markup
+        return self.pattern.sub(lambda m: values.get(m[0], m[0]), text)
+
+
 class _SanitizingHTMLParser(HTMLParser):
     """Streaming allowlist HTML sanitizer."""
 
-    def __init__(self, allow_remote_images: bool = False) -> None:
+    def __init__(self, allow_remote_images: bool, placeholders: RenderPlaceholders | None) -> None:
         super().__init__(convert_charrefs=True)
         self.allow_remote_images = allow_remote_images
+        self._placeholders = placeholders
         self.blocked_remote_img_count = 0
         self._out: list[str] = []
         self._strip_stack: list[str] = []
@@ -292,9 +314,10 @@ class _SanitizingHTMLParser(HTMLParser):
         if self._strip_stack:
             return
         if "&" in data or "<" in data or ">" in data:
-            self._out.append(html.escape(data, quote=False))
-        else:
-            self._out.append(data)
+            data = html.escape(data, quote=False)
+        if self._placeholders:
+            data = self._placeholders.restore(data, attribute=False)
+        self._out.append(data)
 
     def handle_comment(self, data: str) -> None:
         # Strip HTML comments to prevent parser-differential or conditional comment attacks.
@@ -307,6 +330,11 @@ class _SanitizingHTMLParser(HTMLParser):
         return
 
     def _render_start_tag(self, tag: str, attrs: list[tuple[str, str | None]]) -> str | None:
+        # Restore plain text before URL checks and attribute escaping.
+        if self._placeholders and attrs:
+            for index, (name, value) in enumerate(attrs):
+                if value and self._placeholders.prefix in value:
+                    attrs[index] = (name, self._placeholders.restore(value, attribute=True))
         if tag == "input":
             return self._render_input_tag(attrs)
         if tag == "img":
@@ -451,14 +479,16 @@ class _SanitizingHTMLParser(HTMLParser):
         return f"<img{_format_attrs(filtered)}>"
 
 
-def sanitize_html(raw_html: str, allow_remote_images: bool = False) -> tuple[str, int]:
+def sanitize_html(
+    raw_html: str, allow_remote_images: bool = False, *, placeholders: RenderPlaceholders | None = None
+) -> tuple[str, int]:
     """Sanitize raw HTML using an allowlist parser.
 
     Returns ``(sanitized_html, blocked_remote_img_count)``.
     """
     if not raw_html:
         return "", 0
-    parser = _SanitizingHTMLParser(allow_remote_images=allow_remote_images)
+    parser = _SanitizingHTMLParser(allow_remote_images, placeholders)
     parser.feed(raw_html)
     parser.close()
     return parser.get_html(), parser.blocked_remote_img_count

@@ -292,15 +292,9 @@ def _coerce_str_tuple(value: Any) -> tuple[str, ...]:
         items = [part.strip() for part in value.split(",") if part.strip()]
         return tuple(items)
     if isinstance(value, (list, tuple)):
-        out: list[str] = []
-        for item in value:
-            if item is not None:
-                s = str(item).strip()
-                if s:
-                    out.append(s)
-        return tuple(out)
-    s = str(value).strip()
-    return (s,) if s else ()
+        # Only flat strings are valid here. Nested YAML aliases can be cyclic.
+        return tuple(item.strip() for item in value if isinstance(item, str) and item.strip())
+    return ()
 
 
 def _coerce_bool(value: Any) -> bool:
