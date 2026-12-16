@@ -45,11 +45,11 @@ class _ProjectRow(Gtk.Box):
         button.set_tooltip_text(name)
         button.get_accessible().set_name(name)
 
-    def update(self, *, ready: bool, active: bool, observing: bool) -> None:
+    def update(self, *, ready: bool, active: bool, observing: bool, all_paused: bool) -> None:
         state = "Paused"
         if not ready:
             state = "Starting…"
-        elif active:
+        elif active and not all_paused:
             state = "Recording" if observing else "Waiting for capture"
         self.state.set_text(state)
         style = self.state.get_style_context()
@@ -62,7 +62,7 @@ class _ProjectRow(Gtk.Box):
         else:
             style.remove_class("project-recording")
             toggle_style.remove_class("recording-stop")
-        self.toggle.set_sensitive(ready)
+        self.toggle.set_sensitive(ready and not all_paused)
         self.open.set_sensitive(ready)
         self.toggle.get_image().set_from_icon_name(icon, Gtk.IconSize.MENU)
         verb = "Pause" if active else "Resume"
@@ -196,6 +196,10 @@ class Picker(Gtk.ApplicationWindow):
         self.remove = self._menu_action(items, "Remove", self._remove_selected)
         items.pack_start(Gtk.Separator(), False, False, 3)
         self.capture = self._menu_action(items, "Capture Current", self.app.capture_current)
+        self.pause_all = self._menu_action(
+            items, "Pause all capture", lambda: self.app.set_all_paused(not self.app.all_paused),
+        )
+        self.pause_all.set_no_show_all(True)
         self.pause = self._menu_action(items, "Pause capture", self.app.toggle_pause)
         self.pause.set_no_show_all(True)
         self.enable = self._menu_action(items, "Enable capture…", self._toggle_capture)
@@ -284,8 +288,16 @@ class Picker(Gtk.ApplicationWindow):
         has_projects = bool(self.app.projects)
         enabled = self.app.preferences.enabled
         capture_label = "history capture" if has_projects else "capture"
+        suspended = self.app.all_paused
+        self.pause_all.set_visible(suspended or has_projects or enabled)
+        self.pause_all.get_child().set_text("Resume all capture" if suspended else "Pause all capture")
+        self.capture.set_sensitive(not suspended)
+        self.enable.set_sensitive(not suspended or enabled)
+        self.mirror_project_clips.set_sensitive(not suspended)
         self.enable.get_child().set_text(f"{'Disable' if enabled else 'Enable'} {capture_label}…")
-        self.pause.set_visible(enabled and self.app.capture_available)
+        self.pause.set_visible(
+            enabled and self.app.capture_available and (has_projects or self.app.paused) and not suspended
+        )
         self.pause.get_child().set_text(f"{'Resume' if self.app.paused else 'Pause'} {capture_label}")
         self.retry.set_visible(bool(self.app.capture_error) or self.app.disable_pending)
         self.retry.get_child().set_text("Retry saving opt-out" if self.app.disable_pending else "Retry observation")
@@ -311,7 +323,7 @@ class Picker(Gtk.ApplicationWindow):
     def _refresh_projects(self) -> None:
         projects = self.app.projects
         at_limit = len(projects) >= MAX_PROJECTS
-        self.add_project.set_sensitive(not at_limit)
+        self.add_project.set_sensitive(not at_limit and not self.app.all_paused)
         limit_message = f"Close a project to start another ({MAX_PROJECTS} maximum)."
         self.add_project.set_tooltip_text(limit_message if at_limit else "New clipboard project")
         self.add_project.get_accessible().set_description(limit_message if at_limit else "")
@@ -332,6 +344,7 @@ class Picker(Gtk.ApplicationWindow):
                 ready=project.ready,
                 active=token == self.app.active_project,
                 observing=self.app.observing and not self.app.locked,
+                all_paused=self.app.all_paused,
             )
         self.project_list.set_visible(bool(projects))
         self.list_area.set_size_request(-1, 96 if projects else -1)
@@ -341,7 +354,9 @@ class Picker(Gtk.ApplicationWindow):
         capture = "Clipboard history capture" if self.app.projects else "Capture"
         if self.app.capture_error:
             notices.append(self.app.capture_error)
-        if not self.app.capture_error or self.app.projects:
+        if self.app.all_paused:
+            notices.append("All capture paused.")
+        elif not self.app.capture_error or self.app.projects:
             if self.app.paused:
                 notices.append(f"{capture} is paused." if self.app.projects else "Capture paused.")
             elif not self.app.preferences.enabled:

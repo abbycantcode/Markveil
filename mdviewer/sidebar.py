@@ -15,6 +15,7 @@ from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer.clipboard import write_clipboard_text  # noqa: E402
 from mdviewer.context_inspector import DocumentContextReport, SectionStats  # noqa: E402
+from mdviewer.controls import ActionMenu, icon_button  # noqa: E402
 from mdviewer.env_browser import AgenticEnvBrowser  # noqa: E402
 from mdviewer.markdown_engine import HeadingItem  # noqa: E402
 from mdviewer.review_comments import (  # noqa: E402
@@ -44,6 +45,8 @@ class DocumentSidebar(Gtk.Box):
         on_add_comment: Callable[[], None] | None = None,
         on_comment_clicked: Callable[[ReviewComment], None] | None = None,
         on_edit_comment: Callable[[ReviewComment], None] | None = None,
+        on_toggle_resolved: Callable[[ReviewComment], None] | None = None,
+        on_reattach_comment: Callable[[ReviewComment], None] | None = None,
         on_delete_comment: Callable[[str], None] | None = None,
         on_comments_exported: Callable[[str], None] | None = None,
         on_open_agentic_file: Callable[[str], None] | None = None,
@@ -60,6 +63,8 @@ class DocumentSidebar(Gtk.Box):
         self._on_add_comment = on_add_comment
         self._on_comment_clicked = on_comment_clicked
         self._on_edit_comment = on_edit_comment
+        self._on_toggle_resolved = on_toggle_resolved
+        self._on_reattach_comment = on_reattach_comment
         self._on_delete_comment = on_delete_comment
         self._on_comments_exported = on_comments_exported
         self._on_open_agentic_file = on_open_agentic_file
@@ -195,33 +200,17 @@ class DocumentSidebar(Gtk.Box):
         self._comments_count_label.get_style_context().add_class("sidebar-section-title")
         self._comments_count_label.set_no_show_all(True)
 
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        actions.set_margin_top(8)
-        actions.set_margin_start(12)
-        actions.set_margin_end(12)
-
-        self._add_comment_btn = Gtk.Button(label="Add")
-        self._add_comment_btn.get_style_context().add_class("sidebar-primary-btn")
-        self._add_comment_btn.set_tooltip_text("Add review comment (Ctrl+Shift+M)")
+        actions = Gtk.Box(spacing=2, margin_top=2, margin_end=8)
+        actions.pack_start(self._comments_count_label, True, True, 0)
+        self._add_comment_btn = icon_button("list-add-symbolic", "Add review comment (Ctrl+Shift+M)")
         self._add_comment_btn.connect("clicked", self._handle_add_comment)
-        actions.pack_start(self._add_comment_btn, False, False, 0)
-
-        self._export_review_btn = Gtk.Button(label="Export…")
-        self._export_review_btn.get_style_context().add_class("sidebar-action-btn")
-        self._export_review_btn.set_tooltip_text("Export Review Comments as Markdown file")
-        self._export_review_btn.set_sensitive(False)
-        self._export_review_btn.connect("clicked", self._handle_export_review)
-        actions.pack_end(self._export_review_btn, False, False, 0)
-
-        self._copy_review_btn = Gtk.Button(label="Copy")
-        self._copy_review_btn.get_style_context().add_class("sidebar-action-btn")
-        self._copy_review_btn.set_tooltip_text("Copy Review Markdown to clipboard")
-        self._copy_review_btn.set_sensitive(False)
-        self._copy_review_btn.connect("clicked", self._handle_copy_review)
-        actions.pack_end(self._copy_review_btn, False, False, 0)
-
+        actions.add(self._add_comment_btn)
+        self._review_menu = ActionMenu("Review actions")
+        self._copy_open_btn = self._review_menu.action("Copy open", lambda: self._handle_copy_review(True))
+        self._copy_review_btn = self._review_menu.action("Copy all", self._handle_copy_review)
+        self._export_review_btn = self._review_menu.action("Export comments…", self.export_review_dialog)
+        actions.add(self._review_menu)
         outer.pack_start(actions, False, False, 0)
-        outer.pack_start(self._comments_count_label, False, False, 0)
 
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -453,7 +442,6 @@ class DocumentSidebar(Gtk.Box):
 
                     for lbl_text, target in normalized_links:
                         link_btn = Gtk.Button(label=lbl_text)
-                        link_btn.get_style_context().add_class("sidebar-action-btn")
                         link_btn.set_focus_on_click(False)
                         link_btn.set_tooltip_text(target)
                         link_btn.sibling_path = target  # type: ignore[attr-defined]
@@ -562,10 +550,13 @@ class DocumentSidebar(Gtk.Box):
         self._add_comment_btn.set_sensitive(has_active_document)
 
         count = len(comments)
-        self._comments_count_label.set_text(
-            f"{count} comment" if count == 1 else f"{count} comments"
-        )
+        open_count = sum(not item.resolved for item in comments)
+        summary = f"{count} comment" if count == 1 else f"{count} comments"
+        self._comments_count_label.set_text(summary if open_count == count else f"{open_count} open")
         self._comments_count_label.set_visible(count > 0)
+        self._copy_open_btn.set_visible(0 < open_count < count)
+        self._copy_open_btn.set_sensitive(open_count > 0)
+        self._review_menu.set_sensitive(count > 0)
         self._copy_review_btn.set_sensitive(count > 0)
         self._export_review_btn.set_sensitive(count > 0)
 
@@ -586,37 +577,42 @@ class DocumentSidebar(Gtk.Box):
         for comment in comments:
             row = Gtk.ListBoxRow()
             row.comment_item = comment  # type: ignore[attr-defined]
-            row.set_tooltip_text("Click to jump to this section")
+            row.set_tooltip_text("Go to quoted passage" if comment.quote else "Go to section")
 
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
             card.get_style_context().add_class("review-comment-card")
 
             hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            if comment.resolved:
+                done = Gtk.Image.new_from_icon_name("emblem-ok-symbolic", Gtk.IconSize.MENU)
+                done.get_accessible().set_name("Resolved")
+                done.set_tooltip_text("Resolved")
+                hdr.add(done)
             heading_lbl = Gtk.Label(label=comment.heading)
             heading_lbl.get_style_context().add_class("sidebar-section-title")
             heading_lbl.set_xalign(0.0)
             heading_lbl.set_ellipsize(Pango.EllipsizeMode.END)
             hdr.pack_start(heading_lbl, True, True, 0)
 
-            edit_btn = Gtk.Button(label="Edit")
-            edit_btn.get_style_context().add_class("sidebar-action-btn")
-            edit_btn.set_focus_on_click(False)
-            edit_btn.connect("clicked", self._handle_edit_comment_clicked, comment)
-            hdr.pack_end(edit_btn, False, False, 0)
-
-            del_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic", Gtk.IconSize.MENU)
-            del_btn.set_tooltip_text("Delete comment")
-            del_btn.get_accessible().set_name("Delete comment")
-            del_btn.set_focus_on_click(False)
-            del_btn.connect("clicked", self._handle_delete_comment_clicked, comment.id)
-            hdr.pack_end(del_btn, False, False, 0)
+            menu = ActionMenu(f"Comment actions for {comment.heading}")
+            if self._on_toggle_resolved:
+                menu.action("Reopen" if comment.resolved else "Resolve",
+                            lambda item=comment: self._on_toggle_resolved(item))
+            if self._on_edit_comment:
+                menu.action("Edit…", lambda item=comment: self._on_edit_comment(item))
+            if self._on_reattach_comment:
+                menu.action("Reattach", lambda item=comment: self._on_reattach_comment(item))
+            if self._on_delete_comment:
+                menu.action("Delete comment", lambda item=comment: self._on_delete_comment(item.id))
+            hdr.pack_end(menu, False, False, 0)
             card.pack_start(hdr, False, False, 0)
 
             if comment.quote:
                 snippet = comment.quote.replace("\n", " ")
                 if len(snippet) > 140:
                     snippet = snippet[:137] + "…"
-                quote_lbl = Gtk.Label(label=f'"{snippet}"')
+                quote_lbl = Gtk.Label(label=snippet)
+                quote_lbl.get_style_context().add_class("review-quote")
                 quote_lbl.get_style_context().add_class("muted-label")
                 quote_lbl.set_xalign(0.0)
                 quote_lbl.set_line_wrap(True)
@@ -647,19 +643,12 @@ class DocumentSidebar(Gtk.Box):
         if comment is not None and self._on_comment_clicked:
             self._on_comment_clicked(comment)
 
-    def _handle_edit_comment_clicked(
-        self, _btn: Gtk.Button, comment: ReviewComment
-    ) -> None:
-        if self._on_edit_comment:
-            self._on_edit_comment(comment)
-
-    def _handle_delete_comment_clicked(self, _btn: Gtk.Button, comment_id: str) -> None:
-        if self._on_delete_comment:
-            self._on_delete_comment(comment_id)
-
-    def _handle_copy_review(self, _btn: Gtk.Button) -> None:
+    def _handle_copy_review(self, only_open: bool = False) -> None:
         source_name = self._current_file or "Document"
-        md = export_markdown(source_name, self._current_comments, include_metadata=False)
+        comments = [c for c in self._current_comments if not only_open or not c.resolved]
+        if not comments:
+            return
+        md = export_markdown(source_name, comments, include_metadata=False)
         ok = write_clipboard_text(md)
         if self._on_status_message:
             self._on_status_message(
@@ -667,9 +656,6 @@ class DocumentSidebar(Gtk.Box):
                 if ok
                 else "Failed to copy review comments to clipboard"
             )
-
-    def _handle_export_review(self, _btn: Gtk.Button) -> None:
-        self.export_review_dialog()
 
     def export_review_dialog(self, parent_window: Gtk.Window | None = None) -> str | None:
         """Open a Save dialog prefilled with <stem>.review.md and write exported Markdown."""

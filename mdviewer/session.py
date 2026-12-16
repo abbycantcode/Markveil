@@ -88,7 +88,7 @@ class SessionSnapshot:
                         comment.id, comment.heading, comment.quote, comment.feedback,
                         comment.created_at,
                     )
-                    if not all(isinstance(value, str) for value in fields) or (
+                    if not isinstance(comment.resolved, bool) or not all(isinstance(value, str) for value in fields) or (
                         comment.line is not None and not isinstance(comment.line, int)
                     ):
                         raise ValueError("Invalid session review comment")

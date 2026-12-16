@@ -452,9 +452,9 @@ window.markveil-window infobar.error label {{
 }}
 window.markveil-window infobar button {{
     background-image: none;
-    background-color: {t.bg};
+    background-color: transparent;
     color: {t.text};
-    border: 1px solid {t.border_strong};
+    border: 1px solid transparent;
     border-radius: 8px;
     padding: 3px 9px;
 }}
@@ -800,73 +800,12 @@ window.markveil-window .search-bar button:disabled image {{
     opacity: 1.0;
 }}
 
-/* Comment and related-file actions */
-window.markveil-window .mdv-sidebar button.sidebar-action-btn {{
-    background-image: none;
-    background-color: {t.bg};
-    color: {t.text};
-    border: 1px solid {t.border_strong};
-    border-radius: 7px;
-    padding: 4px 9px;
-    font-size: 0.92em;
-    opacity: 1.0;
-}}
-window.markveil-window .mdv-sidebar button.sidebar-action-btn label {{
-    color: {t.text};
-    opacity: 1.0;
-}}
-window.markveil-window .mdv-sidebar button.sidebar-action-btn:hover {{
-    background-image: none;
-    background-color: {t.surface_alt};
-    border-color: {t.accent};
-    color: {t.heading};
-}}
-window.markveil-window .mdv-sidebar button.sidebar-action-btn:hover label {{
-    color: {t.heading};
-}}
-window.markveil-window .mdv-sidebar button.sidebar-action-btn:disabled {{
-    background-image: none;
-    background-color: {t.surface};
+/* A quiet inset separates quotations from the reviewer's own words. */
+window.markveil-window .mdv-sidebar .review-quote {{
+    border-left: 2px solid {t.border_strong};
+    padding-left: 9px;
     color: {t.muted};
-    border: 1px solid {t.border};
-    opacity: 1.0;
-}}
-window.markveil-window .mdv-sidebar button.sidebar-action-btn:disabled label {{
-    color: {t.muted};
-    opacity: 1.0;
-}}
-
-window.markveil-window .mdv-sidebar button.sidebar-primary-btn {{
-    background-image: none;
-    background-color: {t.accent};
-    color: {t.accent_contrast};
-    border: 1px solid {t.accent};
-    border-radius: 7px;
-    padding: 4px 10px;
-    font-size: 0.92em;
-    font-weight: 600;
-    opacity: 1.0;
-}}
-window.markveil-window .mdv-sidebar button.sidebar-primary-btn label {{
-    color: {t.accent_contrast};
-    opacity: 1.0;
-}}
-window.markveil-window .mdv-sidebar button.sidebar-primary-btn:hover {{
-    background-image: none;
-    background-color: {t.accent_hover};
-    border-color: {t.accent_hover};
-    color: {t.accent_contrast};
-}}
-window.markveil-window .mdv-sidebar button.sidebar-primary-btn:disabled {{
-    background-image: none;
-    background-color: {t.surface_alt};
-    color: {t.muted};
-    border: 1px solid {t.border};
-    opacity: 1.0;
-}}
-window.markveil-window .mdv-sidebar button.sidebar-primary-btn:disabled label {{
-    color: {t.muted};
-    opacity: 1.0;
+    font-size: 0.94em;
 }}
 
 /* Sidebar tabs, current section, and row actions */
@@ -1008,7 +947,7 @@ window.markveil-window list.welcome-recent .muted-label {{
 
 /* Tool bars, notebook, and editor */
 window.markveil-window .review-comment-card {{
-    padding: 6px 0 12px;
+    padding: 2px 0 10px;
     border-bottom: 1px solid {t.border};
 }}
 window.markveil-window .context-metric-card {{
@@ -1030,23 +969,20 @@ window.markveil-window .search-match-label {{
     padding: 0 4px;
     font-weight: 600;
 }}
-window.markveil-window .search-bar button.tool-action {{
-    padding: 2px 7px;
-    background-color: {t.bg};
-    border-color: {t.border};
-    font-weight: 500;
+window.markveil-window .search-bar.review-bar {{
+    padding: 2px 8px;
+}}
+window.markveil-window .search-bar.review-bar button,
+window.markveil-window .mdv-sidebar .review-comment-card button {{
+    min-height: 24px;
+    padding: 1px 5px;
+}}
+window.markveil-window .search-bar.review-bar label {{
     font-size: 0.94em;
 }}
-window.markveil-window .search-bar button.tool-action:hover {{
-    background-color: {t.surface_alt};
-    border-color: {t.border_strong};
-}}
-window.markveil-window .search-bar button.tool-action:disabled {{
-    background-color: {t.surface};
-}}
-window.markveil-window .search-bar .diff-layout radiobutton {{
-    min-height: 24px;
-    padding: 2px 6px;
+window.markveil-window .search-bar.review-bar button.review-action label {{
+    color: {t.heading};
+    font-weight: 600;
 }}
 window.markveil-window .mdv-statusbar {{
     background-image: none;
@@ -1289,8 +1225,7 @@ window.markveil-window radiobutton:focus {{
     outline-offset: -2px;
     outline-color: {t.accent};
 }}
-window.markveil-window button.suggested-action:focus,
-window.markveil-window .mdv-sidebar button.sidebar-primary-btn:focus {{
+window.markveil-window button.suggested-action:focus {{
     outline-color: {t.accent_contrast};
 }}
 """

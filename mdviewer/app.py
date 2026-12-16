@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import sys
+from collections import Counter, deque
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from io import StringIO
 from os.path import isfile
 from pathlib import Path
@@ -71,6 +72,33 @@ def _read_custom_css(path_str: str) -> str:
     except OSError:
         pass
     return ""
+
+
+@dataclass(frozen=True)
+class _ClosedTab:
+    path: str | None
+    note_id: str | None
+    mode: str
+    readonly: bool
+    line: int
+    column: int
+    heading: str
+
+
+def _file_labels(paths: set[str]) -> dict[str, str]:
+    """Use the shortest unique suffix of each open path, including its basename."""
+    parts = {name: Path(name).parts for name in paths}
+    labels = {}
+    depth = 1
+    while parts:
+        suffixes = {name: path[-depth:] for name, path in parts.items()}
+        counts = Counter(suffixes.values())
+        for name, suffix in suffixes.items():
+            if counts[suffix] == 1 or depth >= len(parts[name]):
+                labels[name] = str(Path(*suffix))
+                del parts[name]
+        depth += 1
+    return labels
 
 
 class _ViewModeSelector(Gtk.Box):
@@ -166,6 +194,9 @@ class MarkdownViewerApp(Gtk.Application):
         self._pending_clipboard_timer: int = 0
         self._pending_clipboard_focus_hid: int = 0
         self._tab_labels: dict[DocumentTab, list[tuple[Gtk.Label, Gtk.Label]]] = {}
+        self._tab_paths: dict[DocumentTab, str | None] = {}
+        self._file_titles: dict[str, str] = {}
+        self._closed_tabs: deque[_ClosedTab] = deque(maxlen=20)
         self._document_rows: dict[DocumentTab, Gtk.ListBoxRow] = {}
         self._project_document: ProjectDocument | None = None
 
@@ -289,6 +320,8 @@ class MarkdownViewerApp(Gtk.Application):
             on_add_comment=self.action_add_comment,
             on_comment_clicked=self._on_sidebar_comment_clicked,
             on_edit_comment=self._on_sidebar_edit_comment,
+            on_toggle_resolved=self._on_sidebar_toggle_resolved,
+            on_reattach_comment=self._on_sidebar_reattach_comment,
             on_delete_comment=self._on_sidebar_delete_comment,
             on_comments_exported=self._on_sidebar_comments_exported,
             on_open_agentic_file=self.open_file,
@@ -472,11 +505,17 @@ class MarkdownViewerApp(Gtk.Application):
 
         clipboard = page("clipboard", "Clipboard")
         self._add_menu_action(clipboard, pop, "Open clipboard", self.action_open_clipboard, "Ctrl+Shift+V")
+        self._menu_paste_markdown = self._add_menu_action(
+            clipboard, pop, "Paste as Markdown here", self.action_paste_markdown,
+        )
         self._add_menu_action(clipboard, pop, "Clipboard history", self.action_clipboard_history)
 
         workspace = page("workspace", "Workspace")
         self._menu_park = self._add_menu_action(workspace, pop, "Park documents…", self.action_park_documents)
         self._add_menu_action(workspace, pop, "Resume work…", self.action_resume_work)
+        self._menu_reopen = self._add_menu_action(
+            workspace, pop, "Reopen closed tab", self.action_reopen_tab, "Ctrl+Shift+T",
+        )
         self._add_menu_action(workspace, pop, "Import Sublime workspace…", self.action_import_sublime)
 
         separator(main)
@@ -510,6 +549,12 @@ class MarkdownViewerApp(Gtk.Application):
         recent.pack_start(self._menu_recent_box, False, False, 0)
 
         review = page("review", "Review & Agent")
+        self._menu_mark_reviewed = self._add_menu_action(
+            review, pop, "Mark reviewed", self.action_mark_reviewed
+        )
+        self._menu_since_reviewed = self._add_menu_action(
+            review, pop, "Since reviewed", self.action_since_reviewed
+        )
         self._add_menu_action(review, pop, "Visual Diff…", self.action_open_diff_picker, "Ctrl+D")
         self._menu_add_comment = self._add_menu_action(
             review, pop, "Add Review Comment", self.action_add_comment, "Ctrl+Shift+M"
@@ -1120,14 +1165,29 @@ class MarkdownViewerApp(Gtk.Application):
             use_strip = self.quick_mode or not self.config.sidebar_visible
             self.notebook.set_show_tabs(use_strip and self.notebook.get_n_pages() > 1)
 
+    def _refresh_tab_titles(self) -> None:
+        self._tab_paths = {tab: tab.current_file for tab in self._tab_labels}
+        self._file_titles = _file_labels({path for path in self._tab_paths.values() if path})
+        for tab in self._tab_labels:
+            self._update_tab_label(tab)
+
+    def _tab_title(self, tab: DocumentTab) -> str:
+        return self._file_titles.get(tab.current_file, tab.display_name)
+
     def _update_tab_label(self, tab: DocumentTab) -> None:
+        if tab not in self._tab_labels:
+            return
+        if tab not in self._tab_paths or self._tab_paths[tab] != tab.current_file:
+            self._refresh_tab_titles()
+            return
+        title = self._tab_title(tab)
         for label, dot in self._tab_labels.get(tab, ()):
-            label.set_text(tab.display_name)
+            label.set_text(title)
             label.set_tooltip_text(tab.current_file or tab.display_name)
             dot.set_visible(tab.dirty)
         row = self._document_rows.get(tab)
         if row is not None:
-            row.get_accessible().set_name(tab.display_name)
+            row.get_accessible().set_name(title)
             description = [tab.current_file] if tab.current_file else []
             if tab.dirty:
                 description.append("Unsaved changes")
@@ -1206,7 +1266,9 @@ class MarkdownViewerApp(Gtk.Application):
                 return tab
         return None
 
-    def open_note(self, note_id: str) -> DocumentTab | None:
+    def open_note(
+        self, note_id: str, *, mode: str = "edit", line: int | None = None, section: str | None = None,
+    ) -> DocumentTab | None:
         existing = self._find_note_tab(note_id)
         if existing is not None:
             self.notebook.set_current_page(self.notebook.page_num(existing))
@@ -1219,7 +1281,10 @@ class MarkdownViewerApp(Gtk.Application):
         if note is None:
             self.show_status_toast("This note was deleted from the Inbox.")
             return None
-        tab = self._create_document_tab(initial_text=note.body, display_name=note.title, view_mode="edit")
+        tab = self._create_document_tab(
+            initial_text=note.body, display_name=note.title, view_mode=mode,
+            initial_line=line, initial_section=section,
+        )
         tab.bind_note(self.note_store, note)
         return self._add_tab(tab)
 
@@ -1347,7 +1412,41 @@ class MarkdownViewerApp(Gtk.Application):
         if tab.note_binding or (not force and (tab.dirty or tab.has_unexported_comments())):
             if not self._confirm_leave_tab(tab, closing=True):
                 return False
+        if self.notebook.page_num(tab) < 0:
+            return False
+        # Store only a reference. Parked tabs, temporary clips and discarded edits
+        # must never leak into the reopen history.
+        if (tab.current_file or tab.note_binding) and not tab.clipboard_project:
+            self._closed_tabs.append(_ClosedTab(
+                tab.current_file, tab.note_binding.note_id if tab.note_binding else None,
+                tab.view_mode, tab.readonly, tab.cursor_line, tab.cursor_col - 1,
+                tab.active_heading_slug if tab.view_mode == "preview" else "",
+            ))
         return self._remove_tab(tab)
+
+    def action_reopen_tab(self) -> None:
+        while self._closed_tabs:
+            item = self._closed_tabs.pop()
+            self._menu_reopen.set_sensitive(bool(self._closed_tabs))
+            line = None if item.heading else item.line
+            if item.note_id:
+                if self._find_note_tab(item.note_id):
+                    continue
+                tab = self.open_note(item.note_id, mode=item.mode, line=line, section=item.heading or None)
+            elif item.path and Path(item.path).is_file():
+                if any(t.current_file == item.path for t in self.get_all_tabs()):
+                    continue
+                tab = self.open_file(
+                    item.path, mode=item.mode, readonly=item.readonly,
+                    line=line, section=item.heading or None,
+                )
+            else:
+                continue
+            if tab:
+                if item.mode != "preview":
+                    tab.restore_cursor(item.line, item.column)
+                return
+        self.show_status_toast("No closed documents to reopen")
 
     def _remove_tab(self, tab: DocumentTab) -> bool:
         page_num = self.notebook.page_num(tab)
@@ -1360,6 +1459,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._tab_labels.pop(tab, None)
         self.sidebar.documents.remove(self._document_rows.pop(tab))
         self.notebook.remove_page(page_num)
+        self._refresh_tab_titles()
         self._update_notebook_tab_bar()
 
         if self.notebook.get_n_pages() == 0:
@@ -1453,7 +1553,11 @@ class MarkdownViewerApp(Gtk.Application):
         self._menu_delete_note.set_visible(is_note)
         self._menu_print.set_sensitive(has_tab)
         self._menu_park.set_sensitive(has_tab)
+        self._menu_reopen.set_sensitive(bool(self._closed_tabs))
+        self._menu_paste_markdown.set_sensitive(has_tab and tab.can_paste_markdown)
         self._menu_copy_path.set_sensitive(has_tab and bool(tab.current_file))
+        self._menu_mark_reviewed.set_sensitive(has_tab and tab.can_mark_reviewed)
+        self._menu_since_reviewed.set_sensitive(has_tab and tab.reviewed_label is not None)
         self._menu_add_comment.set_sensitive(has_tab and not tab.diff_active)
         self._menu_excerpt.set_sensitive(has_tab and not tab.diff_active)
         self._menu_export_reviews.set_sensitive(has_tab and len(tab.review_session) > 0)
@@ -1504,7 +1608,7 @@ class MarkdownViewerApp(Gtk.Application):
                     )
                 return
 
-            title = f"{tab.display_name} (read-only)" if tab.readonly else tab.display_name
+            title = self._tab_title(tab) + (" (read-only)" if tab.readonly else "")
             window_title = f"{title} (unsaved)" if tab.dirty else title
             self.window.set_title(f"{window_title} — Markveil")
             self._location.set_text(title)
@@ -1546,7 +1650,7 @@ class MarkdownViewerApp(Gtk.Application):
                 self.sidebar.update_comments(
                     tab.review_session.list(),
                     tab.current_file,
-                    has_active_document=True,
+                    has_active_document=not tab.diff_active,
                 )
                 self.sidebar.env_browser.set_project_context(tab.current_file)
         finally:
@@ -1854,6 +1958,11 @@ class MarkdownViewerApp(Gtk.Application):
         self.show_status_toast("Deleted from Inbox")
         return True
 
+    def action_paste_markdown(self) -> None:
+        tab = self.get_active_tab()
+        if tab:
+            tab.paste_markdown()
+
     def action_open_clipboard(self) -> None:
         payload = read_clipboard_smart(prefer_html_convert=True, record_history=False)
         if payload.text:
@@ -1989,7 +2098,20 @@ class MarkdownViewerApp(Gtk.Application):
         if tab is None:
             self.show_status_toast("Open a document first to add a review comment.")
             return
+        if tab.diff_active:
+            self.show_status_toast("Close the comparison to add a comment.")
+            return
         tab.request_add_comment()
+
+    def action_mark_reviewed(self) -> None:
+        tab = self.get_active_tab()
+        if tab is not None:
+            tab.mark_reviewed()
+
+    def action_since_reviewed(self) -> None:
+        tab = self.get_active_tab()
+        if tab is not None:
+            tab.show_since_reviewed()
 
     def action_open_diff_picker(self) -> None:
         tab = self.get_active_tab()
@@ -1997,12 +2119,15 @@ class MarkdownViewerApp(Gtk.Application):
             self.window,
             has_revisions=bool(tab and len(tab.revisions) >= 2),
             current_file=tab.current_file if tab else None,
+            reviewed_label=tab.reviewed_label if tab else None,
         )
         if dlg.run() == Gtk.ResponseType.ACCEPT:
             sel = dlg.get_selection()
             source = sel["source"]
             mode = sel["mode"] or "unified"
-            if source == "revision" and tab is not None:
+            if source == "reviewed" and tab is not None:
+                tab.show_since_reviewed(mode=mode)
+            elif source == "revision" and tab is not None:
                 tab.show_last_revision_diff(mode=mode)
             elif source == "git" and tab is not None:
                 self._apply_git_diff(tab, mode)
@@ -2268,6 +2393,16 @@ class MarkdownViewerApp(Gtk.Application):
         if tab is not None:
             tab.edit_review_comment(comment)
 
+    def _on_sidebar_toggle_resolved(self, comment: ReviewComment) -> None:
+        tab = self.get_active_tab()
+        if tab and tab.review_session.update(comment.id, resolved=not comment.resolved):
+            self._on_tab_state_changed(tab)
+
+    def _on_sidebar_reattach_comment(self, comment: ReviewComment) -> None:
+        tab = self.get_active_tab()
+        if tab:
+            tab.reattach_comment(comment)
+
     def _on_sidebar_delete_comment(self, comment_id: str) -> None:
         tab = self.get_active_tab()
         if tab is not None:
@@ -2474,6 +2609,7 @@ class MarkdownViewerApp(Gtk.Application):
                 Gdk.KEY_s: self.action_save_as,
                 Gdk.KEY_f: self.action_find_notes,
                 Gdk.KEY_w: self.action_toggle_watch,
+                Gdk.KEY_t: self.action_reopen_tab,
                 Gdk.KEY_a: self.action_ask_agent,
                 Gdk.KEY_c: self.action_copy_file_path,
                 Gdk.KEY_m: self.action_add_comment,

@@ -174,3 +174,41 @@ def test_reopening_a_conflicting_snapshot_does_not_approve_the_latest_file(docum
     finally:
         restored.cleanup()
         restored.destroy()
+
+
+def test_paste_at_cursor_and_make_link_are_single_undo_actions(document, monkeypatch):
+    from mdviewer.clipboard import ClipboardPayload
+
+    tab, path = document
+    original = path.read_text()
+    reads = []
+    payload = ClipboardPayload("**Ready**", was_html=True)
+
+    def read(prefer_html_convert, *, record_history):
+        assert not record_history
+        reads.append(prefer_html_convert)
+        return payload
+
+    monkeypatch.setattr("mdviewer.tab.read_clipboard_smart", read)
+    buf = tab.source_buffer
+    buf.select_range(buf.get_iter_at_offset(2), buf.get_iter_at_offset(6))
+    menu = Gtk.Menu()
+    tab.source_view.emit("populate-popup", menu)
+    items = {item.get_label(): item for item in menu.get_children()}
+    assert not reads
+    items["Paste as Markdown here"].activate()
+    assert tab.get_text() == original.replace("Plan", "**Ready**")
+    buf.undo()
+    assert tab.get_text() == original
+    buf.select_range(buf.get_iter_at_offset(2), buf.get_iter_at_offset(6))
+    payload.text = "not a web link"
+    items["Make link from clipboard"].activate()
+    assert tab.get_text() == original and buf.get_has_selection()
+    payload.text = "https://example.org/a(1)"
+    tab.paste_markdown(as_link=True)
+    assert tab.get_text() == original.replace("Plan", "[Plan](https://example.org/a%281%29)")
+    buf.undo()
+    assert tab.get_text() == path.read_text() == original
+    tab.set_view_mode("preview")
+    tab.paste_markdown()
+    assert reads == [True, False, False]

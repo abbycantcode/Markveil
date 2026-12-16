@@ -42,6 +42,7 @@ def picker_application():
             self.capture_error = ""
             self.capture_available = True
             self.paused = False
+            self.all_paused = False
             self.disable_pending = False
             self.lock_known = True
             self.locked = False
@@ -54,6 +55,9 @@ def picker_application():
 
         def toggle_pause(self):
             self.paused = not self.paused
+
+        def set_all_paused(self, value):
+            self.all_paused = value
 
         def retry(self):
             pass
@@ -236,3 +240,23 @@ def test_keep_only_the_selected_clip_in_inbox(project_picker, tmp_path, monkeypa
     picker.refresh()
     assert not action.get_sensitive()
     assert NoteStore().list_recent()[0].body == "\tselected clip\n"
+
+
+def test_pause_all_shows_active_state_and_blocks_new_recordings(project_picker):
+    app, picker, _ = project_picker
+    app.create_project("Drafts")
+    app.projects["Drafts"].ready = True
+    app.active_project = "Drafts"
+    app.preferences.enabled = True
+    picker.refresh()
+    assert picker.pause_all.get_visible()
+    picker.pause_all.clicked()
+    picker.refresh()
+    assert picker.notice.get_text() == "All capture paused."
+    assert not picker._project_rows["Drafts"].toggle.get_sensitive()
+    assert not picker.add_project.get_sensitive() and not picker.capture.get_sensitive()
+    assert picker.pause_all.get_child().get_text() == "Resume all capture"
+    picker.pause_all.clicked()
+    picker.refresh()
+    assert picker.add_project.get_sensitive() and picker.capture.get_sensitive()
+    assert picker._project_rows["Drafts"].toggle.get_sensitive()

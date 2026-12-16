@@ -20,6 +20,7 @@ _METADATA_RE = re.compile(
 )
 # A pasted sidecar inside feedback is part of the text, even in a fenced example.
 _LITERAL_MARKER_RE = re.compile(r"^\\*<!-- markveil-comment:v1 ", re.MULTILINE)
+_RESOLVED_LABEL = "**Status: Resolved**"
 
 
 @dataclass
@@ -32,6 +33,17 @@ class ReviewComment:
     feedback: str
     created_at: str
     line: int | None = None
+    resolved: bool = False
+
+
+def locate_quote(text: str, quote: str) -> int | None:
+    """Return the first source line of a unique exact match, including overlaps."""
+    if not quote:
+        return None
+    start = text.find(quote)
+    if start < 0 or text.find(quote, start + 1) >= 0:
+        return None
+    return text.count("\n", 0, start) + 1
 
 
 class ReviewSession:
@@ -84,6 +96,9 @@ class ReviewSession:
         feedback: str | None = None,
         heading: str | None = None,
         quote: str | None = None,
+        *,
+        resolved: bool | None = None,
+        line: int | None = None,
     ) -> ReviewComment | None:
         """Update an existing review comment by ID; return None if not found."""
         for comment in self._comments:
@@ -103,7 +118,14 @@ class ReviewSession:
                     new_quote = quote.strip()
                     if new_quote != comment.quote:
                         comment.quote = new_quote
+                        comment.line = None
                         changed = True
+                if line is not None and line != comment.line:
+                    comment.line = line
+                    changed = True
+                if resolved is not None and resolved != comment.resolved:
+                    comment.resolved = resolved
+                    changed = True
                 if changed:
                     self._has_unexported_changes = True
                 return comment
@@ -164,6 +186,8 @@ def export_markdown(
             parts.append("")
             feedback = _LITERAL_MARKER_RE.sub(lambda m: "\\" + m[0], feedback)
         parts.append(f"## {heading}")
+        if comment.resolved:
+            parts.extend(("", _RESOLVED_LABEL))
         if comment.quote.strip():
             parts.append("")
             parts.append(_format_blockquote(comment.quote.strip()))
@@ -274,9 +298,12 @@ def load_review_markdown(
     for index, section in enumerate(sections):
         end = sections[index + 1].start() if index + 1 < len(sections) else len(raw_text)
         body = raw_text[section.end():end]
-        parsed = _parse_comment_block(section["heading"], body.splitlines(), created_at)
+        lines = body.strip("\n").splitlines()
+        resolved = bool(lines and lines[0] == _RESOLVED_LABEL)
+        parsed = _parse_comment_block(section["heading"], lines[1:] if resolved else lines, created_at)
         if parsed is None:
             continue
+        parsed.resolved = resolved
         if section.re is _COMMENT_START_RE:
             parsed.feedback = _LITERAL_MARKER_RE.sub(lambda m: m[0].removeprefix("\\"), parsed.feedback)
             meta = _METADATA_RE.fullmatch(section["meta"])

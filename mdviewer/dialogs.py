@@ -624,7 +624,7 @@ class AskAgentDialog(Gtk.Dialog):
 # DiffPickerDialog
 # ---------------------------------------------------------------------------
 class DiffPickerDialog(Gtk.Dialog):
-    """Choose diff source (Last Revision, Git HEAD, or Two Files) and layout."""
+    """Choose a comparison and layout. Prefer an explicit review checkpoint."""
 
     def __init__(
         self,
@@ -632,6 +632,7 @@ class DiffPickerDialog(Gtk.Dialog):
         *,
         has_revisions: bool,
         current_file: str | None,
+        reviewed_label: str | None = None,
     ) -> None:
         super().__init__(
             title="Compare / Visual Diff",
@@ -655,8 +656,15 @@ class DiffPickerDialog(Gtk.Dialog):
         content.set_margin_start(14)
         content.set_margin_end(14)
 
+        hint = "Choose Mark reviewed first" if current_file else "Open a file first"
+        self._radio_reviewed = Gtk.RadioButton.new_with_label_from_widget(
+            None, f"Since reviewed  ·  {reviewed_label or hint}"
+        )
+        self._radio_reviewed.set_sensitive(reviewed_label is not None)
+        content.pack_start(self._radio_reviewed, False, False, 0)
+
         self._radio_rev = Gtk.RadioButton.new_with_label_from_widget(
-            None, "Compare with Last Watched Revision"
+            self._radio_reviewed, "Compare with Last Watched Revision"
         )
         self._radio_rev.set_sensitive(has_revisions)
         content.pack_start(self._radio_rev, False, False, 0)
@@ -672,7 +680,9 @@ class DiffPickerDialog(Gtk.Dialog):
         )
         content.pack_start(self._radio_files, False, False, 0)
 
-        if has_revisions:
+        if reviewed_label is not None:
+            self._radio_reviewed.set_active(True)
+        elif has_revisions:
             self._radio_rev.set_active(True)
         elif current_file:
             self._radio_git.set_active(True)
@@ -720,7 +730,7 @@ class DiffPickerDialog(Gtk.Dialog):
         mode_row.pack_start(self._mode_combo, True, True, 0)
         content.pack_start(mode_row, False, False, 0)
 
-        for rb in (self._radio_rev, self._radio_git, self._radio_files):
+        for rb in (self._radio_reviewed, self._radio_rev, self._radio_git, self._radio_files):
             rb.connect("toggled", self._sync_file_pickers)
         self._sync_file_pickers()
         self.show_all()
@@ -729,7 +739,9 @@ class DiffPickerDialog(Gtk.Dialog):
         self._files_grid.set_sensitive(self._radio_files.get_active())
 
     def get_selection(self) -> dict[str, str | None]:
-        if self._radio_rev.get_active():
+        if self._radio_reviewed.get_active():
+            source = "reviewed"
+        elif self._radio_rev.get_active():
             source = "revision"
         elif self._radio_git.get_active():
             source = "git"
@@ -915,6 +927,7 @@ class ShortcutsDialog(Gtk.Dialog):
                 ("Ctrl+N", "New document tab"),
                 ("Ctrl+O", "Open file"),
                 ("Ctrl+W", "Close current tab"),
+                ("Ctrl+Shift+T", "Reopen closed tab"),
                 ("Ctrl+S", "Save document"),
                 ("Ctrl+Shift+S", "Save document as…"),
                 ("Ctrl+P", "Print / Export PDF"),

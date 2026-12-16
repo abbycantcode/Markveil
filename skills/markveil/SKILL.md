@@ -18,7 +18,8 @@ Launch `mdv -w` in the background when you write or update a Markdown plan, arch
 mdv -w PLAN.md >/dev/null 2>&1 &
 ```
 
-- **Live reload.** Watch mode reloads automatically when you edit the file on disk, with no modal reload prompts.
+- **Live reload.** Clean files reload automatically. If the reader has unsaved edits, Markveil offers to compare the versions.
+- **Review checkpoints.** The reader can choose **Mark reviewed**, then **Since reviewed** to compare several saves. The checkpoint lives only in that file tab.
 - **Change highlights.** Modified and added blocks are highlighted in place so the user sees what changed between edits.
 - **Targeted jumps.** Open directly at a heading or 1-based line when pointing to a specific section:
 
@@ -79,6 +80,6 @@ When a user asks you to address review comments or points to a `*.review.md` fil
 
 1. Read `<stem>.review.md` next to the target document (or the path the user gave).
 2. Use the `<!-- markveil-comment:v1 … -->` markers as boundaries. Headings inside feedback belong to that comment. Older sidecars and clipboard copies use `## <Heading>` boundaries. Check the quoted excerpt against the source before relying on a saved line number.
-3. Apply each `Feedback:` item in the source document or codebase.
+3. Skip comments marked `**Status: Resolved**` below their heading unless the user asks to revisit them. Apply the requested open feedback. Leave review status to the reader.
 4. If the target document is open in Watch mode, write the updated file in place so the user sees the changed-block highlights.
 5. Summarize which comments you addressed and ask before deleting the `.review.md` file unless the user asked to remove it.

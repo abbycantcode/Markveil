@@ -253,3 +253,48 @@ def test_explicit_open_notifies_only_shell_after_the_attached_studio_presents(
         to, signal_path, interface, signal, arguments = bus.emit_signal.call_args.args
         assert (to, signal_path, interface, signal) == (shell, path, INTERFACE, "ProjectPresented")
         assert arguments.unpack() == (studio, 1240)
+
+
+@pytest.mark.parametrize("history_enabled,history_paused", [(True, True), (True, False), (False, False)])
+def test_pause_all_resumes_only_the_original_routes(service, history_enabled, history_paused):
+    if history_enabled:
+        service.set_enabled(True)
+    if history_paused:
+        service.toggle_pause()
+    service.set_project_mirroring(True)
+    other = start(service, "Other", ":1.9")
+    active = start(service, "Research", ":1.8")
+    service.capture.discard_pending.reset_mock()
+    service.project_action(active, "pause-all")
+    assert service.all_paused and not service.observing
+    assert service.current is None and not service._mirroring_project
+    service.capture.discard_pending.assert_called()
+    service.project_action(other, "toggle")
+    service.capture_current()
+    service.capture.capture_current.assert_not_called()
+    assert not service.admit("automatic", False, False)
+    assert not service.admit("explicit", False, True)
+    service._captured("pending", False)
+    service._captured("manual", True)
+    service.project_session._send.assert_not_called()
+    assert service.history.entries == []
+    assert not service.create_project("New")
+    service.project_action(other, "resume-all")
+    assert service.observing and service.active_project == active
+    assert service.paused == history_paused and service.preferences.enabled == history_enabled
+    service._captured("resumed", False)
+    service.project_session._send.assert_called_once_with(active, "Append", "resumed")
+    expected = ["resumed"] if history_enabled and not history_paused else []
+    assert [entry.text for entry in service.history.entries] == expected
+
+
+def test_pause_all_handles_closed_project_and_locked_session(service):
+    token = start(service, "Project", ":1.8")
+    service.set_all_paused(True)
+    service.locked = True
+    service.project_action(token, "resume-all")
+    assert service.all_paused
+    service.locked = False
+    service.project_action(token, "close")
+    service.set_all_paused(False)
+    assert service.active_project is None and not service.observing

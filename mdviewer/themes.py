@@ -1227,7 +1227,7 @@ summary.front-matter-summary:focus-visible {{
     min-width: 1.7rem;
     min-height: 1.55rem;
     padding: 0 0.45rem;
-    border: 1px solid var(--border-strong);
+    border: 1px solid transparent;
     border-radius: 3px;
     background-color: transparent;
     color: var(--text-color);
@@ -1237,7 +1237,7 @@ summary.front-matter-summary:focus-visible {{
 
 .mermaid-toolbar-btn:hover {{
     background-color: var(--surface-alt);
-    border-color: var(--accent-color);
+    color: var(--accent-color);
 }}
 
 .mermaid-toolbar-btn:focus-visible {{
