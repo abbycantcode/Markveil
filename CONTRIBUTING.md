@@ -52,7 +52,7 @@ bash -n setup.sh markveil mdv md-viewer md-viewer-clipboard
 | `mdviewer/cli.py` | Argument parsing, stdin piping, lazy GTK import |
 | `mdviewer/app.py` | Main window, tabs, theme switching, actions, shortcuts |
 | `mdviewer/tab.py` | Per-tab Preview/Split/Edit widgets, Watch mode (`Gio.FileMonitor`), diff view |
-| `mdviewer/sidebar.py` | Open documents list and 4-tab sidebar (Outline, Context, Comments, Agentic Env) |
+| `mdviewer/sidebar.py` | Open documents list and sidebar tabs (Outline, Context, Comments, Agents) |
 | `mdviewer/markdown_engine.py` | Markdown, KaTeX, Mermaid, technical/source renderers, CSP assembly |
 | `mdviewer/sanitizer.py` | `html.parser.HTMLParser` allowlist sanitizer and URL/image hardening |
 | `mdviewer/agentic_env.py` | Offline agentic environment discovery, classification, and denylists |
@@ -84,3 +84,4 @@ If you discover a security issue, please report it privately as described in [`S
 - Add or update tests in `tests/` for any behavioral change or bug fix.
 - Verify `.venv/bin/python -m pytest -v` and `ruff check mdviewer/ tests/ md_viewer.py` pass locally.
 - If you change CLI flags, keybindings, or install steps, update `README.md` (and `skills/markveil/SKILL.md` if agent workflows change).
+- For UI changes, check the [README](README.md) against a running build. Recapture affected screenshots with sample data, including the hero and clipboard picker. If the [demo](README.md#watch-and-review-demo) changes, export both the GIF and MP4 from the same recording. Check playback, captions and alt text before merging.
