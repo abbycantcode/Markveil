@@ -1,6 +1,16 @@
 <div align="center"> <img src="assets/icons/markveil.svg" width="96" height="96" alt="Markveil logo" /> <h1>Markveil</h1> <p><strong>A native Linux Markdown app that collects clipboard clips into project notes, renders math and diagrams offline, and reviews files alongside local coding agents.</strong></p> <p> <a href="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml"><img src="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <a href="https://github.com/abbycantcode/Markveil/releases/latest"><img src="https://img.shields.io/github/v/release/abbycantcode/Markveil?color=2f664a" alt="Latest Release" /></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a> <img src="https://img.shields.io/badge/platform-Linux%20GTK3%20%2B%20WebKit2-2f664a" alt="Linux GTK3 + WebKit2" /> </p> </div>
 
-<p align="center"> <img src="docs/screenshots/folio-studio.png" alt="Markveil in Folio with three open files, labeled sidebar views, and a rendered revision flow diagram" width="100%" /> </p>
+<p align="center">
+  <img src="docs/screenshots/folio-studio.png" alt="A search rollout plan in Folio with an outline, a Mermaid review diagram and an interactive checklist" width="100%" />
+</p>
+
+<p align="center">
+  <a href="#watch-and-review-demo">Watch the demo</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#keyboard-shortcuts">Keyboard shortcuts</a>
+</p>
+
 ## Clip straight into one project
 
 When you research a topic, collect quotes, or gather details for a single task, switching back and forth to paste every snippet breaks your focus. Markveil's **Clipboard projects** let you copy from any app and build one Markdown note automatically.
@@ -24,7 +34,7 @@ Markveil also includes two everyday clipboard tools:
 - **Paste web pages as Markdown.** Press `Ctrl+Shift+V` inside Markveil, press `Super+Shift+M` globally on GNOME, or run `mdv --clipboard` to convert copied HTML from browsers or docs into Markdown. If the copied text is already Markdown, Markveil keeps it as written. In Edit or Split, right-click and choose **Paste as Markdown here** for one undoable edit. To link selected words, copy an HTTP or HTTPS URL and choose **Make link from clipboard**.
 
 <p align="center">
-  <img src="docs/screenshots/clipboard-history.png" width="440" alt="Markveil’s clipboard picker with search, five sample clips, and an Enter to copy hint" />
+  <img src="docs/screenshots/clipboard-history.png" width="440" alt="The clipboard picker shows six searchable clips and “All capture paused” above the Enter to copy hint" />
 </p>
 
 | Session | How to enable capture |
@@ -93,7 +103,7 @@ Markveil is a native Linux desktop app built with GTK3 and WebKit2. It uses no E
 
 - **Read, edit, and pick up where you left off.** Existing files open in Preview, new drafts open in Edit, and Split view edits beside a live preview with synced scrolling. Quitting saves a local session snapshot so your tabs, unsaved drafts, and unexported comments reopen next time. Five themes are built in: Folio, Paper, Obsidian, Sepia, and Nordic.
 - **Watch files as agents edit them.** Run `mdv -w PLAN.md` or press `Ctrl+Shift+W`. When an external tool or coding agent writes to the file on disk, Markveil reloads it and highlights the changed blocks. Use the pause icon to hold updates. The Watch menu includes **Follow changes** and **Last revision**.
-- **Compare a whole round of edits.** Choose **Mark reviewed** in Watch or the **Review & Agent** menu. After several saves, choose **Since reviewed** or press `Ctrl+D`. Follow the section links to see changes, including deleted sections. If a new version arrives, choose **Refresh diff** when you’re ready. The checkpoint stays in memory until you mark another version, close the tab or change files.
+- **Compare a whole round of edits.** Choose **Mark reviewed** in Watch or the **Review & Agent** menu. After several saves, choose **Since reviewed** in the Watch bar. You can also press `Ctrl+D` and select **Since reviewed** in the comparison dialog. Follow the section links to see changes, including deleted sections. If a new version arrives, choose **Refresh diff** when you’re ready. The checkpoint stays in memory until you mark another version, close the tab or change files.
 - **Keep both versions when a file changes.** If you have unsaved edits, `Ctrl+R` offers **Compare**, **Cancel** or **Discard & reload**. Saving and ticking a task in Preview check for changes on disk even with Watch off. If another editor changed the file, use `Ctrl+Shift+S` to save a separate copy. To replace the external version deliberately, choose **Allow overwrite** and press `Ctrl+S`.
 - **Add portable review comments.** Select text in Preview or Edit and press `Ctrl+Shift+M` to attach a comment tied to that section. Open a comment’s menu to **Resolve**, **Reopen**, edit or delete it. Clicking a quote jumps to its unique exact match. For missing or repeated quotes, select a distinct passage in Edit or Split and choose **Reattach**. Use the Comments menu to export a `<name>.review.md` file, copy all feedback or copy just the open comments. Opening the document loads the sidecar automatically. New exports use hidden Markdown comments to preserve each comment’s ID, creation time and source line when available. Keep these markers when editing feedback by hand so headings inside a comment stay together. Older sidecars still open, and clipboard copies omit the markers.
 - **Compare revisions visually.** Press `Ctrl+D`, or run `mdv --git-diff FILE` or `mdv --diff FILE_A FILE_B`, to compare against a previous watched revision, `git HEAD`, or another file. Diffs show hunk counts, the nearest heading, and word-level changes in Unified or Side-by-Side view.
@@ -103,17 +113,58 @@ Markveil is a native Linux desktop app built with GTK3 and WebKit2. It uses no E
 
 Opening a file from the file manager adds it to the running Studio. Reopening a file focuses its tab and preserves unsaved edits. Files with the same name show enough of their paths to tell them apart.
 
-Press `Ctrl+Shift+T` or choose **Workspace → Reopen closed tab** to reopen a saved file or Inbox note at its previous view and position. Each window remembers up to 20 recently closed documents. Reopening reads the saved content and skips temporary clips, deleted documents and unsaved drafts.Use `mdv --new-window` to open an independent Studio.
+Press `Ctrl+Shift+T` or choose **Workspace → Reopen closed tab** to reopen a saved file or Inbox note at its previous view and position. Each window remembers up to 20 recently closed documents. Reopening reads the saved content and skips temporary clips, deleted documents and unsaved drafts. Use `mdv --new-window` to open an independent Studio.
 
-### Live demo: watch mode and review comments
+## Watch and review demo
 
-<p align="center"> <img src="docs/demo/markveil-watch-review.gif" alt="A reviewer selects the rollback condition in PLAN.md, adds a comment, opens the exported review file, and watches the revised plan reload" width="100%" /> </p>
+In this 22-second recording of Markveil **v2.3.0**, the reviewer checks two edits together. The first expands the pilot from 10% to 25% of readers. The second names Sam for the Friday handoff.
 
-<p align="center"><sub>A reviewer attaches a comment to a rollback condition, exports it to <code>PLAN.review.md</code>, and watches the updated plan reload in place. <a href="docs/demo/markveil-watch-review.mp4">Watch the 20-second HD video</a>.</sub></p>
+<p align="center">
+  <a href="docs/demo/markveil-watch-review.mp4">
+    <img src="docs/demo/markveil-watch-review.gif" alt="Watch highlights two saves. Since reviewed compares revisions 1 and 3 side by side. The reviewer marks revision 3 reviewed and resolves the handoff comment." width="100%" />
+  </a>
+</p>
+
+[Open the full recording (MP4)](docs/demo/markveil-watch-review.mp4)
+
+1. Open a file with `mdv -w PLAN.md` and choose **Mark reviewed**.
+2. Save a few edits in another editor. In Markveil, choose **Since reviewed**, then **Unified → Side by side**.
+3. Choose **Mark reviewed** to set the new starting point. If an edit answers a comment, open its **⋮** menu in **Comments** and choose **Resolve**.
 
 ## Screenshots
 
-<table> <tr> <td width="50%" valign="top"> <img src="docs/screenshots/documents.png" alt="The document launcher shows file, new document, and clipboard actions above the recent files list" width="100%" /> <p align="center"><strong>Document launcher.</strong> Open a recent file, start a new draft, or paste from the clipboard.</p> </td> <td width="50%" valign="top"> <img src="docs/screenshots/agentic-env-folio.png" alt="The Agents view lists environments beside a release-review skill with its file classification and related checklist" width="100%" /> <p align="center"><strong>Agent files.</strong> Browse global and project skills, agents, rules, and configs in the Agents sidebar.</p> </td> </tr> <tr> <td width="50%" valign="top"> <img src="docs/screenshots/sepia-review-comments.png" alt="The Sepia Comments view shows two open comments and one resolved comment beside the release plan" width="100%" /> <p align="center"><strong>Review comments.</strong> Attach feedback to any selection and export it as a <code>*.review.md</code> file.</p> </td> <td width="50%" valign="top"> <img src="docs/screenshots/split-paper-editor.png" alt="Split live preview and editor in Paper theme with Outline sidebar" width="100%" /> <p align="center"><strong>Split view.</strong> Edit Markdown beside its live preview with synced scrolling and a heading outline.</p> </td> </tr> <tr> <td width="50%" valign="top"> <img src="docs/screenshots/visual-diff-review.png" alt="Side-by-side visual diff review in Obsidian theme" width="100%" /> <p align="center"><strong>Visual diffs.</strong> Compare against watched revisions, <code>git HEAD</code>, or another file with word-level highlights.</p> </td> <td width="50%" valign="top"> <img src="docs/screenshots/hero-obsidian-studio.png" alt="Obsidian Watch view shows the current and reviewed revisions beside Context token estimates" width="100%" /> <p align="center"><strong>Watch mode and Context.</strong> Follow changes on disk and inspect token estimates per section.</p> </td> </tr> </table>
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/documents.png" alt="The welcome screen lists five recent files below Find Notes, Resume work and Inbox" width="100%" />
+      <p><strong>Workspace.</strong> Reopen a recent file, search your notes or resume a group of parked documents.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/agentic-env-folio.png" alt="The Agents sidebar lists four environments beside a release review skill and its linked checklist" width="100%" />
+      <p><strong>Agents.</strong> Filter project and global files by scope or type, then read a skill alongside its metadata.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/sepia-review-comments.png" alt="Two open comments and one resolved comment beside the search rollout plan in Sepia" width="100%" />
+      <p><strong>Comments.</strong> Resolve feedback from each comment’s menu or export the review as a <code>*.review.md</code> file.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/split-paper-editor.png" alt="The Paper theme shows a Markdown table and checklist beside their rendered preview and heading outline" width="100%" />
+      <p><strong>Split view.</strong> Edit Markdown beside the live preview. Both panes scroll together.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/visual-diff-review.png" alt="A side-by-side comparison highlights the changed pilot size, Friday handoff and deleted rollback section" width="100%" />
+      <p><strong>Visual diffs.</strong> Compare the current file with a reviewed revision to catch changes across several saves.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/hero-obsidian-studio.png" alt="The Watch bar shows revision 3 and reviewed revision 1 beside per-section token estimates in Obsidian" width="100%" />
+      <p><strong>Watch and Context.</strong> Track the latest save and check which sections use the most tokens.</p>
+    </td>
+  </tr>
+</table>
 
 ## Installation
 
@@ -235,7 +286,7 @@ mdv --clipboard --theme obsidian
 | Add review comment | `Ctrl+Shift+M` |
 | Open Clipboard Studio | `Ctrl+Shift+V` |
 | Toggle Watch mode | `Ctrl+Shift+W` |
-| Diff view | `Ctrl+D` |
+| Choose what to compare | `Ctrl+D` |
 | Ask local agent | `Ctrl+Shift+A` |
 | Cycle theme | `Ctrl+T` |
 | Print or export PDF | `Ctrl+P` |
