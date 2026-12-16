@@ -2562,6 +2562,7 @@ def test_exported_excerpt_source_link_opens_encoded_path_at_range(tmp_path):
     def verify(studio):
         tab = studio.get_active_tab()
         assert tab is not None
+        _wait_for(lambda: not tab.webview.is_loading(), "exported excerpt did not load")
         activated = []
         tab._eval_js(
             """(() => {
@@ -2581,13 +2582,18 @@ def test_exported_excerpt_source_link_opens_encoded_path_at_range(tmp_path):
 
         highlighted = []
         deadline = time.monotonic() + 4
-        while not highlighted and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
+            highlighted.clear()
             tab._eval_js(
                 """Array.from(document.querySelectorAll('.mdv-line-highlight'))
                     .map(el => el.textContent.trim()).join('|')""",
-                lambda result: highlighted.append(result) if result else None,
+                highlighted.append,
             )
-            _pump_events(0.05)
+            # Allow only one outstanding query while WebKit loads the source.
+            while not highlighted and time.monotonic() < deadline:
+                _pump_events(0.05)
+            if highlighted and highlighted[0]:
+                break
         assert highlighted == ["Selected||End of selection"]
 
     _run_app_scenario(app, verify)
@@ -2611,7 +2617,7 @@ def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_
         note = studio.note_store.append_excerpt(str(uuid4()), str(uuid4()), None, sample)
         note_tab = studio.open_note(note.id)
         note_tab.set_view_mode("preview")
-        _pump_events(0.3)
+        _wait_for(lambda: not note_tab.webview.is_loading(), "excerpt preview did not load")
         note_tab._eval_js("document.querySelector('.markdown-container a').click()")
         _wait_for(lambda: studio.get_active_tab() is source, "file reference did not focus its tab")
         if path.suffix == ".md":
@@ -2624,7 +2630,7 @@ def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_
         exported = tmp_path / "managed reference.md"
         exported.write_text(Excerpt("Note quote", note.title, source_note_id=note.id).markdown())
         ref_tab = studio.open_file(str(exported))
-        _pump_events(0.3)
+        _wait_for(lambda: not ref_tab.webview.is_loading(), "reference preview did not load")
         ref_tab._eval_js("document.querySelector('.markdown-container a').click()")
         _wait_for(lambda: studio.get_active_tab() is note_tab, "managed source reference did not open")
 
