@@ -709,3 +709,56 @@ def test_performance_budgets_50kb_render_code_and_diff() -> None:
     assert prose_ms < 90.0, f"50KB render too slow: {prose_ms:.1f}ms (budget < 90ms)"
     assert code_ms < 220.0, f"50KB code-heavy render too slow: {code_ms:.1f}ms (budget < 220ms)"
     assert diff_ms < 30.0, f"50KB diff too slow: {diff_ms:.1f}ms (budget < 30ms)"
+
+
+def test_math_in_attributes_stays_literal_while_text_is_rendered() -> None:
+    result = render_document(
+        '![Cost $n$](chart.png "Index $i$")\n\n'
+        '[Value $m$](a.pdf "Total $n$")\n\n'
+        r"""<span title='\(x\)' aria-label='$a & "b"$'>$z$</span>"""
+    )
+    body = result.body_markup
+    assert 'alt="Cost $n$"' in body and 'title="Index $i$"' in body
+    assert 'title="Total $n$"' in body
+    assert r'title="\(x\)"' in body
+    assert 'aria-label="$a &amp; &quot;b&quot;$"' in body
+    assert body.count('class="katex-inline-math"') == 2
+    assert 'data-math="m"' in body and 'data-math="z"' in body
+    assert "XMDPX" not in body
+
+
+def test_math_in_remote_image_url_still_uses_image_policy() -> None:
+    result = render_document('<img src="https://example.org/$size$.png">')
+    assert result.blocked_remote_images == 1
+    assert 'data-blocked-src="https://example.org/$size$.png"' in result.body_markup
+    assert "<span" not in result.body_markup
+
+
+@pytest.mark.parametrize("stamp", ["invalid", "2025-13-45"])
+def test_bad_yaml_timestamp_preserves_source_and_shows_error(stamp: str) -> None:
+    result = render_document(f"---\nwhen: !!timestamp {stamp}\n---\nok: true", file_kind="yaml")
+    assert "Invalid YAML" in result.body_markup
+    assert "timestamp" in result.body_markup
+    assert "Valid YAML" not in result.body_markup
+
+
+def test_front_matter_normal_aliases_and_recursive_values() -> None:
+    source = "---\nitems: &items [a, '<b>']\ncopy: *items\nloop: &self [*self]\n---\nBody"
+    body = render_document(source).body_markup
+    assert body.count("a, &lt;b&gt;") == 2
+    assert "<b>" not in body
+    assert "…" in body and "<p>Body</p>" in body
+
+
+def test_front_matter_limits_total_expansion_and_depth() -> None:
+    from mdviewer.markdown_engine import render_front_matter_html
+
+    nested = ["end"]
+    for _ in range(40):
+        nested = [nested]
+    shared = ["one", "two"]
+    for _ in range(6):
+        shared = [shared] * 4
+    card = render_front_matter_html({"deep": nested, "shared": shared})
+    assert card.count("end") == 0 and "…" in card
+    assert card.count("one") < 4096

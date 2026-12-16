@@ -236,3 +236,15 @@ def test_allows_agentic_strip_and_source_line_attributes() -> None:
     assert "onclick" not in cleaned.lower()
     assert "onmouseover" not in cleaned.lower()
     assert "javascript:" not in cleaned.lower()
+
+
+def test_aria_names_must_have_a_safe_nonempty_suffix() -> None:
+    from mdviewer.sanitizer import _is_allowed_attr
+
+    for tag in ("span", "a", "img"):
+        assert _is_allowed_attr(tag, "aria-label")
+        assert _is_allowed_attr(tag, "aria-test_1-2")
+        for suffix in ("", "<", ">", "a b", "a\nb", "a\t", "a'", 'a"', "a=", "a!"):
+            assert not _is_allowed_attr(tag, "aria-" + suffix)
+    cleaned, _ = sanitize_html('<span aria-label="A" aria-other!name="B">C</span>')
+    assert cleaned == '<span aria-label="A">C</span>'

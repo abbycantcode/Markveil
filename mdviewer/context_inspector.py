@@ -61,6 +61,11 @@ class DocumentContextReport:
     broken_links: list[str] = field(default_factory=list)
 
 
+def _has_text(value: object) -> bool:
+    """Metadata text fields must not stringify nested or shared YAML containers."""
+    return isinstance(value, str) and bool(value.strip())
+
+
 def _extract_front_matter(text: str) -> tuple[dict | None, list[str], int, bool]:
     """Return (parsed_dict, keys, start_line_offset_0_based, had_front_matter)."""
     match = _FRONT_MATTER_RE.match(text)
@@ -307,7 +312,7 @@ def analyze_document(text: str, file_path: str | None = None) -> DocumentContext
         else:
             missing = [
                 k for k in ("name", "description")
-                if not str(fm_data.get(k, "") or "").strip()
+                if not _has_text(fm_data.get(k))
             ]
             if missing:
                 joined = ", ".join(f"'{k}'" for k in missing)
@@ -320,7 +325,7 @@ def analyze_document(text: str, file_path: str | None = None) -> DocumentContext
         elif fm_data is None:
             warnings.append("Cursor .mdc rule front-matter could not be parsed as a YAML mapping.")
         else:
-            if not str(fm_data.get("description", "") or "").strip():
+            if not _has_text(fm_data.get("description")):
                 warnings.append("Cursor .mdc rule front-matter is missing 'description'.")
             has_globs = bool(fm_data.get("globs"))
             has_always = "alwaysApply" in fm_data or "always_apply" in fm_data
@@ -337,8 +342,8 @@ def analyze_document(text: str, file_path: str | None = None) -> DocumentContext
         has_meta_id = bool(
             fm_data
             and (
-                str(fm_data.get("name", "") or "").strip()
-                or str(fm_data.get("description", "") or "").strip()
+                _has_text(fm_data.get("name"))
+                or _has_text(fm_data.get("description"))
             )
         )
         if not has_heading and not has_meta_id:

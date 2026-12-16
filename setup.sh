@@ -25,15 +25,11 @@ else
     fi
 fi
 
-if "$SCRIPT_DIR/.venv/bin/python" -c "import markdown, yaml" >/dev/null 2>&1; then
-    echo "[+] markdown and pyyaml already available via system packages or venv."
+echo "[*] Installing pinned rendering dependencies into the venv..."
+if command -v uv >/dev/null 2>&1; then
+    uv pip install --python "$SCRIPT_DIR/.venv/bin/python" -r "$SCRIPT_DIR/requirements.txt"
 else
-    echo "[*] Installing markdown and pyyaml into venv..."
-    if command -v uv >/dev/null 2>&1; then
-        uv pip install --python "$SCRIPT_DIR/.venv/bin/python" markdown pyyaml
-    else
-        "$SCRIPT_DIR/.venv/bin/python" -m pip install --upgrade markdown pyyaml
-    fi
+    "$SCRIPT_DIR/.venv/bin/python" -m pip install -r "$SCRIPT_DIR/requirements.txt"
 fi
 
 echo "[*] Verifying dependencies, mdviewer package, and bundled assets..."

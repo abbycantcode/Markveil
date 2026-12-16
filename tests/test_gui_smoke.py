@@ -1566,8 +1566,8 @@ _DOCUMENT_PATH = "/dev/abby/markveil/ProjectDocument"
 _DOCUMENT_INTERFACE = "dev.abby.markveil.ProjectDocument"
 
 
-def _wait_for(condition, description: str) -> None:
-    deadline = time.monotonic() + 4
+def _wait_for(condition, description: str, *, timeout: float = 4) -> None:
+    deadline = time.monotonic() + timeout
     while not condition() and time.monotonic() < deadline:
         _pump_events(0.02)
     assert condition(), description
@@ -2562,6 +2562,7 @@ def test_exported_excerpt_source_link_opens_encoded_path_at_range(tmp_path):
     def verify(studio):
         tab = studio.get_active_tab()
         assert tab is not None
+        _wait_for(lambda: not tab.webview.is_loading(), "exported excerpt did not load")
         activated = []
         tab._eval_js(
             """(() => {
@@ -2581,13 +2582,18 @@ def test_exported_excerpt_source_link_opens_encoded_path_at_range(tmp_path):
 
         highlighted = []
         deadline = time.monotonic() + 4
-        while not highlighted and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
+            highlighted.clear()
             tab._eval_js(
                 """Array.from(document.querySelectorAll('.mdv-line-highlight'))
                     .map(el => el.textContent.trim()).join('|')""",
-                lambda result: highlighted.append(result) if result else None,
+                highlighted.append,
             )
-            _pump_events(0.05)
+            # Allow only one outstanding query while WebKit loads the source.
+            while not highlighted and time.monotonic() < deadline:
+                _pump_events(0.05)
+            if highlighted and highlighted[0]:
+                break
         assert highlighted == ["Selected||End of selection"]
 
     _run_app_scenario(app, verify)
@@ -2611,7 +2617,7 @@ def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_
         note = studio.note_store.append_excerpt(str(uuid4()), str(uuid4()), None, sample)
         note_tab = studio.open_note(note.id)
         note_tab.set_view_mode("preview")
-        _pump_events(0.3)
+        _wait_for(lambda: not note_tab.webview.is_loading(), "excerpt preview did not load")
         note_tab._eval_js("document.querySelector('.markdown-container a').click()")
         _wait_for(lambda: studio.get_active_tab() is source, "file reference did not focus its tab")
         if path.suffix == ".md":
@@ -2624,7 +2630,7 @@ def test_excerpt_link_to_open_markdown_reveals_source_and_managed_reference(tmp_
         exported = tmp_path / "managed reference.md"
         exported.write_text(Excerpt("Note quote", note.title, source_note_id=note.id).markdown())
         ref_tab = studio.open_file(str(exported))
-        _pump_events(0.3)
+        _wait_for(lambda: not ref_tab.webview.is_loading(), "reference preview did not load")
         ref_tab._eval_js("document.querySelector('.markdown-container a').click()")
         _wait_for(lambda: studio.get_active_tab() is note_tab, "managed source reference did not open")
 
@@ -2681,3 +2687,34 @@ def test_file_manager_launch_reuses_studio_and_preserves_dirty_tab(tmp_path, mon
         assert starter.read_text() == "On disk\n"
 
     _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(starter)]), share_files=True), verify)
+
+
+def test_offline_math_and_diagram_render_in_webkit(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    path = tmp_path / "offline.md"
+    path.write_text(_sample_markdown() + '\n[Guide](guide.md "Cost $n$")\n')
+    app = MarkdownViewerApp(LaunchOptions(files=[str(path)]))
+
+    def verify(studio):
+        tab = studio.get_active_tab()
+
+        def evaluate(script):
+            result = []
+            tab._eval_js(script, result.append)
+            _wait_for(lambda: bool(result), "WebKit did not answer")
+            return result[0]
+
+        _wait_for(
+            lambda: evaluate("!!document.querySelector('.mermaid.rendered svg')") == "true",
+            "Mermaid did not render an offline SVG",
+            timeout=15,
+        )
+        assert evaluate("document.querySelector('.mermaid svg').textContent.includes('Agent')") == "true"
+        assert evaluate("!!document.querySelector('.katex-inline-math .katex')") == "true"
+        assert evaluate("!!document.querySelector('.katex-display-math .katex-display')") == "true"
+        assert evaluate("document.querySelector('a[href=\"guide.md\"]').title") == "Cost $n$"
+
+    _run_app_scenario(app, verify)
