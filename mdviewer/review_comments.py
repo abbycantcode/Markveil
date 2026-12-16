@@ -9,7 +9,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 _FEEDBACK_LABEL_RE = re.compile(r"^(?:\*\*)?Feedback:(?:\*\*)?[ \t]*(.*)$", re.IGNORECASE)
-_SECTION_HEADING_RE = re.compile(r"^##[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_SECTION_HEADING_RE = re.compile(r"^##[ \t]+(?P<heading>.+?)[ \t]*#*[ \t]*$", re.MULTILINE)
+_COMMENT_START_RE = re.compile(
+    r"^<!-- markveil-comment:v1 (?P<meta>.*) -->\n(?:[ \t]*\n)*##[ \t]+(?P<heading>.+)$",
+    re.MULTILINE,
+)
+_METADATA_RE = re.compile(
+    r"id=(?P<id>[a-zA-Z0-9_-]{1,64}) created=(?P<created>[0-9T:Z.+-]{1,40})"
+    r"(?: line=(?P<line>[1-9][0-9]{0,8}))?"
+)
+# A pasted sidecar inside feedback is part of the text, even in a fenced example.
+_LITERAL_MARKER_RE = re.compile(r"^\\*<!-- markveil-comment:v1 ", re.MULTILINE)
 
 
 @dataclass
@@ -130,8 +140,10 @@ def _format_blockquote(quote: str) -> str:
     return "\n".join(f"> {line}" if line else ">" for line in lines)
 
 
-def export_markdown(source_name: str, comments: list[ReviewComment]) -> str:
-    """Format review comments as clean portable Markdown."""
+def export_markdown(
+    source_name: str, comments: list[ReviewComment], *, include_metadata: bool = True,
+) -> str:
+    """Keep sidecar boundaries in Markdown comments. Clipboard copies can omit them."""
     display_name = Path(source_name).name if source_name else "Document"
     parts: list[str] = [f"# Review: {display_name}"]
 
@@ -142,14 +154,22 @@ def export_markdown(source_name: str, comments: list[ReviewComment]) -> str:
 
     for comment in comments:
         heading = (comment.heading or "").strip() or "Document"
+        feedback = comment.feedback.strip()
         parts.append("")
+        if include_metadata:
+            location = f" line={comment.line}" if comment.line is not None else ""
+            parts.append(
+                f"<!-- markveil-comment:v1 id={comment.id} created={comment.created_at}{location} -->"
+            )
+            parts.append("")
+            feedback = _LITERAL_MARKER_RE.sub(lambda m: "\\" + m[0], feedback)
         parts.append(f"## {heading}")
         if comment.quote.strip():
             parts.append("")
             parts.append(_format_blockquote(comment.quote.strip()))
         parts.append("")
         parts.append("Feedback:")
-        parts.append(comment.feedback.strip() if comment.feedback else "")
+        parts.append(feedback)
 
     return "\n".join(parts) + "\n"
 
@@ -240,31 +260,32 @@ def load_review_markdown(
         raw_text = path.read_text(encoding="utf-8")
         mtime = path.stat().st_mtime
         created_at = datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat(timespec="seconds")
-    except OSError:
+    except (OSError, UnicodeError):
         return []
 
-    if not raw_text.strip() or "_No review comments._" in raw_text:
-        return []
-
+    # Legacy sidecars use every level-two heading as a boundary. In marked
+    # files the visible Markdown remains authoritative, including any edits.
+    markers = list(_COMMENT_START_RE.finditer(raw_text))
+    # A file assembled by hand can start with an older, unmarked review.
+    preamble_end = markers[0].start() if markers else len(raw_text)
+    sections = [*_SECTION_HEADING_RE.finditer(raw_text, 0, preamble_end), *markers]
     comments: list[ReviewComment] = []
-    current_heading: str | None = None
-    current_lines: list[str] = []
-
-    for line in raw_text.splitlines():
-        hm = _SECTION_HEADING_RE.match(line)
-        if hm:
-            if current_heading is not None:
-                parsed = _parse_comment_block(current_heading, current_lines, created_at)
-                if parsed is not None:
-                    comments.append(parsed)
-            current_heading = hm.group(1).strip()
-            current_lines = []
-        elif current_heading is not None:
-            current_lines.append(line)
-
-    if current_heading is not None:
-        parsed = _parse_comment_block(current_heading, current_lines, created_at)
-        if parsed is not None:
-            comments.append(parsed)
+    seen: set[str] = set()
+    for index, section in enumerate(sections):
+        end = sections[index + 1].start() if index + 1 < len(sections) else len(raw_text)
+        body = raw_text[section.end():end]
+        parsed = _parse_comment_block(section["heading"], body.splitlines(), created_at)
+        if parsed is None:
+            continue
+        if section.re is _COMMENT_START_RE:
+            parsed.feedback = _LITERAL_MARKER_RE.sub(lambda m: m[0].removeprefix("\\"), parsed.feedback)
+            meta = _METADATA_RE.fullmatch(section["meta"])
+            if meta:
+                if meta["id"] not in seen:
+                    parsed.id = meta["id"]
+                parsed.created_at = meta["created"]
+                parsed.line = int(meta["line"]) if meta["line"] else None
+        seen.add(parsed.id)
+        comments.append(parsed)
 
     return comments

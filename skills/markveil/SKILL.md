@@ -60,10 +60,12 @@ Markveil opens a GUI window, so background (`&`) or detach it when your shell se
 
 Users can attach review comments to sections and quoted excerpts inside Markveil and export a sidecar file named `<stem>.review.md` (for example, `PLAN.review.md` next to `PLAN.md`).
 
-Exported files use this format:
+Exported files use the following format. Each hidden marker starts a comment and records its ID, creation time and optional source line.
 
 ```markdown
 # Review: PLAN.md
+
+<!-- markveil-comment:v1 id=7129da31 created=2026-12-14T00:00:00+00:00 line=42 -->
 
 ## Rollout Strategy
 
@@ -76,7 +78,7 @@ Add a dual-read verification step before cutting over traffic.
 When a user asks you to address review comments or points to a `*.review.md` file:
 
 1. Read `<stem>.review.md` next to the target document (or the path the user gave).
-2. Parse each `## <Heading>` block and use the `>` blockquote excerpt to locate the target paragraph or code block in the source document.
+2. Use the `<!-- markveil-comment:v1 … -->` markers as boundaries. Headings inside feedback belong to that comment. Older sidecars and clipboard copies use `## <Heading>` boundaries. Check the quoted excerpt against the source before relying on a saved line number.
 3. Apply each `Feedback:` item in the source document or codebase.
 4. If the target document is open in Watch mode, write the updated file in place so the user sees the changed-block highlights.
 5. Summarize which comments you addressed and ask before deleting the `.review.md` file unless the user asked to remove it.
