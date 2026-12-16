@@ -102,7 +102,7 @@ class ProjectStack extends Dash.DashItemContainer {
 
         button.connect('clicked', () => {
             this._hideTooltip();
-            if (this._projects.length === 1)
+            if (this._projects.length === 1 && !this._allPaused)
                 this._action(this._projects[0].id, 'toggle');
             else
                 this._openMenu();
@@ -135,18 +135,20 @@ class ProjectStack extends Dash.DashItemContainer {
         this.setIconSize(dash?.iconSize ?? 24);
     }
 
-    update(projects) {
-        const changed = projects.length !== this._projects.length ||
+    update(projects, allPaused) {
+        const changed = allPaused !== this._allPaused || projects.length !== this._projects.length ||
             projects.some(({id, title, mark}, index) => {
                 const previous = this._projects[index];
                 return id !== previous.id || title !== previous.title || mark !== previous.mark;
             });
         this._projects = projects;
+        this._allPaused = allPaused;
         const [first] = projects;
         const active = projects.find(project => project.recording);
         const activeName = active && (projects.some(project => project !== active && project.title === active.title)
             ? `${active.title} (${active.mark})` : active.title);
-        this.setLabelText(projects.length === 1 ? `${first.title} · ${recordingAction(first.recording)}` :
+        this.setLabelText(allPaused ? 'All capture paused' :
+            projects.length === 1 ? `${first.title} · ${recordingAction(first.recording)}` :
             `Clipboard projects · ${active ? `Recording ${activeName}` : 'Paused'}`);
         if (this.label.visible)
             this.showLabel();
@@ -234,6 +236,11 @@ class ProjectStack extends Dash.DashItemContainer {
 
     _populateMenu() {
         const single = this._projects.length === 1;
+        if (this._allPaused !== null) {
+            const action = this._allPaused ? 'resume-all' : 'pause-all';
+            this._menu.addAction(this._allPaused ? 'Resume all capture' : 'Pause all capture',
+                () => this._action(this._projects[0].id, action));
+        }
         this._menuRows = this._projects.map(project => {
             const addAction = (menu, label, verb) => menu.addAction(label, event =>
                 this._action(project.id, verb, event?.get_time() ?? 0));
@@ -246,6 +253,7 @@ class ProjectStack extends Dash.DashItemContainer {
                 this._menu.addMenuItem(row);
                 menu = row.menu;
                 toggle = addAction(menu, recordingAction(project.recording), 'toggle');
+                toggle.setSensitive(!this._allPaused);
             }
             const open = addAction(menu, 'Open document', 'open');
             const close = addAction(menu, 'Close project', 'close');
@@ -398,20 +406,28 @@ export class ProjectDock {
             Main.activateWindow(window, timestamp);
     }
 
-    _refresh() {
+    _refresh(legacy = false) {
         if (!this._owner)
             return;
         const token = ++this._refreshToken;
-        this._bus.call(this._owner, this._path, INTERFACE, 'GetProjects', null,
-            new GLib.VariantType('(a(ssb))'), Gio.DBusCallFlags.NO_AUTO_START, 2000, this._cancellable,
+        const method = legacy ? 'GetProjects' : 'GetProjectState';
+        this._bus.call(this._owner, this._path, INTERFACE, method, null,
+            new GLib.VariantType(legacy ? '(a(ssb))' : '(a(ssb)b)'),
+            Gio.DBusCallFlags.NO_AUTO_START, 2000, this._cancellable,
             (bus, result) => {
                 let projects = [];
+                let allPaused = null;
                 try {
-                    [projects] = bus.call_finish(result).deep_unpack();
-                } catch {
-                    // Older history services and services that have exited have no dock state.
+                    [projects, allPaused = null] = bus.call_finish(result).deep_unpack();
+                } catch (error) {
+                    if (token === this._refreshToken && !legacy &&
+                        error.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD)) {
+                        this._refresh(true);
+                        return;
+                    }
                 }
                 if (token === this._refreshToken) {
+                    this._allPaused = allPaused;
                     this._projects = projects.slice(0, 4);
                     this._queueReconcile();
                 }
@@ -493,7 +509,7 @@ export class ProjectDock {
         }
         for (const host of targets.values()) {
             const group = this._groups.get(host.key) ?? this._addGroup(host);
-            group.update(projects);
+            group.update(projects, this._allPaused);
         }
     }
 

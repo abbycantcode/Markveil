@@ -761,6 +761,16 @@ def test_watch_and_search_fit_in_a_narrow_workspace(
         assert a.window.get_size()[0] <= 540
         assert tab._search_entry.get_allocated_width() >= 100
         assert tab._preview_scrolled.get_allocated_width() >= 240
+        tab.close_search()
+        tab.mark_reviewed()
+        tab.show_since_reviewed("split")
+        _pump_events(0.08)
+        assert a.window.get_size()[0] <= 540
+        assert tab._diff_bar.get_visible() and not tab._watch_bar.get_visible()
+        assert tab._diff_layout.get_popover() is not None
+        assert not a.sidebar._add_comment_btn.get_sensitive()
+        tab.hide_diff_overlay()
+        assert tab._watch_bar.get_visible() and not tab._diff_bar.get_visible()
 
     _run_app_scenario(app, verify)
 
@@ -978,7 +988,6 @@ def test_dark_user_css_override_contrast_all_themes(
             spec = THEMES[theme_id]
             surface_rgb = _hex_to_rgb(spec.surface)
             bg_rgb = _hex_to_rgb(spec.bg)
-            accent_rgb = _hex_to_rgb(spec.accent)
 
             # Disabled state for Export… and Copy (no comments yet)
             assert export_btn.get_sensitive() is False
@@ -1009,11 +1018,11 @@ def test_dark_user_css_override_contrast_all_themes(
             export_btn.set_sensitive(False)
             copy_btn.set_sensitive(False)
 
-            # Primary Add button contrast on accent background
+            # Flat Add icon contrast on the actual sidebar surface
             add_lbl = add_btn.get_child()
             assert add_lbl is not None
             add_fg = add_lbl.get_style_context().get_color(Gtk.StateFlags.NORMAL)
-            add_ratio = _contrast_ratio(_blend_rgba(add_fg, accent_rgb), accent_rgb)
+            add_ratio = _contrast_ratio(_blend_rgba(add_fg, surface_rgb), surface_rgb)
             assert add_ratio >= 4.5, (
                 f"{theme_id} Add button contrast {add_ratio:.2f} < 4.5"
             )
@@ -2718,3 +2727,138 @@ def test_offline_math_and_diagram_render_in_webkit(tmp_path, monkeypatch):
         assert evaluate("document.querySelector('a[href=\"guide.md\"]').title") == "Cost $n$"
 
     _run_app_scenario(app, verify)
+
+
+def test_distinct_tab_paths_and_reopen_saved_files(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    paths = [tmp_path / name / "README.md" for name in ("api/src", "web/src", "docs")]
+    for path in paths:
+        path.parent.mkdir(parents=True)
+        path.write_text("# Title\n\nLast paragraph\n")
+
+    def verify(studio):
+        a = studio.get_active_tab()
+        b = studio.open_file(str(paths[1]), mode="split")
+        c = studio.open_file(str(paths[2]), readonly=True)
+        for tab, title in zip((a, b, c), ("api/src/README.md", "web/src/README.md", "docs/README.md")):
+            assert all(label.get_text() == title for label, _ in studio._tab_labels[tab])
+            assert studio._document_rows[tab].get_accessible().get_name() == title
+        b.source_buffer.insert_at_cursor("discard me")
+        b.restore_cursor(3, 4)
+        assert studio.close_tab(b, force=True)
+        assert studio._document_rows[a].get_accessible().get_name() == "src/README.md"
+        assert studio.close_tab(c)
+        assert studio._location.get_text() == "README.md"
+        assert studio._menu_reopen.get_sensitive()
+        studio._menu_reopen.clicked()
+        reopened = studio.get_active_tab()
+        assert reopened.current_file == str(paths[2]) and reopened.readonly
+        draft = studio.open_text_tab(text="temporary", clipboard_mode=True)
+        assert studio.close_tab(draft, force=True)
+        paths[1].write_text("# Replacement\n\nUpdated on disk\n")
+        shortcut = SimpleNamespace(
+            keyval=Gdk.KEY_T, state=Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK,
+        )
+        assert studio._on_key_press(studio.window, shortcut)
+        restored = studio.get_active_tab()
+        assert restored.current_file == str(paths[1]) and restored.view_mode == "split"
+        assert restored.get_text() == paths[1].read_text() and not restored.dirty
+        assert (restored.cursor_line, restored.cursor_col) == (3, 5)
+        assert not studio._menu_reopen.get_sensitive()
+        assert restored.save(str(tmp_path / "new.md"))
+        assert studio._document_rows[a].get_accessible().get_name() == "src/README.md"
+        assert studio.close_tab(reopened)
+        assert studio._document_rows[a].get_accessible().get_name() == "README.md"
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(paths[0])])), verify)
+
+
+def test_reopen_inbox_skips_missing_and_already_open_documents(tmp_path, monkeypatch):
+    from uuid import uuid4
+    from mdviewer.app import MarkdownViewerApp
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+    def verify(studio):
+        saved = studio.note_store.create(str(uuid4()), "# Keep\n\nLast line")
+        tab = studio.open_note(saved.id)
+        tab.set_view_mode("split")
+        tab.restore_cursor(3, 2)
+        assert studio.close_tab(tab)
+        gone = studio.note_store.create(str(uuid4()), "Remove")
+        assert studio.close_tab(studio.open_note(gone.id))
+        studio.note_store.delete(gone.id, gone.revision)
+        path = tmp_path / "file.md"
+        path.write_text("# Disappears")
+        assert studio.close_tab(studio.open_file(str(path)))
+        path.unlink()
+        studio.action_reopen_tab()
+        restored = studio.get_active_tab()
+        assert restored.note_binding.note_id == saved.id
+        assert restored.view_mode == "split"
+        assert (restored.cursor_line, restored.cursor_col) == (3, 3)
+        assert studio.close_tab(restored)
+        already = studio.open_note(saved.id)
+        studio.action_reopen_tab()
+        assert studio.get_all_tabs() == [already] and not studio._closed_tabs
+
+    _run_app_scenario(MarkdownViewerApp(), verify)
+
+
+def test_review_resolution_copy_and_reattach(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer import sidebar
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    copied = []
+    monkeypatch.setattr(sidebar, "write_clipboard_text", lambda text: copied.append(text) or True)
+    path = tmp_path / "review.md"
+    path.write_text("# Plan\n\nRepeated\n\nUnique sentence\n\nRepeated\n")
+
+    def verify(studio):
+        tab = studio.get_active_tab()
+        tab.set_view_mode("edit")
+        first = tab.review_session.add("Plan", "Repeated", "Clarify", line=3)
+        second = tab.review_session.add("Plan", "Unique sentence", "Check date", line=1)
+        tab.review_session.mark_exported()
+        tab._notify_state_changed()
+        panel = studio.sidebar
+        panel.set_active_tab("comments")
+
+        def click(label):
+            row = panel._comments_list.get_row_at_index(0)
+            header, *body = row.get_child().get_children()
+            assert all(isinstance(child, Gtk.Label) for child in body)
+            menu, = [child for child in header if isinstance(child, Gtk.MenuButton)]
+            menu.set_active(True)
+            buttons = menu.get_popover().get_child().get_children()
+            next(btn for btn in buttons if btn.get_label() == label).clicked()
+
+        click("Resolve")
+        assert first.resolved and tab.snapshot().comments[0].resolved
+        assert panel._copy_open_btn.get_visible()
+        panel._copy_open_btn.clicked()
+        assert "Check date" in copied[-1] and "Clarify" not in copied[-1]
+        panel._copy_review_btn.clicked()
+        assert "Clarify" in copied[-1] and "Resolved" in copied[-1]
+        assert "markveil-comment" not in copied[-1] and tab.has_unexported_comments()
+        click("Reopen")
+        assert not first.resolved and not panel._copy_open_btn.get_visible()
+        tab.scroll_to_comment(second)
+        assert tab.cursor_line == 5
+        tab.scroll_to_comment(first)
+        assert tab._notice_infobar.get_visible() and tab.cursor_line == 5
+        click("Reattach")
+        assert first.line == 5 and first.quote == "Unique sentence"
+        assert not tab._notice_infobar.get_visible() and not first.resolved
+        tab.restore_cursor(1, 0)
+        click("Reattach")
+        assert first.line == 5 and first.quote == "Unique sentence"
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(path)])), verify)

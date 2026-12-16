@@ -26,6 +26,10 @@ IPC_XML = """
     <method name="ReadyProject"><arg name="token" type="s" direction="in"/></method>
     <method name="ReleaseProject"><arg name="token" type="s" direction="in"/></method>
     <method name="GetProjects"><arg type="a(ssb)" direction="out"/></method>
+    <method name="GetProjectState">
+      <arg type="a(ssb)" direction="out"/>
+      <arg name="all_paused" type="b" direction="out"/>
+    </method>
     <method name="ProjectAction">
       <arg name="project" type="s" direction="in"/>
       <arg name="action" type="s" direction="in"/>

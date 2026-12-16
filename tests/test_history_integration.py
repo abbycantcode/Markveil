@@ -148,6 +148,18 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     until(lambda: app.history.entries[0].text == "copied after resume")
     assert app.history.search("copied while paused") == []
 
+    clipboard.set_text("queued before global pause", -1)
+    display.sync()
+    app.set_all_paused(True)
+    assert not app.observing
+    clipboard.set_text("private during global pause", -1)
+    display.sync()
+    app.set_all_paused(False)
+    clipboard.set_text("resumed normally", -1)
+    display.sync()
+    until(lambda: app.history.entries[0].text == "resumed normally")
+    assert app.history.search("global pause") == []
+
     clipboard.set_text("queued before clear", -1)
     display.sync()
     app.clear()
@@ -229,7 +241,7 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     assert not app.history.search("excluded synthetic")
     sensitive.destroy()
 
-    # Drain the one capture source before manually shutting down the fixture.
+    # Drain the one capture source before shutting down the fixture.
     while GLib.MainContext.default().iteration(False):
         pass
     def unwritable(_enabled):
@@ -244,9 +256,13 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     assert not app.observing and app.history.entries == []
     assert not (tmp_path / "autostart" / "dev.abby.markveil.history.desktop").exists()
     assert too_large.encode() not in (tmp_path / "markveil" / "clipboard-history.json").read_bytes()
-    app.quit()
     assert not app.get_flags() & Gio.ApplicationFlags.NON_UNIQUE
-    app.do_shutdown()
+    # Let GApplication unregister its D-Bus objects and release its default
+    # instance before another GTK application starts in this test process.
+    app.hold()
+    GLib.idle_add(app.quit)
+    assert app.run(["markveil", "--service"]) == 0
+    assert not app.get_is_registered()
 
 
 def test_first_manual_capture_starts_a_quiet_session_owner(tmp_path, monkeypatch):

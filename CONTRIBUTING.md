@@ -2,6 +2,8 @@
 
 Thanks for your interest in contributing to Markveil. Bug fixes, packaging contributions (AUR, Flatpak, Nix, RPM), accessibility improvements, and focused feature PRs are welcome.
 
+For interface changes, follow the [Markveil design guidelines](DESIGN.md). Keep secondary actions in menus and check both narrow and desktop layouts before submitting a PR.
+
 ## Development setup
 
 1. Install the GTK3, WebKit2GTK 4.1, GtkSourceView 3, PyGObject, and Pygments prerequisites for your distribution (see [Installation](README.md#installation)).

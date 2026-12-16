@@ -71,6 +71,7 @@ class HistoryApplication(Gtk.Application):
         self.capture_error = ""
         self.status = ""
         self.paused = False
+        self.all_paused = False
         self.locked = False
         self.lock_known = False
         self._logind_locked = None
@@ -199,8 +200,8 @@ class HistoryApplication(Gtk.Application):
         return "GNOME Wayland" if isinstance(self.capture, GnomeCapture) else "X11"
 
     def _refresh_capture(self) -> None:
-        recording_project = self.active_project is not None
-        recording_history = self.preferences.enabled and not self.paused
+        recording_project = self.active_project is not None and not self.all_paused
+        recording_history = self.preferences.enabled and not self.paused and not self.all_paused
         wanted = recording_project or recording_history
         mirror = recording_project and recording_history and self.preferences.mirror_project_clips
         started_mirroring = mirror and not self._mirroring_project
@@ -266,7 +267,7 @@ class HistoryApplication(Gtk.Application):
         self._notify()
 
     def _captured(self, text: str, explicit: bool) -> None:
-        if self.locked or not (explicit or self.observing):
+        if self.locked or self.all_paused or not (explicit or self.observing):
             return
         if self.active_project:
             self.project_session.append(text)
@@ -281,7 +282,8 @@ class HistoryApplication(Gtk.Application):
 
     def _ipc_call(self, _bus, sender, _path, _interface, method, value, invocation) -> None:
         if method == "BridgeOffer":
-            if isinstance(self.capture, GnomeCapture) and (self.active_project or self.preferences.enabled) and not self.locked:
+            if (isinstance(self.capture, GnomeCapture) and not self.locked and not self.all_paused
+                    and (self.active_project or self.preferences.enabled)):
                 self.capture.receive(sender, value)
             invocation.return_value(None)
             return
@@ -290,19 +292,21 @@ class HistoryApplication(Gtk.Application):
             invocation.return_value(GLib.Variant("(s)", (name,)))
             return
         if method == "ReadyProject":
-            self.project_session.ready(value.unpack()[0], sender, locked=self.locked)
+            self.project_session.ready(value.unpack()[0], sender, locked=self.locked or self.all_paused)
             invocation.return_value(None)
             return
         if method == "ReleaseProject":
             self.project_session.release(value.unpack()[0], sender)
             invocation.return_value(None)
             return
-        if method in ("GetProjects", "ProjectAction", "OpenProject"):
+        if method in ("GetProjects", "GetProjectState", "ProjectAction", "OpenProject"):
             # The picker acts in-process. Only the user's Shell controls the dock.
             if sender != _shell_owner(_bus):
                 invocation.return_dbus_error(INTERFACE + ".Denied", "Only the desktop shell can control the dock.")
             elif method == "GetProjects":
                 invocation.return_value(GLib.Variant("(a(ssb))", (self._dock_projects(),)))
+            elif method == "GetProjectState":
+                invocation.return_value(GLib.Variant("(a(ssb)b)", (self._dock_projects(), self.all_paused)))
             else:
                 if method == "OpenProject":
                     token, timestamp = value.unpack()
@@ -315,7 +319,7 @@ class HistoryApplication(Gtk.Application):
         invocation.return_value(GLib.Variant("(b)", (accepted,)))
 
     def admit(self, text: str, was_html: bool, explicit: bool) -> bool:
-        if self.locked or (not explicit and (self.paused or self.observing or self.active_project)):
+        if self.locked or self.all_paused or (not explicit and (self.paused or self.observing or self.active_project)):
             return False
         if was_html:
             source = "HTML → Markdown" if self.observing else "Manual · HTML → Markdown"
@@ -330,6 +334,8 @@ class HistoryApplication(Gtk.Application):
         return False
 
     def set_enabled(self, enabled: bool) -> None:
+        if enabled and self.all_paused:
+            return
         if enabled:
             try:
                 set_autostart(True)
@@ -368,11 +374,22 @@ class HistoryApplication(Gtk.Application):
         self._refresh_capture()
 
     def toggle_pause(self) -> None:
-        if self.capture is not None and self.preferences.enabled:
+        if self.capture is not None and self.preferences.enabled and not self.all_paused:
             self.paused = not self.paused
             self._forget_current()
             self.status = ""
             self._refresh_capture()
+
+    def set_all_paused(self, paused: bool) -> None:
+        """Suspend capture without changing either destination's own recording state."""
+        if self.locked or paused == self.all_paused:
+            return
+        self.all_paused = paused
+        self.current = None
+        self.status = ""
+        if self.capture is not None:
+            self.capture.discard_pending()
+        self._refresh_capture()
 
     @property
     def projects(self):
@@ -383,7 +400,7 @@ class HistoryApplication(Gtk.Application):
         return self.project_session.active
 
     def create_project(self, title: str) -> bool:
-        if self.locked:
+        if self.locked or self.all_paused:
             return False
         if not self.capture_available and not native_x11():
             self.report(BRIDGE_UNAVAILABLE if gnome_wayland() else "Background capture is unavailable on this desktop.")
@@ -392,9 +409,15 @@ class HistoryApplication(Gtk.Application):
         return self.project_session.create(title)
 
     def project_action(self, token: str, action: str, *, timestamp: int = 0) -> None:
-        if not self.locked:
-            self.status = ""
-            self.project_session.action(token, action, timestamp=timestamp)
+        if self.locked or token not in self.projects:
+            return
+        if action in ("pause-all", "resume-all"):
+            self.set_all_paused(action == "pause-all")
+            return
+        if action == "toggle" and self.all_paused:
+            return
+        self.status = ""
+        self.project_session.action(token, action, timestamp=timestamp)
 
     def _project_presented(self, studio_owner: str, timestamp: int) -> None:
         if self.locked or not self._ipc_registration:
@@ -424,7 +447,7 @@ class HistoryApplication(Gtk.Application):
         )
 
     def _notify_projects(self) -> None:
-        rows = self._dock_projects()
+        rows = (self._dock_projects(), self.all_paused)
         if rows != self._published_projects and self._ipc_registration:
             self._published_projects = rows
             self.get_dbus_connection().emit_signal(
@@ -479,7 +502,7 @@ class HistoryApplication(Gtk.Application):
         return True
 
     def capture_current(self) -> None:
-        if self.locked:
+        if self.locked or self.all_paused:
             return
         if self.capture_available and (self.preferences.enabled or self.active_project):
             self._forget_current()

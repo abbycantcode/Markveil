@@ -121,21 +121,44 @@ def _render_inline_pair(old_line: str, new_line: str) -> tuple[str, str]:
     return "".join(old_out), "".join(new_out)
 
 
-def _format_hunk_header(
+def _hunk_sections(
     group: list[tuple[str, int, int, int, int]],
     new_headings: list[tuple[int, str]],
     old_headings: list[tuple[int, str]],
+    new_lines: list[str],
+    old_lines: list[str],
 ) -> str:
+    """Name the changed lines, not the surrounding context or the next surviving heading."""
+    sections: dict[str, None] = {}
+    for tag, i1, i2, j1, j2 in group:
+        if tag == "equal":
+            continue
+        # Include removed headings, even when the section was at the end of the file.
+        for headings, lines, start, end in (
+            (old_headings, old_lines, i1, i2), (new_headings, new_lines, j1, j2),
+        ):
+            while start < end and not lines[start].strip():
+                start += 1
+            if start == end:
+                continue
+            first = bisect.bisect_left(headings, (start + 1,))
+            last = bisect.bisect_left(headings, (end + 1,))
+            if first == last or headings[first][0] > start + 1:
+                heading = _nearest_heading(headings, start + 1)
+                if heading:
+                    sections[heading] = None
+            for _, title in headings[first:last]:
+                sections[title] = None
+    return " · ".join(sections)
+
+
+def _format_hunk_header(group: list[tuple[str, int, int, int, int]]) -> str:
     i_start = group[0][1] + 1
     i_len = group[-1][2] - group[0][1]
     j_start = group[0][3] + 1
     j_len = group[-1][4] - group[0][3]
 
-    heading = _nearest_heading(new_headings, j_start) or _nearest_heading(
-        old_headings, i_start
-    )
-    ctx_suffix = f" &mdash; {html.escape(heading)}" if heading else ""
-    return f"@@ -{i_start},{i_len} +{j_start},{j_len} @@{ctx_suffix}"
+    return f"@@ -{i_start},{i_len} +{j_start},{j_len} @@"
 
 
 def _render_diff_row(
@@ -215,10 +238,23 @@ def render_diff_html(
     colspan = 4
     rows: list[str] = []
 
-    for group in groups:
-        hunk_title = _format_hunk_header(group, new_headings, old_headings)
+    links: list[str] = []
+    for number, group in enumerate(groups, 1):
+        sections = html.escape(_hunk_sections(group, new_headings, old_headings, new_lines, old_lines))
+        position = _format_hunk_header(group)
+        title = f"{position} &mdash; {sections}" if sections else position
+        anchor = f"diff-change-{number}"
+        controls = []
+        if hunks_count > 1:
+            links.append(f'<li><a href="#{anchor}">{sections or position}</a></li>')
+            if number > 1:
+                controls.append(f'<a href="#diff-change-{number - 1}">Previous</a>')
+            controls.append(f'<a href="#diff-index">{number} of {hunks_count}</a>')
+            if number < hunks_count:
+                controls.append(f'<a href="#diff-change-{number + 1}">Next</a>')
+            title = f'{" · ".join(controls)} &nbsp; {title}'
         rows.append(
-            f'<tr class="diff-hunk-heading"><td colspan="{colspan}">{hunk_title}</td></tr>'
+            f'<tr class="diff-hunk-heading" id="{anchor}"><td colspan="{colspan}">{title}</td></tr>'
         )
         for tag, i1, i2, j1, j2 in group:
             if tag == "equal":
@@ -269,9 +305,14 @@ def render_diff_html(
                     for new_row in new_rows
                 )
 
+    index_html = (
+        '<details id="diff-index" class="diff-header">'
+        f'<summary>{hunks_count} changes by section</summary><ol>{"".join(links)}</ol></details>'
+        if links else ""
+    )
     full_html = (
         '<div class="diff-container">'
-        f"{header_html}"
+        f"{header_html}{index_html}"
         f'<table class="{table_cls}"><colgroup>{columns}</colgroup>'
         f'<tbody>{"".join(rows)}</tbody></table>'
         "</div>"

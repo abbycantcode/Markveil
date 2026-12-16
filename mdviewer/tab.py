@@ -7,6 +7,7 @@ import re
 import sys
 import time
 from copy import deepcopy
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable
@@ -42,6 +43,7 @@ from mdviewer.clipboard import (  # noqa: E402
     write_clipboard_text,
 )
 from mdviewer.context_inspector import DocumentContextReport, analyze_document  # noqa: E402
+from mdviewer.controls import ActionMenu, icon_button  # noqa: E402
 from mdviewer.dialogs import (  # noqa: E402
     CommentEditorDialog,
     clipboard_history_button,
@@ -65,6 +67,7 @@ from mdviewer.review_comments import (  # noqa: E402
     ReviewComment,
     ReviewSession,
     find_sidecar_review_path,
+    locate_quote,
 )
 from mdviewer.vim_editor import VimEditor  # noqa: E402
 from mdviewer.preview_edits import ParagraphPreview  # noqa: E402
@@ -128,6 +131,27 @@ def _file_uri_to_path(uri: str) -> str:
     except (GLib.Error, ValueError):
         parsed = urlparse(uri)
         return url2pathname(unquote(parsed.path))
+
+
+@dataclass(frozen=True)
+class _DiskVersion:
+    """Check exact bytes even when the editor normalizes line endings."""
+
+    text: str
+    digest: str
+    etag: str | None
+
+
+@dataclass(frozen=True)
+class _ReviewVersion:
+    """A file buffer pinned independently of the rolling Watch history."""
+
+    text: str
+    revision: int | None
+
+    @property
+    def label(self) -> str:
+        return f"Revision {self.revision}" if self.revision is not None else "Unsaved edits"
 
 
 class DocumentTab(Gtk.Box):
@@ -247,9 +271,8 @@ class DocumentTab(Gtk.Box):
         self.pending_updates: int = 0
         self._file_monitor: Gio.FileMonitor | None = None
         self._watch_debounce_id: int = 0
-        self._ignore_monitor_until: float = 0.0
-        self._last_disk_text: str = ""
-        self._restored_disk_digest: str | None = None
+        self._disk_digest: str | None = None
+        self._conflict_digest: str | None = None
         self._remote_img_banner_dismissed: bool = False
 
         # Diff overlay state
@@ -257,6 +280,8 @@ class DocumentTab(Gtk.Box):
         self._diff_source_kind: str = ""
         self._diff_mode: str = "unified"
         self._diff_regen_fn: Callable[[str], DiffReport] | None = None
+        self._reviewed: _ReviewVersion | None = None
+        self._review_target: _ReviewVersion | None = None
 
         # Internal guards
         self._suppress_buffer_changed: bool = False
@@ -296,19 +321,17 @@ class DocumentTab(Gtk.Box):
         self.vim_editor.set_enabled(vim_editing and not self.readonly)
 
         # Load initial content
-        if initial_text is not None:
-            text = initial_text
-        elif self.current_file:
-            text = self._read_disk_file(self.current_file)
-        else:
-            text = ""
-
-        self._last_disk_text = text
-        if restored is not None and restored.dirty and self.current_file:
-            self._last_disk_text = self._read_disk_file(self.current_file)
-            if restored.disk_digest != sha256(self._last_disk_text.encode("utf-8")).hexdigest():
-                self._restored_disk_digest = restored.disk_digest
-                self._conflict_infobar.show()
+        text = initial_text or ""
+        if self.current_file:
+            disk = self._read_disk_file(self.current_file)
+            if restored is not None and restored.dirty:
+                self._disk_digest = restored.disk_digest
+                if disk and disk.digest != self._disk_digest:
+                    self._show_conflict(disk)
+            elif disk:
+                self._disk_digest = disk.digest
+                if initial_text is None:
+                    text = disk.text
         self._record_revision(text)
         self._set_buffer_text(text, mark_clean=True)
         if restored is not None and restored.dirty:
@@ -355,16 +378,18 @@ class DocumentTab(Gtk.Box):
         # 1. Conflict InfoBar (dirty + file changed externally)
         self._conflict_infobar = Gtk.InfoBar()
         self._conflict_infobar.set_message_type(Gtk.MessageType.WARNING)
-        self._conflict_label = Gtk.Label(label="The file changed on disk while you were editing.")
+        self._conflict_label = Gtk.Label()
         self._conflict_label.set_xalign(0.0)
         self._conflict_label.set_line_wrap(True)
         self._conflict_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self._conflict_infobar.get_content_area().pack_start(
             self._conflict_label, True, True, 0
         )
-        self._conflict_infobar.add_button("Reload", 1).set_tooltip_text("Reload from disk")
-        self._conflict_infobar.add_button("Diff", 2).set_tooltip_text("Compare with the file on disk")
-        self._conflict_infobar.add_button("Keep edits", 3)
+        self._conflict_infobar.add_button("Discard & reload", 1)
+        self._conflict_infobar.add_button("Compare", 2)
+        self._keep_edits_btn = self._conflict_infobar.add_button("Allow overwrite", 3)
+        self._keep_edits_btn.set_tooltip_text("Allow your next save to replace this version on disk")
+        self._cancel_reload_btn = self._conflict_infobar.add_button("Cancel", Gtk.ResponseType.CANCEL)
         self._conflict_infobar.connect("response", self._on_conflict_response)
         self._conflict_infobar.show_all()
         self._conflict_infobar.set_no_show_all(True)
@@ -453,34 +478,35 @@ class DocumentTab(Gtk.Box):
         self.pack_start(self._clipboard_bar, False, False, 0)
 
     def _build_watch_bar(self) -> None:
-        self._watch_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._watch_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._watch_bar.get_style_context().add_class("search-bar")
 
-        self._watch_icon = Gtk.Image.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU)
-        self._watch_icon.get_style_context().add_class("watch-indicator")
-        self._watch_bar.pack_start(self._watch_icon, False, False, 0)
+        self._watch_bar.get_style_context().add_class("review-bar")
+        self._watch_pause_btn = icon_button("media-playback-pause-symbolic", "Pause watching")
+        self._watch_icon = self._watch_pause_btn.get_image()
+        self._watch_pause_btn.connect("clicked", self._on_watch_pause_clicked)
+        self._watch_bar.add(self._watch_pause_btn)
         self._watch_info_lbl = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self._watch_bar.pack_start(self._watch_info_lbl, True, True, 0)
 
-        self._watch_pause_btn = Gtk.Button(label="Pause")
-        self._watch_pause_btn.get_style_context().add_class("tool-action")
-        self._watch_pause_btn.connect("clicked", self._on_watch_pause_clicked)
-        self._watch_bar.pack_start(self._watch_pause_btn, False, False, 0)
+        self._watch_mark_btn = Gtk.Button(label="Mark reviewed")
+        self._watch_mark_btn.connect("clicked", lambda _: self.mark_reviewed())
+        self._watch_since_btn = Gtk.Button(label="Since reviewed")
+        self._watch_since_btn.connect("clicked", lambda _: self.show_since_reviewed())
+        for button in (self._watch_mark_btn, self._watch_since_btn):
+            button.get_style_context().add_class("review-action")
+            button.set_no_show_all(True)
+            self._watch_bar.add(button)
 
-        self._watch_follow_btn = Gtk.CheckButton(label="Follow")
-        self._watch_follow_btn.set_tooltip_text(
-            "Automatically scroll to newly changed blocks on reload"
-        )
+        self._watch_menu = ActionMenu("Watch options")
+        self._watch_diff_btn = self._watch_menu.action("Last revision", self.show_last_revision_diff)
+        self._watch_replace_mark = self._watch_menu.action("Mark reviewed", self.mark_reviewed)
+        self._watch_follow_btn = Gtk.CheckButton(label="Follow changes")
+        self._watch_follow_btn.set_tooltip_text("Scroll to changed blocks on reload")
         self._watch_follow_btn.connect("toggled", self._on_watch_follow_toggled)
-        self._watch_bar.pack_start(self._watch_follow_btn, False, False, 0)
-
-        self._watch_diff_btn = Gtk.Button(label="Last diff")
-        self._watch_diff_btn.get_style_context().add_class("tool-action")
-        self._watch_diff_btn.set_tooltip_text("Compare with the previous revision")
-        self._watch_diff_btn.set_sensitive(False)
-        self._watch_diff_btn.connect("clicked", lambda _b: self.show_last_revision_diff())
-        self._watch_bar.pack_end(self._watch_diff_btn, False, False, 0)
-
+        self._watch_menu.items.add(self._watch_follow_btn)
+        self._watch_follow_btn.show_all()
+        self._watch_bar.add(self._watch_menu)
         self._watch_bar.show_all()
         self._watch_bar.set_no_show_all(True)
         self._watch_bar.hide()
@@ -490,25 +516,33 @@ class DocumentTab(Gtk.Box):
         self._diff_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._diff_bar.get_style_context().add_class("search-bar")
 
-        self._diff_layout = Gtk.Box(spacing=4)
-        self._diff_layout.get_style_context().add_class("diff-layout")
-
+        self._diff_bar.get_style_context().add_class("review-bar")
+        self._diff_layout = ActionMenu("Comparison layout", label="Unified")
         self._diff_unified_btn = Gtk.RadioButton.new_with_label(None, "Unified")
-        self._diff_unified_btn.connect("toggled", self._on_diff_layout_toggled, "unified")
-        self._diff_layout.pack_start(self._diff_unified_btn, False, False, 0)
-
         self._diff_split_btn = Gtk.RadioButton.new_with_label_from_widget(
             self._diff_unified_btn, "Side by side"
         )
-        self._diff_split_btn.connect("toggled", self._on_diff_layout_toggled, "split")
-        self._diff_layout.pack_start(self._diff_split_btn, False, False, 0)
-        self._diff_bar.pack_start(self._diff_layout, False, False, 0)
+        for button, mode in ((self._diff_unified_btn, "unified"), (self._diff_split_btn, "split")):
+            button.connect("toggled", self._on_diff_layout_toggled, mode)
+            self._diff_layout.items.add(button)
+            button.show_all()
+        self._diff_bar.add(self._diff_layout)
+        self._diff_bar.pack_start(Gtk.Box(), True, True, 0)
 
-        back_btn = Gtk.Button(label="Close diff")
-        back_btn.get_style_context().add_class("tool-action")
-        back_btn.connect("clicked", lambda _b: self.hide_diff_overlay())
-        self._diff_bar.pack_end(back_btn, False, False, 0)
-
+        self._diff_mark = Gtk.Button(label="Mark reviewed")
+        self._diff_mark.set_tooltip_text("Mark the version shown in this comparison as reviewed")
+        self._diff_mark.connect("clicked", lambda _: self.mark_reviewed())
+        self._review_update = Gtk.Button(label="Refresh diff")
+        self._review_update.set_tooltip_text("New revision available. Refresh the comparison.")
+        self._review_update.get_accessible().set_name("New revision available. Refresh diff")
+        self._review_update.connect("clicked", lambda _: self.show_since_reviewed(self._diff_mode))
+        for action in (self._diff_mark, self._review_update):
+            action.get_style_context().add_class("review-action")
+            action.set_no_show_all(True)
+            self._diff_bar.add(action)
+        close = icon_button("window-close-symbolic", "Close diff")
+        close.connect("clicked", lambda _: self.hide_diff_overlay())
+        self._diff_bar.add(close)
         self._diff_bar.show_all()
         self._diff_bar.set_no_show_all(True)
         self._diff_bar.hide()
@@ -685,16 +719,68 @@ class DocumentTab(Gtk.Box):
         self.pack_start(self._paned, True, True, 0)
 
     def _on_source_context_menu(self, _view: GtkSource.View, menu: Gtk.Widget) -> None:
-        if (
-            self._on_add_excerpt is None
-            or not isinstance(menu, Gtk.Menu)
-            or not self.source_buffer.get_has_selection()
-        ):
+        if not isinstance(menu, Gtk.Menu):
             return
-        item = Gtk.MenuItem(label="Add selection to note…")
-        item.connect("activate", lambda _item: self.request_add_excerpt(pane="source"))
-        menu.append(item)
-        item.show()
+
+        def add(label: str, action: Callable[[], None]) -> None:
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", lambda _item: action())
+            menu.append(item)
+            item.show()
+
+        selected = self.source_buffer.get_has_selection()
+        if self.can_paste_markdown:
+            add("Paste as Markdown here", self.paste_markdown)
+            if selected:
+                add("Make link from clipboard", lambda: self.paste_markdown(as_link=True))
+        if selected and self._on_add_excerpt:
+            add("Add selection to note…", lambda: self.request_add_excerpt(pane="source"))
+
+    @property
+    def can_paste_markdown(self) -> bool:
+        return not self.readonly and not self.diff_active and self.view_mode in ("edit", "split")
+
+    def paste_markdown(self, *, as_link: bool = False) -> None:
+        """Insert at the cursor without creating a clipboard tab or a history entry."""
+        if not self.can_paste_markdown or self._cleaned_up:
+            return
+        before = (self.member_id, self.edit_generation)
+        text = read_clipboard_smart(prefer_html_convert=not as_link, record_history=False).text
+        # GTK can dispatch other events while waiting for the clipboard.
+        if self._cleaned_up or not self.can_paste_markdown or before != (self.member_id, self.edit_generation):
+            return
+        buf = self.source_buffer
+        if as_link:
+            bounds = buf.get_selection_bounds()
+            if not bounds:
+                return
+            url = text.strip()
+            try:
+                parsed = urlparse(url)
+                valid = parsed.scheme in ("http", "https") and parsed.hostname
+            except ValueError:
+                valid = False
+            if not valid or re.search(r'[\s<>\\\x00-\x1f]', url):
+                self.show_notice("Copy a single HTTP or HTTPS link first.")
+                return
+            label = buf.get_text(*bounds, True)
+            if not label.strip() or "\n" in label:
+                self.show_notice("Select link text on one line.")
+                return
+            label = re.sub(r"([\\\[\]])", r"\\\1", label)
+            url = url.replace("(", "%28").replace(")", "%29")
+            text = f"[{label}]({url})"
+        if not text:
+            self.show_notice("No text on the clipboard.")
+            return
+        self.vim_editor.interrupt()
+        buf.begin_user_action()
+        try:
+            buf.delete_selection(False, True)
+            buf.insert_at_cursor(text)
+        finally:
+            buf.end_user_action()
+        self.source_view.grab_focus()
 
     def _on_webview_context_menu(
         self,
@@ -812,11 +898,6 @@ class DocumentTab(Gtk.Box):
             raise OSError(f"Could not save “{self.display_name}”: {self.note_binding.error}")
         comments_dirty = self.has_unexported_comments()
         keep_comments = comments_dirty or not self.current_file
-        disk_digest = None
-        if self.current_file and self.dirty:
-            disk_digest = self._restored_disk_digest or sha256(
-                self._last_disk_text.encode("utf-8")
-            ).hexdigest()
         cursor = self.source_buffer.get_iter_at_mark(self.source_buffer.get_insert())
         return TabSnapshot(
             display_name=self.display_name,
@@ -828,7 +909,7 @@ class DocumentTab(Gtk.Box):
             clipboard_was_html=self._clipboard_was_html,
             text=self.get_text() if not self.note_binding and (self.dirty or keep_comments) else None,
             dirty=self.dirty,
-            disk_digest=disk_digest,
+            disk_digest=self._disk_digest if self.current_file and self.dirty else None,
             comments=deepcopy(self.review_session.list()) if keep_comments else None,
             comments_dirty=comments_dirty,
             clipboard_project=self.clipboard_project,
@@ -892,17 +973,21 @@ class DocumentTab(Gtk.Box):
         finally:
             self._suppress_buffer_changed = False
 
-    def _read_file_text(self, path: str | Path) -> str:
-        newline = "" if self.clipboard_project else None
-        with Path(path).open(encoding="utf-8", errors="replace", newline=newline) as stream:
-            return stream.read()
-
-    def _read_disk_file(self, path: str) -> str:
+    def _read_disk_file(self, path: str, *, navigating: bool = False) -> _DiskVersion | None:
         try:
-            return self._read_file_text(path)
-        except OSError as exc:
-            self.show_notice(f"Could not read {Path(path).name}: {exc}", Gtk.MessageType.ERROR)
-            return ""
+            if not Path(path).is_file():
+                raise OSError("File is missing or inaccessible")
+            _, data, etag = Gio.File.new_for_path(path).load_contents(None)
+        except (OSError, GLib.Error) as exc:
+            self.show_notice(
+                f"Could not read {Path(path).name}: {exc}. Use Save As to keep a copy.",
+                Gtk.MessageType.ERROR,
+            )
+            return None
+        text = data.decode("utf-8", errors="replace")
+        if navigating or not self.clipboard_project:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        return _DiskVersion(text, sha256(data).hexdigest(), etag)
 
     def _configure_source_language(self) -> None:
         if self.view_mode == "preview":
@@ -917,6 +1002,14 @@ class DocumentTab(Gtk.Box):
         self.source_buffer.set_language(lang)
         self._source_language_pending = False
 
+    def _reset_revision_history(self) -> None:
+        self._reviewed = None
+        self._review_target = None
+        self._diff_regen_fn = None
+        self.revisions.clear()
+        self.revision_count = 0
+        self.pending_updates = 0
+
     def _record_revision(self, text: str) -> None:
         if self.revisions and self.revisions[-1][1] == text:
             return
@@ -927,6 +1020,35 @@ class DocumentTab(Gtk.Box):
         self.revision_count += 1
         self.last_updated_ts = ts
         self._update_watch_bar()
+
+    def _write_document(self, path: str, text: str) -> bool:
+        """Check the original contents on every write, independent of Watch."""
+        etag = None
+        try:
+            target = Path(path)
+            if self.current_file and (
+                path == self.current_file
+                or target.resolve() == Path(self.current_file)
+                or (target.exists() and Path(self.current_file).exists() and target.samefile(self.current_file))
+            ):
+                disk = self._read_disk_file(path)
+                if disk is None:
+                    return False
+                if disk.digest != self._disk_digest:
+                    self._show_conflict(disk)
+                    return False
+                etag = disk.etag
+
+            data = text.encode("utf-8")
+            # Check the etag again at replacement, and let GIO choose a safe
+            # write strategy for regular files, symbolic links and hard links.
+            Gio.File.new_for_path(path).replace_contents(data, etag, False, Gio.FileCreateFlags.NONE)
+        except (GLib.Error, OSError) as exc:
+            self.show_notice(f"Failed to save file: {exc}", Gtk.MessageType.ERROR)
+            return False
+        self._disk_digest = sha256(data).hexdigest()
+        self.pending_updates = 0
+        return True
 
     def save(self, target_path: str | None = None) -> bool:
         if self.readonly:
@@ -949,11 +1071,7 @@ class DocumentTab(Gtk.Box):
 
         self.vim_editor.interrupt()
         text = self.get_text()
-        try:
-            self._ignore_monitor_until = time.monotonic() + 0.6
-            Path(dest).write_text(text, encoding="utf-8")
-        except OSError as exc:
-            self.show_notice(f"Failed to save file: {exc}", Gtk.MessageType.ERROR)
+        if not self._write_document(dest, text):
             return False
 
         old_file = self.current_file
@@ -961,9 +1079,10 @@ class DocumentTab(Gtk.Box):
         self.display_name = Path(self.current_file).name
         self.dirty = False
         self.source_buffer.set_modified(False)
-        self._last_disk_text = text
-        self._restored_disk_digest = None
-        self._conflict_infobar.hide()
+        self._dismiss_conflict()
+        if old_file != self.current_file:
+            self._reset_revision_history()
+            self.hide_diff_overlay()
         self._record_revision(text)
         self._configure_source_language()
         self._refresh_agentic_meta()
@@ -984,19 +1103,22 @@ class DocumentTab(Gtk.Box):
         if not self.current_file:
             self.render_preview(initial_scroll_ratio=self.scroll_ratio)
             return
-        disk_text = self._read_disk_file(self.current_file)
-        self._apply_disk_text(disk_text, highlight_changes=highlight_changes, clear_conflict=True)
+        disk = self._read_disk_file(self.current_file)
+        if disk is None:
+            return
+        if self.dirty:
+            self._show_conflict(disk, manual_reload=True)
+            return
+        self._apply_disk_text(disk, highlight_changes=highlight_changes)
 
     def _apply_disk_text(
-        self, disk_text: str, *, highlight_changes: bool = True, clear_conflict: bool = False
+        self, disk: _DiskVersion, *, highlight_changes: bool = True
     ) -> None:
-        changed = compute_changed_lines(self.get_text(), disk_text) if highlight_changes else None
-        self._last_disk_text = disk_text
-        self._restored_disk_digest = None
-        if clear_conflict:
-            self._conflict_infobar.hide()
-        self._set_buffer_text(disk_text, mark_clean=True)
-        self._record_revision(disk_text)
+        changed = compute_changed_lines(self.get_text(), disk.text) if highlight_changes else None
+        self._disk_digest = disk.digest
+        self._conflict_infobar.hide()
+        self._set_buffer_text(disk.text, mark_clean=True)
+        self._record_revision(disk.text)
         self._refresh_agentic_meta()
         self.pending_updates = 0
         self._update_watch_bar()
@@ -1330,6 +1452,7 @@ class DocumentTab(Gtk.Box):
             self.note_binding.edit(self.get_text())
 
         if self.diff_active:
+            self._update_review_controls()
             return
         if self.view_mode == "split":
             if self._preview_update_id:
@@ -1631,20 +1754,25 @@ class DocumentTab(Gtk.Box):
             return
 
         was_clean = not self.dirty
-        self._set_buffer_text(new_text, mark_clean=False)
-
-        if was_clean and self.current_file:
-            try:
-                self._ignore_monitor_until = time.monotonic() + 0.6
-                Path(self.current_file).write_text(new_text, encoding="utf-8")
-                self._last_disk_text = new_text
-                self.dirty = False
-                self.source_buffer.set_modified(False)
-                self._record_revision(new_text)
-            except OSError:
-                self.dirty = True
-        else:
-            self.dirty = True
+        # Keep the checkbox and existing edits undoable even if saving fails.
+        offset = next(i for i, (a, b) in enumerate(zip(old_text, new_text)) if a != b)
+        self.vim_editor.interrupt()
+        buffer = self.source_buffer
+        self._suppress_buffer_changed = True
+        buffer.begin_user_action()
+        try:
+            start = buffer.get_iter_at_offset(offset)
+            buffer.delete(start, buffer.get_iter_at_offset(offset + 1))
+            buffer.insert(start, new_text[offset])
+        finally:
+            buffer.end_user_action()
+            self._suppress_buffer_changed = False
+        self.dirty = True
+        if was_clean and self.current_file and self._write_document(self.current_file, new_text):
+            self.dirty = False
+            buffer.set_modified(False)
+            self._dismiss_conflict()
+            self._record_revision(new_text)
 
         if self.note_binding:
             self.note_binding.edit(new_text)
@@ -1802,10 +1930,43 @@ class DocumentTab(Gtk.Box):
         if self.review_session.delete(comment_id):
             self._notify_state_changed()
 
+    def reattach_comment(self, comment: ReviewComment) -> None:
+        """Explicitly replace a stale anchor without changing review status."""
+        if self.diff_active:
+            self.show_notice("Close the comparison to select a new passage.")
+            return
+        session = self.review_session
+
+        def attach(quote: str, _heading: str, _start: int | None, _end: int | None) -> None:
+            if session is not self.review_session or self._cleaned_up:
+                return
+            line = locate_quote(self.get_text(), quote.strip())
+            if line is None:
+                self.show_notice("Select a unique passage in Edit or Split, then choose Reattach.")
+                return
+            if session.update(comment.id, quote=quote, heading=self._current_heading_for_line(line), line=line):
+                self.hide_notice()
+                self._notify_state_changed()
+                if self._on_status_message:
+                    self._on_status_message(f"Comment attached to line {line}")
+
+        self._request_selection(attach, pane=None)
+
     def scroll_to_comment(self, comment: ReviewComment) -> None:
         """Scroll Preview and Editor to a review comment's anchored section/line."""
+        if self.diff_active:
+            self.show_notice("Close the comparison to go to the quoted passage.")
+            return
+        if comment.quote:
+            line = locate_quote(self.get_text(), comment.quote)
+            if line is None:
+                self.show_notice("Quote missing or repeated. Select a unique passage and choose Reattach.")
+                return
+            self.scroll_to_line(line, line + comment.quote.count("\n"))
+            return
         if comment.line and comment.line > 0:
             self.scroll_to_line(comment.line)
+            return
         heading = (comment.heading or "").strip()
         if heading and heading.lower() != "document":
             needle = heading.lower()
@@ -1817,9 +1978,9 @@ class DocumentTab(Gtk.Box):
                     break
             else:
                 self.scroll_to_heading(heading)
-            if not comment.line and matched_line and matched_line > 0:
+            if matched_line and matched_line > 0:
                 self.jump_to_line(matched_line)
-        elif not comment.line:
+        else:
             self.scroll_to_top()
 
     # ------------------------------------------------------------------
@@ -1986,6 +2147,10 @@ class DocumentTab(Gtk.Box):
             elif not self._confirm_standalone_leave():
                 return False
 
+        disk = self._read_disk_file(resolved, navigating=True)
+        if disk is None:
+            return False
+
         if push_history and self.current_file and self.current_file != resolved:
             self.history_back.append(self.current_file)
             self.history_forward.clear()
@@ -2004,8 +2169,7 @@ class DocumentTab(Gtk.Box):
             self.show_next_step("")
         self.current_file = resolved
         self.display_name = Path(resolved).name
-        self.diff_active = False
-        self._diff_bar.hide()
+        self.hide_diff_overlay(rerender=False)
         self.scroll_ratio = 0.0
         self._remote_img_banner_dismissed = False
 
@@ -2013,14 +2177,11 @@ class DocumentTab(Gtk.Box):
         self.review_session = ReviewSession()
         self._load_sidecar_reviews()
 
-        text = self._read_disk_file(resolved)
-        self._last_disk_text = text
-        self._restored_disk_digest = None
+        self._disk_digest = disk.digest
         self._conflict_infobar.hide()
-        self.revisions.clear()
-        self.revision_count = 0
-        self._record_revision(text)
-        self._set_buffer_text(text, mark_clean=True)
+        self._reset_revision_history()
+        self._record_revision(disk.text)
+        self._set_buffer_text(disk.text, mark_clean=True)
         self._configure_source_language()
         self._refresh_agentic_meta()
         if self.watch_enabled:
@@ -2086,7 +2247,7 @@ class DocumentTab(Gtk.Box):
             self.pending_updates = 0
             self._restart_file_monitor()
             self._update_watch_bar()
-            self._watch_bar.set_visible(self.watch_enabled)
+            self._watch_bar.set_visible(self.watch_enabled and not self.diff_active)
         else:
             self._stop_file_monitor()
             self.pending_updates = 0
@@ -2127,8 +2288,6 @@ class DocumentTab(Gtk.Box):
     ) -> None:
         if self._cleaned_up or not self.watch_enabled:
             return
-        if time.monotonic() < self._ignore_monitor_until:
-            return
         if event_type not in (
             Gio.FileMonitorEvent.CHANGED,
             Gio.FileMonitorEvent.CHANGES_DONE_HINT,
@@ -2146,15 +2305,8 @@ class DocumentTab(Gtk.Box):
         self._watch_debounce_id = 0
         if self._cleaned_up or not self.watch_enabled or not self.current_file:
             return False
-        path = Path(self.current_file)
-        if not path.is_file():
-            return False
-        try:
-            disk_text = self._read_file_text(path)
-        except OSError:
-            return False
-
-        if disk_text == self._last_disk_text:
+        disk = self._read_disk_file(self.current_file)
+        if disk is None or disk.digest == self._disk_digest:
             return False
 
         if self.watch_paused:
@@ -2164,30 +2316,37 @@ class DocumentTab(Gtk.Box):
             return False
 
         if self.dirty:
-            self._conflict_infobar.show_all()
-            self._conflict_infobar.show()
+            self._show_conflict(disk)
             return False
 
-        self._apply_disk_text(disk_text)
+        self._apply_disk_text(disk)
         return False
 
     def _update_watch_bar(self) -> None:
+        if self._cleaned_up:
+            return
         rev_num = max(1, self.revision_count)
         self._watch_icon.set_from_icon_name(
-            "media-playback-pause-symbolic" if self.watch_paused else "view-refresh-symbolic",
+            "media-playback-start-symbolic" if self.watch_paused else "media-playback-pause-symbolic",
             Gtk.IconSize.MENU,
         )
         if self.watch_paused:
             status = f"{self.pending_updates} pending" if self.pending_updates else "Paused"
             detail = f"Paused at revision {rev_num}"
-            self._watch_pause_btn.set_label("Resume")
+            action = "Resume watching"
         else:
             status = f"Revision {rev_num}"
             detail = f"Watching revision {rev_num}"
-            self._watch_pause_btn.set_label("Pause")
+            action = "Pause watching"
+        self._watch_pause_btn.set_tooltip_text(action)
+        self._watch_pause_btn.get_accessible().set_name(action)
+        if self._reviewed:
+            status += f" · Reviewed {self._reviewed.revision or 'draft'}"
+            detail += f" · Reviewed {self._reviewed.label.lower()}"
         self._watch_info_lbl.set_text(status)
         self._watch_info_lbl.set_tooltip_text(detail)
         self._watch_diff_btn.set_sensitive(len(self.revisions) >= 2)
+        self._update_review_controls()
 
     def _on_watch_pause_clicked(self, _btn: Gtk.Button) -> None:
         self.watch_paused = not self.watch_paused
@@ -2204,6 +2363,57 @@ class DocumentTab(Gtk.Box):
     # ------------------------------------------------------------------
     # Diff Overlay
     # ------------------------------------------------------------------
+    @property
+    def reviewed_label(self) -> str | None:
+        return self._reviewed.label if self._reviewed else None
+
+    @property
+    def can_mark_reviewed(self) -> bool:
+        return bool(self.current_file) and (not self.diff_active or self._review_target is not None)
+
+    def _update_review_controls(self) -> None:
+        self._watch_bar.set_visible(self.watch_enabled and not self.diff_active)
+        self._watch_mark_btn.set_visible(self._reviewed is None)
+        self._watch_mark_btn.set_tooltip_text("Mark this version as reviewed until the tab closes")
+        self._watch_replace_mark.set_visible(self._reviewed is not None)
+        self._watch_since_btn.set_visible(self._reviewed is not None)
+        self._watch_since_btn.set_sensitive(self._reviewed is not None)
+        if self._reviewed:
+            self._watch_since_btn.set_tooltip_text(f"Compare with {self._reviewed.label.lower()}")
+        newer = self._review_target is not None and self.get_text() != self._review_target.text
+        self._review_update.set_visible(newer)
+        self._diff_mark.set_visible(self._review_target is not None and not newer)
+
+    def _review_version(self) -> _ReviewVersion:
+        return _ReviewVersion(self.get_text(), None if self.dirty else self.revision_count)
+
+    def mark_reviewed(self) -> None:
+        if not self.can_mark_reviewed:
+            return
+        # Watch may have advanced while the user was reading the comparison.
+        self._reviewed = self._review_target or self._review_version()
+        self.hide_diff_overlay()
+        self._update_watch_bar()
+        self._notify_state_changed()
+        if self._on_status_message:
+            self._on_status_message(f"{self._reviewed.label} marked reviewed for this tab")
+
+    def show_since_reviewed(self, mode: str = "unified") -> None:
+        baseline = self._reviewed
+        if baseline is None:
+            self.show_notice("Choose Mark reviewed to set a starting point for this file.")
+            return
+        target = self._review_version()
+        self._review_target = target
+
+        def _regen(layout: str) -> DiffReport:
+            return diff_texts(
+                baseline.text, target.text,
+                old_label=f"Reviewed {baseline.label.lower()}", new_label=target.label, mode=layout,
+            )
+
+        self.show_diff_report(_regen(mode), "reviewed", mode=mode, regenerate_fn=_regen)
+
     def show_diff_report(
         self,
         report: DiffReport,
@@ -2224,14 +2434,20 @@ class DocumentTab(Gtk.Box):
         self._diff_source_kind = source_kind
         self._diff_mode = mode if mode in ("unified", "split") else "unified"
         self._diff_regen_fn = regenerate_fn
+        if source_kind != "reviewed":
+            self._review_target = None
+        self._update_review_controls()
 
         if self._diff_mode == "split":
             self._diff_split_btn.set_active(True)
         else:
             self._diff_unified_btn.set_active(True)
+        self._diff_layout.caption.set_text("Side by side" if self._diff_mode == "split" else "Unified")
         self._diff_bar.show_all()
         self._diff_layout.set_visible(regenerate_fn is not None)
         self._diff_bar.show()
+        self._remote_img_infobar.hide()
+        self._replace_row.hide()
         self._source_scrolled.hide()
         self._preview_scrolled.show_all()
         self._preview_scrolled.show()
@@ -2272,20 +2488,24 @@ class DocumentTab(Gtk.Box):
 
         self.show_diff_report(_regen(mode), "revision", mode=mode, regenerate_fn=_regen)
 
-    def hide_diff_overlay(self) -> None:
+    def hide_diff_overlay(self, *, rerender: bool = True) -> None:
         if not self.diff_active:
             return
         self.diff_active = False
         self._diff_regen_fn = None
+        self._review_target = None
+        self._update_review_controls()
         self._diff_bar.hide()
         self.set_view_mode(self.view_mode, rerender=False, notify=False)
-        self.render_preview(initial_scroll_ratio=self.scroll_ratio)
+        if rerender:
+            self.render_preview(initial_scroll_ratio=self.scroll_ratio)
 
     def _on_diff_layout_toggled(self, btn: Gtk.ToggleButton, mode: str) -> None:
         if not btn.get_active() or not self.diff_active:
             return
         if mode == self._diff_mode or self._diff_regen_fn is None:
             return
+        self._diff_layout.panel.popdown()
         report = self._diff_regen_fn(mode)
         self.show_diff_report(
             report,
@@ -2355,32 +2575,66 @@ class DocumentTab(Gtk.Box):
         self.render_preview(initial_scroll_ratio=0.0)
         self._notify_state_changed()
 
-    def _on_conflict_response(self, bar: Gtk.InfoBar, response_id: int) -> None:
-        if response_id == 1:  # Reload from Disk
-            bar.hide()
-            self.reload_from_disk(highlight_changes=True)
-        elif response_id == 2:  # View Diff (Disk vs Buffer)
-            if self.current_file:
-                disk_text = self._read_disk_file(self.current_file)
-                buf_text = self.get_text()
+    def _dismiss_conflict(self) -> None:
+        self._conflict_infobar.hide()
+        if self.diff_active and self._diff_source_kind == "conflict":
+            self.hide_diff_overlay()
 
-                def _regen(m: str) -> DiffReport:
-                    return diff_texts(
-                        disk_text,
-                        buf_text,
-                        old_label="On Disk",
-                        new_label="Your Edits",
-                        mode=m,
-                    )
+    def _show_conflict(self, disk: _DiskVersion, *, manual_reload: bool = False) -> None:
+        # Keep the version offered to the user stable across further Watch events.
+        if self._conflict_infobar.get_visible():
+            if self._cancel_reload_btn.get_visible() == manual_reload:
+                return
+            self._dismiss_conflict()
+        self._conflict_digest = disk.digest
+        self._conflict_label.set_text(
+            "Reloading will discard your unsaved edits."
+            if manual_reload else
+            "File changed on disk. Save a copy with Ctrl+Shift+S or choose which version to keep."
+        )
+        self._keep_edits_btn.set_visible(not manual_reload)
+        self._cancel_reload_btn.set_visible(manual_reload)
+        self._conflict_infobar.set_show_close_button(not manual_reload)
+        self._conflict_infobar.show()
 
-                self.show_diff_report(
-                    _regen("unified"), "conflict", mode="unified", regenerate_fn=_regen
+    def _on_conflict_response(self, _bar: Gtk.InfoBar, response_id: int) -> None:
+        if response_id not in (1, 2, 3) or not self.current_file:
+            self._dismiss_conflict()
+            return
+
+        disk = self._read_disk_file(self.current_file)
+        if disk is None:
+            return
+        if response_id == 2:  # Compare the latest disk version with the draft.
+            self._conflict_digest = disk.digest
+            buf_text = self.get_text()
+
+            def _regen(m: str) -> DiffReport:
+                return diff_texts(
+                    disk.text, buf_text, old_label="On Disk", new_label="Your Edits", mode=m,
                 )
-        elif response_id == 3:  # Keep My Edits
-            bar.hide()
-            self._restored_disk_digest = None
-            if self.current_file:
-                self._last_disk_text = self._read_disk_file(self.current_file)
+
+            self.show_diff_report(
+                _regen("unified"), "conflict", mode="unified", regenerate_fn=_regen
+            )
+            return
+        if disk.digest != self._conflict_digest:
+            self._conflict_digest = disk.digest
+            self._conflict_label.set_text("File changed again. Compare the latest version before continuing.")
+            if self.diff_active and self._diff_source_kind == "conflict":
+                self.hide_diff_overlay()
+            return
+
+        self._dismiss_conflict()
+        if response_id == 1:  # Discard & reload
+            self._apply_disk_text(disk)
+        else:  # Allow overwrite on the next save, subject to another version check.
+            self._disk_digest = disk.digest
+            self.dirty = True
+            self.source_buffer.set_modified(True)
+            self._notify_state_changed()
+            if self._on_status_message:
+                self._on_status_message("Kept your edits. Press Ctrl+S to replace the version on disk.")
 
     def _on_remote_img_response(self, bar: Gtk.InfoBar, response_id: int) -> None:
         bar.hide()
@@ -2612,6 +2866,7 @@ class DocumentTab(Gtk.Box):
     def cleanup(self) -> None:
         """Stop file monitors and cancel pending GLib timers before tab destruction."""
         self._cleaned_up = True
+        self._reset_revision_history()
         if self.note_binding:
             self.note_binding.close()
         self._stop_file_monitor()
