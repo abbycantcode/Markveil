@@ -147,7 +147,9 @@ cd Markveil
 bash setup.sh
 ```
 
-`setup.sh` creates a local Python environment using `uv` or `python3 -m venv`, verifies GTK3, WebKit2, and bundled offline assets, links `markveil`, `mdv`, `md-viewer`, and `md-viewer-clipboard` into `~/.local/bin/`, and installs desktop icons and launchers. On GNOME, it also binds `Super+Shift+M` to Clipboard Studio and binds `Super+V` to Clipboard History if that shortcut is free.
+`setup.sh` creates a local Python environment using `uv` or `python3 -m venv`. It installs the versions of Markdown, PyYAML and Pygments pinned in [requirements.txt](requirements.txt). This step needs network access unless the packages are already available. The Arch package uses distribution-managed Python dependencies.
+
+The script verifies GTK3, WebKit2 and bundled offline assets, links `markveil`, `mdv`, `md-viewer`, and `md-viewer-clipboard` into `~/.local/bin/`, and installs desktop icons and launchers. On GNOME, it also binds `Super+Shift+M` to Clipboard Studio and binds `Super+V` to Clipboard History if that shortcut is free.
 
 ## Common commands
 
