@@ -117,6 +117,7 @@ Press `Ctrl+Shift+T` or choose **Workspace → Reopen closed tab** to reopen a s
 
 ## Watch and review demo
 
+<!-- markveil:demo -->
 In this 22-second recording of Markveil **v2.3.0**, the reviewer checks two edits together. The first expands the pilot from 10% to 25% of readers. The second names Sam for the Friday handoff.
 
 <p align="center">
