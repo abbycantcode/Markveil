@@ -239,7 +239,10 @@ class WelcomeView(Gtk.ScrolledWindow):
         clipboard_row.get_style_context().add_class("launch-clipboard")
         launch_button(1, 1, "Find Notes", "edit-find-symbolic", "Ctrl+Shift+F", on_find_notes)
         launch_button(0, 2, "Resume work…", "document-revert-symbolic", "", on_resume_work)
-        launch_button(1, 2, "Inbox", "mail-inbox-symbolic", "", on_open_inbox)
+        inbox_icon = "mail-inbox-symbolic"
+        if not Gtk.IconTheme.get_default().has_icon(inbox_icon):
+            inbox_icon = "mail-unread-symbolic"
+        launch_button(1, 2, "Inbox", inbox_icon, "", on_open_inbox)
 
         self._clip_history_btn = clipboard_history_button(
             "Recent clipboard captures", on_open_clipboard_entry, label_limit=48

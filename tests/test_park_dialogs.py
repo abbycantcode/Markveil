@@ -113,6 +113,21 @@ def test_launcher_opens_resume_work_without_open_documents(tmp_path):
         welcome.destroy()
 
 
+def test_launcher_inbox_icon_is_available_in_adwaita(tmp_path, monkeypatch):
+    from mdviewer.dialogs import WelcomeView
+    from gi.repository import Gtk
+
+    monkeypatch.setattr(Gtk.Settings.get_default().props, "gtk_icon_theme_name", "Adwaita")
+    welcome = WelcomeView(project_root=tmp_path)
+    try:
+        content = named(welcome, "Inbox").get_child()
+        image = next(child for child in content if isinstance(child, Gtk.Image))
+        icon, _ = image.get_icon_name()
+        assert Gtk.IconTheme.get_default().has_icon(icon), icon
+    finally:
+        welcome.destroy()
+
+
 def test_modal_choosers_confirm_and_cancel():
     from mdviewer.park_dialogs import (ParkDocumentsDialog, ResumeWorkDialog, choose_park_documents,
                                        choose_resume_work)
