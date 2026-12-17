@@ -62,13 +62,10 @@ def choose():
 
 
 def up_to_date():
-    current = media.release_version()
     try:
-        record = json.loads((media.ROOT / media.MANIFEST).read_text())
-        return record == media.manifest(media.ROOT, current, media.source_digest()) and all(
-            (media.ROOT / name).read_text() == value for name, value in media.documents(current).items()
-        )
-    except (FileNotFoundError, json.JSONDecodeError):
+        media.check_inputs(media.ROOT)
+        return True
+    except (media.StaleMedia, FileNotFoundError, json.JSONDecodeError):
         return False
 
 
@@ -91,7 +88,8 @@ def prepare(mode):
     # A push by the bot must converge, even when video timestamps differ across captures.
     if mode == "preview" or not up_to_date():
         media.refresh()
-    media.verify(media.ROOT)
+    else:
+        media.verify(media.ROOT)
     for name in media.OUTPUTS:
         after = preview / "after" / name
         after.parent.mkdir(parents=True, exist_ok=True)

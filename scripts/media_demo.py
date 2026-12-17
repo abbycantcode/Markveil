@@ -12,6 +12,7 @@ from mdviewer.controls import ActionMenu
 from mdviewer.review_comments import ReviewSession, default_review_path, export_markdown
 from gi.repository import Gdk, Gtk
 from release_media import SECONDS
+from media_widgets import buttons, check_button, check_window
 
 PLAN = """# Search rollout
 
@@ -67,6 +68,7 @@ def record(directory):
             _pump_events(0.4)
         x0, y0 = w.get_origin()[-2:]
         assert (w.get_width(), w.get_height()) == (1280, 800)
+        check_window(studio.window)
 
         def target(btn):
             x, y = btn.translate_coordinates(
@@ -86,6 +88,7 @@ def record(directory):
             _pump_events(0.07)
 
         def click(btn, pause=0):
+            check_button(studio.window, btn)
             coords = target(btn)
             print(round(time.monotonic() - start, 2), btn.get_accessible().get_name(), coords, flush=True)
             assert btn.get_visible() and btn.get_sensitive()
@@ -173,17 +176,15 @@ def record(directory):
             glide((939, 241))
             at(17)
             row = studio.sidebar._comments_list.get_row_at_index(0)
-            (menu,) = [
-                child for child in row.get_child().get_children()[0] if isinstance(child, ActionMenu)
-            ]
+            (menu,) = [item for item in buttons(row) if isinstance(item, ActionMenu)]
             click(menu)
             _pump_events(0.1)
-            resolve = menu.items.get_children()[0]
-            assert resolve.get_label() == "Resolve"
+            (resolve,) = [item for item in buttons(menu.items) if item.get_label() == "Resolve"]
             click(resolve, pause=0.85)
             assert tab.review_session.list()[0].resolved
             assert studio.sidebar._comments_count_label.get_text() == "0 open"
             glide((501, 620))
+            check_window(studio.window)
             assert time.monotonic() - start < SECONDS - 1, "Missing resolved state"
             _pump_events(3.3)
             assert record.wait(timeout=5) == 0

@@ -7,7 +7,7 @@
 3. CI pushes a documentation commit to the PR branch when needed. Inspect the diff and download **release-preview** from the Actions run for the full before and after sets. Follow the [visual checks](../DESIGN.md#release-screenshots-and-demo). If GitHub prompts for approval of the bot commit's checks, approve the run after reviewing the diff. Pull the generated commit before editing that branch again.
 4. Merge the reviewed commit. The main run repeats the tests, verifies the captured inputs, media and captions, and builds the package from the merged tree. Only then does it tag that commit and create the GitHub release with generated notes, the Arch package and `SHA256SUMS`.
 
-Release PRs from forks receive a preview and a `media.patch` file. The job cannot push to the fork. Apply the patch from the artifact with `git apply --index /path/to/media.patch` and commit it, or run the local capture command.
+If a fork needs new media, CI uploads the preview and fails the check because it cannot push to the fork. Apply `git apply --index /path/to/media.patch` from the artifact or run the local capture command. Commit and push the results to rerun the check.
 
 ## Local capture
 
@@ -33,6 +33,7 @@ For a hosted rehearsal, run **Actions → CI → Run workflow** with the retry f
 
 A failed test, stale manifest, missing media, invalid recording or failed package check blocks the workflow. Fix the underlying problem on the PR branch. If the branch advanced during capture, use the newer run. If main changed the same files, update the branch from main and check the new preview.
 
-If the merge already happened, fix the problem through a PR and rerun **Actions → CI → Run workflow** on main with the current version in **retry_version**. A retry verifies the files already on main. An existing tag must point to that exact commit. Never move an existing release tag. Inspect any draft left by an interrupted upload before retrying.
+- **Before a tag exists**, if main has stale media after the merge, run the local capture command on a repair branch and commit the result in a PR. A same-version repair does not request publication. Once merged, use **Actions → CI → Run workflow** on main with the current version in **retry_version**. This verifies the committed files again.
+- **After tagging**, check for an existing draft or published release. If no release exists and main still points at the tagged commit, retry that version. If main has moved or an upload left a draft, recover the verified package and checksums from that commit's **release-package** artifact and finish the upload against the original tag. Never move the tag or substitute a later build.
 
 Use the workflow for releases. Creating a tag or release directly in GitHub or with the CLI bypasses its checks.

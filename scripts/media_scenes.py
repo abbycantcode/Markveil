@@ -5,7 +5,8 @@ from pathlib import Path
 import sys
 
 from test_gui_smoke import _pump_events, _run_app_scenario, _wait_for
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, GLib
+from media_widgets import check_window
 from mdviewer.app import MarkdownViewerApp
 from mdviewer.cli import LaunchOptions
 
@@ -146,7 +147,7 @@ def visible_preview(tab, expression):
 
 def snapshot(window, directory, name):
     _pump_events(0.35)
-    assert not any(w.get_visible() and isinstance(w, Gtk.Dialog) for w in Gtk.Window.list_toplevels())
+    check_window(window)
     surface = window.get_window()
     image = Gdk.pixbuf_get_from_window(surface, 0, 0, surface.get_width(), surface.get_height())
     image.savev(str(directory / f"{name}.png"), "png", [], [])

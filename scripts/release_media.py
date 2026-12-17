@@ -243,16 +243,25 @@ def manifest(directory, current, digest):
     }
 
 
-def verify(directory):
+class StaleMedia(ValueError):
+    """The captured files or their inputs have changed."""
+
+
+def check_inputs(directory):
     current = release_version()
     for name, contents in documents(current).items():
         if (directory / name).read_text() != contents:
-            raise ValueError(f"Outdated release caption in {name}")
-    for name in MEDIA:
-        verify_media(directory / name)
+            raise StaleMedia(f"Outdated release caption in {name}")
     recorded = json.loads((directory / MANIFEST).read_text())
     if recorded != manifest(directory, current, source_digest()):
-        raise ValueError("Media or capture inputs changed. Run scripts/release_media.py again.")
+        raise StaleMedia("Media or capture inputs changed. Run scripts/release_media.py again.")
+    return current
+
+
+def verify(directory):
+    current = check_inputs(directory)
+    for name in MEDIA:
+        verify_media(directory / name)
     print(f"Verified {len(IMAGES)} screenshots, MP4, GIF and docs for v{current}")
 
 

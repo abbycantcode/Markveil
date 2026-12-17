@@ -110,6 +110,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Require the generated files on fork release branches
+        if: >-
+          steps.plan.outputs.mode == 'prepare' && steps.media.outputs.changed == 'true' &&
+          github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::Apply media.patch from release-preview to your fork, commit it and push again."
+          exit 1
+
       - name: Build and install the Arch package and compare its media
         if: steps.plan.outputs.mode != 'skip'
         env:

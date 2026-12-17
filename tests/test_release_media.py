@@ -33,7 +33,7 @@ def candidate(tmp_path, monkeypatch):
     for name in [media.README, media.CLIPBOARD, *media.MEDIA]:
         path = tmp_path / name
         path.parent.mkdir(exist_ok=True, parents=True)
-        path.write_bytes((media.ROOT / name).read_bytes())
+        path.write_bytes(b"old media" if name in media.MEDIA else (media.ROOT / name).read_bytes())
     for name, text in [
         ("mdviewer/__init__.py", '__version__ = "9.8.7"'),
         ("packaging/aur/PKGBUILD", "pkgver=9.8.7"),
@@ -76,6 +76,15 @@ def test_corrupt_asset_invalidates_the_set(candidate):
     assert not ci.up_to_date()
     with pytest.raises(ValueError, match="Media"):
         ci.prepare("publish")
+
+
+def test_missing_screenshot_can_be_regenerated(candidate):
+    media.refresh()
+    missing = candidate / media.IMAGES[0]
+    missing.unlink()
+    assert not ci.up_to_date()
+    media.refresh()
+    assert missing.is_file() and ci.up_to_date()
 
 
 @pytest.mark.parametrize("name", [media.IMAGES[0], media.MEDIA[-1], media.MEDIA[-2]])
