@@ -15,6 +15,7 @@ build/
 
 # Local AI / coding-agent configuration and review sidecars
 AGENTS.md
+!/AGENTS.md
 CLAUDE.md
 GEMINI.md
 MEMORY.md

@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      retry_version:
+        description: "Leave empty for a preview. To retry publication on main, enter X.Y.Z."
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -14,9 +20,24 @@ jobs:
     name: Lint & Test (GTK3 + WebKit2)
     runs-on: ubuntu-24.04
 
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.plan.outputs.version }}
+      changed: ${{ steps.media.outputs.changed }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect a release or a preview
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          REQUESTED: ${{ inputs.retry_version }}
+        run: python3 -m scripts.release_ci plan >> "$GITHUB_OUTPUT"
 
       - name: Install system dependencies
         run: |
@@ -41,15 +62,17 @@ jobs:
       - name: Create virtual environment with system site-packages
         run: |
           /usr/bin/python3 -m venv --system-site-packages .venv
-          .venv/bin/python -m pip install --no-cache-dir pytest ruff
+          .venv/bin/python -m pip install --no-cache-dir -r requirements.txt pytest ruff
 
       - name: Shell syntax & bytecode checks
         run: |
-          bash -n setup.sh markveil mdv md-viewer md-viewer-clipboard
-          .venv/bin/python -m py_compile md_viewer.py mdviewer/*.py
+          for file in setup.sh markveil mdv md-viewer md-viewer-clipboard scripts/*.sh packaging/aur/*.sh; do
+            bash -n "$file"
+          done
+          .venv/bin/python -m py_compile md_viewer.py mdviewer/*.py scripts/*.py
 
       - name: Lint with ruff
-        run: .venv/bin/python -m ruff check --select E4,E7,E9,F mdviewer/ tests/ md_viewer.py
+        run: .venv/bin/python -m ruff check --select E4,E7,E9,F mdviewer/ tests/ scripts/ md_viewer.py
 
       - name: Run full test suite (unit + GTK3/WebKit2 GUI smoke tests)
         env:
@@ -63,3 +86,97 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1440x900x24" \
             dbus-run-session -- .venv/bin/python -m pytest -v
+
+      - name: Install recording tools and fonts
+        if: steps.plan.outputs.mode != 'skip'
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg x11-xserver-utils \
+            fonts-noto-core fonts-dejavu-core adwaita-icon-theme librsvg2-common
+
+      - name: Capture candidate media or verify the merged release
+        id: media
+        if: steps.plan.outputs.mode != 'skip'
+        env:
+          MODE: ${{ steps.plan.outputs.mode }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: .venv/bin/python -m scripts.release_ci "$MODE"
+
+      - name: Attach the before and after galleries, recordings and patch
+        if: steps.plan.outputs.mode == 'prepare' || steps.plan.outputs.mode == 'preview'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-preview
+          path: build/release-preview/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build and install the Arch package and compare its media
+        if: steps.plan.outputs.mode != 'skip'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: bash scripts/build-release.sh "$VERSION"
+
+      - name: Save verified release assets
+        if: steps.plan.outputs.mode == 'publish'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: |
+            build/package/*.pkg.tar.zst
+            build/package/SHA256SUMS
+          if-no-files-found: error
+
+  update:
+    name: Commit generated docs to the release branch
+    needs: test
+    if: >-
+      github.event_name == 'pull_request' && needs.test.outputs.mode == 'prepare' &&
+      needs.test.outputs.changed == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-preview
+          path: ${{ runner.temp }}/review
+      - name: Apply only documentation changes without overwriting newer commits
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          test "$BRANCH" != main
+          test "$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" = "$(git rev-parse HEAD)"
+          git apply --index --include=README.md --include=docs/clipboard-history-verification.md \
+            --include=docs/release-media.json --include='docs/screenshots/*.png' \
+            --include='docs/demo/markveil-watch-review.*' "$RUNNER_TEMP/review/media.patch"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Refresh the release screenshots, recording and documentation"
+          git push origin "HEAD:refs/heads/$BRANCH"
+
+  publish:
+    name: Publish verified release
+    needs: test
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      needs.test.outputs.mode == 'publish'
+    concurrency: markveil-publication
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: build/package
+      - name: Tag the verified commit and publish its package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.test.outputs.version }}
+        run: bash scripts/publish-release.sh "$VERSION"

@@ -4,6 +4,8 @@ Thanks for your interest in contributing to Markveil. Bug fixes, packaging contr
 
 For interface changes, follow the [Markveil design guidelines](DESIGN.md). Keep secondary actions in menus and check both narrow and desktop layouts before submitting a PR.
 
+See [Releasing Markveil](docs/releases.md) for automatic captures, previewing a release and recovering from a failed check. Merging a version increase to `main` starts publication.
+
 ## Development setup
 
 1. Install the GTK3, WebKit2GTK 4.1, GtkSourceView 3, PyGObject, and Pygments prerequisites for your distribution (see [Installation](README.md#installation)).
@@ -84,4 +86,4 @@ If you discover a security issue, please report it privately as described in [`S
 - Add or update tests in `tests/` for any behavioral change or bug fix.
 - Verify `.venv/bin/python -m pytest -v` and `ruff check mdviewer/ tests/ md_viewer.py` pass locally.
 - If you change CLI flags, keybindings, or install steps, update `README.md` (and `skills/markveil/SKILL.md` if agent workflows change).
-- For UI changes, check the [README](README.md) against a running build. Recapture affected screenshots with sample data, including the hero and clipboard picker. If the [demo](README.md#watch-and-review-demo) changes, export both the GIF and MP4 from the same recording. Check playback, captions and alt text before merging.
+- For UI changes, check the [README](README.md) against a running build. Update affected scenes and alt text. For a release, inspect the generated gallery and [demo](README.md#watch-and-review-demo) in the CI preview before merging.

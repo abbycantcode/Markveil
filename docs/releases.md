@@ -1,0 +1,38 @@
+# Releasing Markveil
+
+**Merging a version increase to main starts publication.** Use a release PR when you are ready to ship. An ordinary PR can change the app without publishing anything.
+
+1. Set the same new `X.Y.Z` in `mdviewer/__init__.py` and `packaging/aur/PKGBUILD`. Open a PR against `main` from a branch in this repository.
+2. [CI](../.github/workflows/ci.yml) runs the tests and launches Markveil in private Linux desktop sessions. It captures eight screenshots, records the Watch review, encodes the GIF from that MP4, updates two marked captions and writes [the media manifest](release-media.json). The job also builds and installs the Arch package and compares its included documentation.
+3. CI pushes a documentation commit to the PR branch when needed. Inspect the diff and download **release-preview** from the Actions run for the full before and after sets. Follow the [visual checks](../DESIGN.md#release-screenshots-and-demo). If GitHub prompts for approval of the bot commit's checks, approve the run after reviewing the diff. Pull the generated commit before editing that branch again.
+4. Merge the reviewed commit. The main run repeats the tests, verifies the captured inputs, media and captions, and builds the package from the merged tree. Only then does it tag that commit and create the GitHub release with generated notes, the Arch package and `SHA256SUMS`.
+
+Release PRs from forks receive a preview and a `media.patch` file. The job cannot push to the fork. Apply the patch from the artifact with `git apply --index /path/to/media.patch` and commit it, or run the local capture command.
+
+## Local capture
+
+Start with the [development prerequisites](../CONTRIBUTING.md#development-setup). On Ubuntu, install the additional capture tools and run the command from the repository root.
+
+```bash
+sudo apt-get install xvfb xauth dbus-x11 x11-xserver-utils ffmpeg fonts-noto-core fonts-dejavu-core adwaita-icon-theme librsvg2-common
+.venv/bin/python -m pip install -r requirements.txt pytest
+.venv/bin/python scripts/release_media.py
+```
+
+Use `.venv/bin/python scripts/release_media.py --check` to validate the current checkout without writing files. It checks the input fingerprint, captions, links, checksums, frame dimensions, duration and transitions. Changes to application source between releases will make this check report stale media until the next capture.
+
+For a hosted rehearsal, run **Actions → CI → Run workflow** with the retry field empty. The rehearsal generates a preview and tests packaging without pushing, tagging or publishing.
+
+## Updating the scenes
+
+- [Screenshots](../scripts/media_scenes.py) use a sample library, agent files and clipboard clips. Each scene gets a temporary home directory, X server and D-Bus session.
+- The [demo](../scripts/media_demo.py) marks revision 1 reviewed, makes two writes, compares revisions 1 and 3, switches layout and resolves the handoff comment.
+- [Capture and verification](../scripts/release_media.py) own the lines immediately below the `markveil:demo` and `markveil:picker` markers. Edit those templates when the story changes. Maintain feature descriptions, gallery captions and alt text alongside the feature.
+
+## Recovery
+
+A failed test, stale manifest, missing media, invalid recording or failed package check blocks the workflow. Fix the underlying problem on the PR branch. If the branch advanced during capture, use the newer run. If main changed the same files, update the branch from main and check the new preview.
+
+If the merge already happened, fix the problem through a PR and rerun **Actions → CI → Run workflow** on main with the current version in **retry_version**. A retry verifies the files already on main. An existing tag must point to that exact commit. Never move an existing release tag. Inspect any draft left by an interrupted upload before retrying.
+
+Use the workflow for releases. Creating a tag or release directly in GitHub or with the CLI bypasses its checks.
