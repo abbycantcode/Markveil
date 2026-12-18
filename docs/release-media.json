@@ -1,16 +1,16 @@
 {
   "version": "2.4.0",
-  "source_sha256": "c5c69003331fc508faab19e6aa08af4ae027f6740fb7c6b34e6333ba5ee548eb",
+  "source_sha256": "11d41aaefc46220cb9e292d493151a20c92b8090a4dbbedaa8739382695c5fa4",
   "files": {
     "docs/screenshots/folio-studio.png": "ee2e430020056c31af69e6070cde67658c980d0869e04649de0c0aacb390c0ba",
-    "docs/screenshots/clipboard-history.png": "37aff5d2cc63b642241f0eda4f51464e00c7834b26c98d6229803853ff00bc86",
+    "docs/screenshots/clipboard-history.png": "7b7384739062ad14098770a8690197dc60da2df5cc4d37a4bcb02c45e37d29c7",
     "docs/screenshots/documents.png": "abe01fe9d3faa2d625e5a7c306544fed2ff9ccfd5114d4ee3d63aa235f13f142",
     "docs/screenshots/agentic-env-folio.png": "e756a38540552b21903749e845872031f5f81b0619543d31731683551f6c1447",
     "docs/screenshots/sepia-review-comments.png": "8298b28148c2ca7e8c3d85d3a7f245c294d86d7cc35e682660540c097afa447e",
     "docs/screenshots/split-paper-editor.png": "5b9424397497338d276b4ad1ccdb29d03a4b7e3526f0578ed7cac7fa0331ac4b",
     "docs/screenshots/visual-diff-review.png": "08011cf090b3430e40692fe00ab49df5de9be704febc8f96ad05ca59514181ac",
     "docs/screenshots/hero-obsidian-studio.png": "83c150226ad642889f9a60f141ebe6a1979cbb5715057324e5589e66bf6fb05d",
-    "docs/demo/markveil-watch-review.mp4": "0b26f2f70f04d99baf9dcd419c9421776a49e55888472f040c7361b2e969225c",
-    "docs/demo/markveil-watch-review.gif": "cc3601505341368307fb3f0f8d23b7e5878a43178ea15a86d95291a9ae5b7e9b"
+    "docs/demo/markveil-watch-review.mp4": "dd6f1a95c6cc8a985db71e5490f9c0c8518148ff839cda50e3e00a4310907216",
+    "docs/demo/markveil-watch-review.gif": "03ea4062c99d53612458e1412a3ca33b0f08541d11a592852cd088e40769b30b"
   }
 }
