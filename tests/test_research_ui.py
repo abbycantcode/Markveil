@@ -71,3 +71,36 @@ def test_context_backlinks_open_citing_note_and_undo_its_deletion(tmp_path, monk
         assert not studio._undo_trash.get_visible() and not studio.note_store.list_trash()
 
     _run_app_scenario(app, check)
+
+
+def test_revisiting_an_inbox_note_refreshes_appended_clips_but_keeps_local_edits(tmp_path, monkeypatch):
+    from test_gui_smoke import _run_app_scenario
+    from mdviewer.app import MarkdownViewerApp
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    app = MarkdownViewerApp()
+    note = app.note_store.create("target", "Original")
+
+    def check(studio):
+        tab = studio.open_note(note.id)
+        buf = tab.source_buffer
+        buf.place_cursor(buf.get_iter_at_offset(3))
+        appended = studio.note_store.update(note.id, note.revision, "Original\n\nSecond clip")
+        assert studio.open_note(note.id) is tab
+        assert tab.get_text() == appended.body and tab.note_binding.note == appended
+        assert buf.get_iter_at_mark(buf.get_insert()).get_offset() == 3
+        studio.open_note(studio.note_store.create("other", "Other").id)
+        newer = studio.note_store.update(note.id, appended.revision, "Original\n\nThree clips")
+        studio.notebook.set_current_page(studio.notebook.page_num(tab))
+        assert tab.get_text() == newer.body
+        buf.set_text("Local edits")
+        latest = studio.note_store.update(note.id, newer.revision, "Changed elsewhere")
+        try:
+            assert studio.open_note(note.id) is tab
+            assert tab.get_text() == "Local edits" and tab.dirty
+            assert tab.note_binding.note == newer
+        finally:
+            tab.bind_note(studio.note_store, latest)
+
+    _run_app_scenario(app, check)

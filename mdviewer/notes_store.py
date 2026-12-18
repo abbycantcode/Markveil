@@ -16,7 +16,7 @@ import stat
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from mdviewer.note_excerpts import Excerpt
+from mdviewer.note_excerpts import Excerpt, preview_text, surviving_excerpts
 from mdviewer.note_similarity import fingerprint, score
 
 if TYPE_CHECKING:
@@ -64,6 +64,13 @@ def note_title(body: str) -> str:
 
 
 _COLUMNS = "id, body, created_utc, updated_utc, revision, project_id"
+_INSERT_EXCERPT = (
+    "INSERT INTO note_excerpts (operation_id, destination_id, excerpt, source_key) VALUES (?, ?, ?, ?)"
+)
+
+
+def _excerpt_row(operation_id: str, note_id: str, item: Excerpt):
+    return operation_id, note_id, json.dumps(asdict(item)), item.source_note_id or item.source_path
 
 
 def _private_directory(path: Path) -> None:
@@ -405,7 +412,7 @@ class NoteStore:
         """Save the excerpt and its metadata once, creating the note if requested."""
         if not excerpt.quote:
             raise ValueError("Select text to quote")
-        metadata = json.dumps(asdict(excerpt))
+        receipt = _excerpt_row(op_id, destination_id, excerpt)
         body = excerpt.markdown(new_note=expected_revision is None)
         now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         with self._database() as db:
@@ -414,7 +421,7 @@ class NoteStore:
                 "SELECT destination_id, excerpt FROM note_excerpts WHERE operation_id=?", (op_id,)
             ).fetchone()
             if saved is not None:
-                if saved != (destination_id, metadata):
+                if saved != receipt[1:3]:
                     raise NoteConflict("This excerpt operation was already saved")
                 row = db.execute(f"SELECT {_COLUMNS} FROM notes WHERE id=? AND trashed_utc IS NULL",
                                  (destination_id,)).fetchone()
@@ -437,8 +444,7 @@ class NoteStore:
                 ).fetchone()
             if row is None:
                 raise NoteConflict("This note changed or was deleted in another window")
-            db.execute("INSERT INTO note_excerpts VALUES (?, ?, ?, ?)",
-                       (op_id, destination_id, metadata, excerpt.source_note_id or excerpt.source_path))
+            db.execute(_INSERT_EXCERPT, receipt)
             return Note(*row)
 
     def create_excerpts(self, excerpts: Iterable[Excerpt]) -> Note:
@@ -456,9 +462,7 @@ class NoteStore:
                 (note_id, body, now, now, sha256(body.encode()).digest()),
             ).fetchone()
             db.executemany(
-                "INSERT INTO note_excerpts VALUES (?, ?, ?, ?)",
-                ((str(uuid4()), note_id, json.dumps(asdict(item)), item.source_note_id or item.source_path)
-                 for item in passages),
+                _INSERT_EXCERPT, (_excerpt_row(str(uuid4()), note_id, item) for item in passages),
             )
             return Note(*row)
 
@@ -467,26 +471,38 @@ class NoteStore:
         if not self.path.exists():
             return []
         with self._database() as db:
-            rows = db.execute(
-                "SELECT n.id, n.body, e.excerpt FROM note_excerpts e JOIN notes n ON n.id=e.destination_id "
-                "WHERE e.source_key=? AND n.trashed_utc IS NULL AND n.id!=? ORDER BY n.updated_utc DESC, n.id",
+            # Read each potentially large note body once in the same snapshot as its receipts.
+            db.execute("BEGIN")
+            notes = db.execute(
+                "SELECT id, body FROM notes WHERE trashed_utc IS NULL AND id!=? AND id IN "
+                "(SELECT destination_id FROM note_excerpts WHERE source_key=?) ORDER BY updated_utc DESC, id",
                 (source, source),
-            )
-            links: dict[str, Backlink] = {}
-            for note_id, body, metadata in rows:
-                record = json.loads(metadata)
-                quote = record["quote"]
-                anchor = (f"#markveil-note-{source}" if record.get("source_note_id")
-                          else Path(source).as_uri())
-                if anchor not in body or quote not in body:
-                    continue  # The user removed this excerpt from the destination.
-                previous = links.get(note_id)
-                links[note_id] = Backlink(
-                    note_id, previous.title if previous else note_title(body),
-                    1 + (previous.count if previous else 0),
-                    quote not in text or bool(previous and previous.changed),
-                )
-            return list(links.values())
+            ).fetchall()
+            receipts = db.execute(
+                "SELECT destination_id, excerpt FROM note_excerpts WHERE source_key=?", (source,),
+            ).fetchall()
+
+        by_note: dict[str, list[str]] = {}
+        for note_id, metadata in receipts:
+            by_note.setdefault(note_id, []).append(metadata)
+        rendered = None
+        links = []
+        for note_id, body in notes:
+            excerpts = (Excerpt(**json.loads(item)) for item in by_note[note_id])
+            count, changed = 0, False
+            for item in surviving_excerpts(body, excerpts):
+                count += 1
+                if changed or item.quote in text:
+                    continue
+                if item.start_line is None:  # Preview selections omit Markdown delimiters.
+                    if rendered is None:
+                        rendered = preview_text(text, source)
+                    changed = " ".join(item.quote.split()) not in rendered
+                else:
+                    changed = True
+            if count:
+                links.append(Backlink(note_id, note_title(body), count, changed))
+        return links
 
     def add_root(self, path: str | Path) -> None:
         root = Path(path).expanduser()

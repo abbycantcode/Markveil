@@ -93,7 +93,9 @@ After a capture saves, **View earlier note** appears when Markveil finds a close
 
 Select a passage in the editor or preview, then choose **Add selection to note…** from the context menu or **Review & Agent**. Check the source, add an optional observation, and choose an existing Inbox note or create one. Editor selections include the source line range. Preview selections include the location Markveil can identify. A file link opens the source on this computer. A managed-note link opens its Inbox entry in Markveil, and its ID remains readable in exports. An unsaved draft uses its tab label.
 
-Open the source file or Inbox note and choose **Context → Backlinks** to see which Inbox notes quote it. Select a title to open the citing note. **Quote changed** means the exact quotation no longer appears in the current source text. Backlinks use the saved source path or Inbox ID recorded by Markveil when you save excerpts.
+Open the source file or Inbox note and choose **Context → Backlinks** to see which Inbox notes quote it. Select a title to open the citing note. **Quote changed** means Markveil could no longer find the quotation in the source. For Preview selections it also checks the rendered text, so adding bold or italic formatting can leave the quote intact.
+
+Backlinks track the source and quotation blocks Markveil saves with excerpts. You can edit the surrounding note and observations. Removing a block removes its backlink. Handwritten Markdown links are outside this list.
 
 For example, an exported excerpt from a local file can contain the following Markdown.
 

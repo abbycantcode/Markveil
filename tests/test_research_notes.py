@@ -98,3 +98,50 @@ def test_observations_cannot_enter_or_escape_trash(tmp_path):
     with pytest.raises(NoteConflict):
         store.append_observation(newer.id, older.id, 1)
     assert store.get(older.id) == combined
+
+
+def test_preview_and_editor_quotations_use_their_original_representation(tmp_path):
+    store = NoteStore(tmp_path / "db")
+    source = str(tmp_path / "notes.md")
+    rendered = store.create_excerpts([Excerpt("Start with support", "N", source)])
+    raw = store.create_excerpts([Excerpt("Start with support", "N", source, start_line=2)])
+    links = store.backlinks(source, "Start with **support**")
+    assert {link.note_id: link.changed for link in links} == {rendered.id: False, raw.id: True}
+    assert all(link.changed for link in store.backlinks(source, "Start with **everyone**"))
+
+
+def test_each_surviving_citation_counts_once_even_with_duplicate_quotes(tmp_path):
+    store = NoteStore(tmp_path / "db")
+    source = str(tmp_path / "notes.md")
+    a = Excerpt("done", "Notes", source, start_line=1)
+    b = Excerpt("undone", "Notes", source, start_line=2)
+    c = Excerpt("done", "Notes", source, start_line=3)
+    note = store.create_excerpts([a, b, c, c])
+    assert store.backlinks(source, "done")[0].count == 4
+    revised = store.update(note.id, note.revision, b.markdown() + "\n" + c.markdown())
+    link, = store.backlinks(source, "done")
+    assert link.count == 2 and link.changed
+    store.update(note.id, revised.revision, c.markdown().rstrip())
+    link, = store.backlinks(source, "done")
+    assert link.count == 1 and not link.changed
+
+
+def test_version_five_upgrade_backfills_existing_citations_and_keeps_receipts(tmp_path):
+    store = NoteStore(tmp_path / "db")
+    source = store.create(str(uuid4()), "original")
+    quote = Excerpt("original", "Plan", source_note_id=source.id)
+    target = store.append_excerpt("op", "saved", None, quote)
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("DROP INDEX notes_by_trash_date")
+        db.execute("DROP INDEX excerpts_by_source")
+        db.execute("ALTER TABLE notes DROP COLUMN trashed_utc")
+        db.execute("ALTER TABLE note_excerpts DROP COLUMN source_key")
+        db.execute("PRAGMA user_version=5")
+
+    upgraded = NoteStore(store.path)
+    assert upgraded.backlinks(source.id, source.body)[0].note_id == target.id
+    assert upgraded.append_excerpt("op", "saved", None, quote) == target
+    revision = upgraded.delete(target.id, target.revision)
+    assert not upgraded.backlinks(source.id, source.body)
+    assert upgraded.restore(target.id, revision).body == target.body
+    assert upgraded.backlinks(source.id, source.body)[0].count == 1

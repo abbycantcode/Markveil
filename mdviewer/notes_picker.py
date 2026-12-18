@@ -349,12 +349,13 @@ class NotesPicker(Gtk.Window):
             store = self.app.note_store
             projects = tuple(store.list_projects())
             labels = {project.id: project.name for project in projects}
+            notes = store.list_recent()
             inbox = tuple(Source(("inbox", n.id), n.title, n.body, labels.get(n.project_id, "Inbox"),
                                  datetime.fromisoformat(n.updated_utc).timestamp(),
                                  project_id=n.project_id, revision=n.revision)
-                          for n in store.list_recent())
+                          for n in notes)
             roots = [] if self.inbox_only else store.list_roots()
-            GLib.idle_add(self._loaded, cancel, inbox, projects, roots, 0, not roots, "")
+            GLib.idle_add(self._loaded, cancel, inbox, projects, roots, 0, not roots, "", notes)
             if not roots or cancel.is_set():
                 return
             files, skipped = scan_folders(roots, cancel.is_set)
@@ -363,9 +364,14 @@ class NotesPicker(Gtk.Window):
         except (OSError, ValueError) as exc:
             GLib.idle_add(self._loaded, cancel, (), (), [], 0, True, str(exc))
 
-    def _loaded(self, cancel, sources, projects, roots, skipped, done, error):
+    def _loaded(self, cancel, sources, projects, roots, skipped, done, error, notes=()):
         if cancel.is_set():
             return False
+        if notes:
+            by_id = {note.id: note for note in notes}
+            for tab in self.app.get_all_tabs():
+                if tab.note_binding and not tab.dirty and tab.note_binding.note_id in by_id:
+                    tab.refresh_note(by_id[tab.note_binding.note_id])
         self._stored = sources
         self._set_projects(projects)
         self._skipped = skipped
@@ -717,6 +723,9 @@ class NotesPicker(Gtk.Window):
             self.refresh()
             return False
         self.app.notebook.set_current_page(self.app.notebook.page_num(tab))
+        if tab.edit_generation != generation:  # Switching tabs may load an external edit.
+            self.refresh()
+            return False
         if not tab.readonly and tab.view_mode == "preview":
             tab.set_view_mode("edit")
         tab.scroll_to_line(match.line_number)

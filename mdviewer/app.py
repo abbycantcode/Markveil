@@ -290,6 +290,7 @@ class MarkdownViewerApp(Gtk.Application):
         win.connect("delete-event", self._on_window_delete)
         win.connect("key-press-event", self._on_key_press)
         win.connect("configure-event", self._on_window_configure)
+        win.connect("focus-in-event", self._refresh_active_note)
 
         # Drag-and-drop URIs onto window
         win.drag_dest_set(
@@ -1275,12 +1276,20 @@ class MarkdownViewerApp(Gtk.Application):
                 return tab
         return None
 
+    def _refresh_active_note(self, *_args) -> None:
+        tab = self.get_active_tab()
+        if tab and tab.note_binding:
+            tab.refresh_note()
+
     def open_note(
         self, note_id: str, *, mode: str = "edit", line: int | None = None, section: str | None = None,
     ) -> DocumentTab | None:
         existing = self._find_note_tab(note_id)
         if existing is not None:
-            self.notebook.set_current_page(self.notebook.page_num(existing))
+            if existing is self.get_active_tab():
+                existing.refresh_note()
+            else:
+                self.notebook.set_current_page(self.notebook.page_num(existing))
             return existing
         try:
             note = self.note_store.get(note_id)
@@ -2359,6 +2368,7 @@ class MarkdownViewerApp(Gtk.Application):
     def _on_notebook_switch_page(
         self, _nb: Gtk.Notebook, _page: Gtk.Widget, _page_num: int
     ) -> None:
+        self._refresh_active_note()
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
 

@@ -973,6 +973,26 @@ class DocumentTab(Gtk.Box):
             next_step=self.next_step,
         )
 
+    def refresh_note(self, stored: Note | None = None) -> None:
+        """Pick up external appends without replacing pending edits or conflicts."""
+        binding = self.note_binding
+        if (self._cleaned_up or not binding or self.dirty or binding.error or not binding.note
+                or binding.body != binding.note.body):
+            return
+        if stored is None:
+            try:
+                stored = binding.store.get(binding.note_id)
+            except OSError as exc:
+                self.show_notice(f"Could not refresh this note: {exc}", Gtk.MessageType.WARNING)
+                return
+        if not stored or stored.id != binding.note_id or stored.revision <= binding.revision:
+            return
+        buf = self.source_buffer
+        cursor = buf.get_iter_at_mark(buf.get_insert()).get_offset()
+        anchor = buf.get_iter_at_mark(buf.get_selection_bound()).get_offset()
+        self.bind_note(binding.store, stored)
+        buf.select_range(buf.get_iter_at_offset(cursor), buf.get_iter_at_offset(anchor))
+
     def bind_note(self, store: NoteStore, note: Note) -> None:
         """Attach a committed Inbox revision; keep review comments on this tab."""
         new_binding = self.note_binding is None or self.note_binding.note_id != note.id
