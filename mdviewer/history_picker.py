@@ -10,6 +10,7 @@ from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 from mdviewer.config import load_config
 from mdviewer.gtk_styles import build_gtk_css, detect_system_dark
 from mdviewer.history import MAX_PROJECTS, HistoryEntry, HistoryLimits
+from mdviewer.history_batch import ClipBatchWindow
 from mdviewer.history_shortcut import is_gnome, set_gnome_shortcut
 from mdviewer.notes_store import NoteStore
 from mdviewer.themes import resolve_theme_id
@@ -86,6 +87,7 @@ class Picker(Gtk.ApplicationWindow):
         self.connect("destroy", self._cancel_refresh)
         self._refresh_source = 0
         self._preview_entry: HistoryEntry | None = None
+        self._batch: ClipBatchWindow | None = None
 
         self._build_header()
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
@@ -187,12 +189,17 @@ class Picker(Gtk.ApplicationWindow):
         self.menu.get_style_context().add_class("app-menu")
         self.menu.get_style_context().add_class("clipboard-actions")
         items = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=5)
-        self.menu.add(items)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                    overlay_scrolling=False)
+        scroll.add(items)
+        self.menu.add(scroll)
+        self.menu.connect("show", lambda *_: scroll.set_max_content_height(max(160, self.get_allocated_height() - 96)))
         self.menu_button.set_popover(self.menu)
 
         self.preview_action = self._menu_action(items, "Preview", self._preview_selected)
         self.studio = self._menu_action(items, "Open in Markveil", self._open_selected)
         self.keep_note = self._menu_action(items, "Keep in Inbox", self._keep_selected)
+        self.select_clips = self._menu_action(items, "Select clips", self._select_clips)
         self.remove = self._menu_action(items, "Remove", self._remove_selected)
         items.pack_start(Gtk.Separator(), False, False, 3)
         self.capture = self._menu_action(items, "Capture Current", self.app.capture_current)
@@ -214,7 +221,7 @@ class Picker(Gtk.ApplicationWindow):
         items.pack_start(self.mirror_project_clips, False, False, 0)
         if is_gnome():
             self._menu_action(items, "Set Super+V…", self._set_shortcut)
-        items.show_all()
+        scroll.show_all()
 
     def _menu_action(self, box: Gtk.Box, label: str, action) -> Gtk.Button:
         button = Gtk.Button(label=label)
@@ -249,6 +256,9 @@ class Picker(Gtk.ApplicationWindow):
 
     def focus_search(self) -> None:
         self._apply_theme()
+        if self._batch is not None:
+            self._batch.present()
+            return
         if self._preview_entry is not None:
             self._close_preview()
         self.search.grab_focus()
@@ -310,6 +320,9 @@ class Picker(Gtk.ApplicationWindow):
         self.capture.get_child().set_text(capture_action)
         self.mirror_project_clips.set_active(self.app.preferences.mirror_project_clips)
         total = len(self.app.history.entries)
+        self.select_clips.set_sensitive(bool(total))
+        if self._batch is not None:
+            self._batch.refresh()
         self.clear.set_sensitive(bool(total) or self.app.capture is not None)
         query = self.search.get_text()
         self.list_area.set_visible_child_name("entries" if matches else "empty")
@@ -444,6 +457,12 @@ class Picker(Gtk.ApplicationWindow):
             self.app.report(f"Could not keep this clip: {exc}")
             return
         self.app.report("Kept in Inbox.")
+
+    def _select_clips(self) -> None:
+        if self._batch is None:
+            self._batch = ClipBatchWindow(self)
+            self._batch.connect("destroy", lambda *_: setattr(self, "_batch", None))
+        self._batch.present()
 
     def _window_key(self, _widget, event) -> bool:
         if event.keyval == Gdk.KEY_Escape:

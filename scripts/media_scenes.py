@@ -9,6 +9,7 @@ from gi.repository import Gdk, GLib
 from media_widgets import check_window
 from mdviewer.app import MarkdownViewerApp
 from mdviewer.cli import LaunchOptions
+from mdviewer.note_excerpts import Excerpt
 
 HERO = """# Search rollout
 
@@ -203,10 +204,22 @@ def review(studio, plan, directory):
     snapshot(studio.window, directory, "sepia-review-comments")
 
     studio.set_theme("obsidian")
+    pilot = studio.note_store.create("pilot", "# Pilot feedback")
+    studio.note_store.append_excerpt(
+        "pilot-audience", pilot.id, pilot.revision,
+        Excerpt("10% of readers", plan.name, str(plan), start_line=12),
+    )
     plan.write_text(second.replace("10%", "25%").split("## Rollback")[0].rstrip() + "\n")
     studio.sidebar.set_active_tab("context")
     _wait_for(lambda: tab.revision_count == 3, "second file change")
     visible_preview(tab, "document.body.innerText.includes('25% of readers')")
+    _wait_for(
+        lambda: studio.sidebar._backlink_card is not None and any(
+            row.get_accessible().get_name() == "Pilot feedback · Quote changed"
+            for row in studio.sidebar._backlink_card.get_children()
+        ),
+        "backlink to the earlier pilot size",
+    )
     snapshot(studio.window, directory, "hero-obsidian-studio")
 
     studio.sidebar.set_active_tab("comments")

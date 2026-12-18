@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from html import escape
 from pathlib import Path
@@ -18,11 +19,15 @@ from mdviewer.context_inspector import DocumentContextReport, SectionStats  # no
 from mdviewer.controls import ActionMenu, icon_button  # noqa: E402
 from mdviewer.env_browser import AgenticEnvBrowser  # noqa: E402
 from mdviewer.markdown_engine import HeadingItem  # noqa: E402
+from mdviewer.notes_store import NoteStore  # noqa: E402
 from mdviewer.review_comments import (  # noqa: E402
     ReviewComment,
     default_review_path,
     export_markdown,
 )
+
+
+_backlinks = ThreadPoolExecutor(max_workers=1, thread_name_prefix="note-backlinks")
 
 
 def _format_bytes(size: int) -> str:
@@ -50,6 +55,8 @@ class DocumentSidebar(Gtk.Box):
         on_delete_comment: Callable[[str], None] | None = None,
         on_comments_exported: Callable[[str], None] | None = None,
         on_open_agentic_file: Callable[[str], None] | None = None,
+        backlink_source: Callable[[], tuple[NoteStore, str, str] | None] | None = None,
+        on_open_note: Callable[[str], object] | None = None,
         on_tab_changed: Callable[[str], None] | None = None,
         on_status_message: Callable[[str], None] | None = None,
         project_root: str | Path | None = None,
@@ -68,6 +75,10 @@ class DocumentSidebar(Gtk.Box):
         self._on_delete_comment = on_delete_comment
         self._on_comments_exported = on_comments_exported
         self._on_open_agentic_file = on_open_agentic_file
+        self._backlink_source = backlink_source
+        self._on_open_note = on_open_note
+        self._backlink_job = None
+        self._backlink_card = None
         self._on_tab_changed = on_tab_changed
         self._on_status_message = on_status_message
 
@@ -320,6 +331,9 @@ class DocumentSidebar(Gtk.Box):
         return card
 
     def _cancel_context_refresh(self, *_args) -> None:
+        if _args and self._backlink_job:
+            self._backlink_job.cancel()
+            self._backlink_job = None
         if self._context_refresh_id:
             GLib.source_remove(self._context_refresh_id)
             self._context_refresh_id = 0
@@ -345,6 +359,8 @@ class DocumentSidebar(Gtk.Box):
     def _show_context(self, _widget: Gtk.Widget | None = None) -> None:
         report = self._get_report() if self._get_report else None
         if report is not None and report is self._shown_report:
+            if _widget is not None:
+                self.refresh_backlinks()
             return
         self._shown_report = report
         self._context_sibling_buttons = []
@@ -353,6 +369,9 @@ class DocumentSidebar(Gtk.Box):
             self._context_box.remove(child)
 
         if report is None:
+            if self._backlink_job:
+                self._backlink_job.cancel()
+                self._backlink_job = None
             lbl = Gtk.Label(label="Open a document to inspect context metrics.")
             lbl.get_style_context().add_class("muted-label")
             lbl.set_margin_top(20)
@@ -518,6 +537,54 @@ class DocumentSidebar(Gtk.Box):
             self._context_box.pack_start(sec_list, False, False, 0)
 
         self._context_box.show_all()
+        self.refresh_backlinks()
+
+    def refresh_backlinks(self) -> None:
+        """Only query while Context is visible. Ignore results for a previous tab."""
+        if not self._context_box.get_mapped() or not self._backlink_source:
+            return
+        if self._backlink_job:
+            self._backlink_job.cancel()
+            self._backlink_job = None
+        if self._backlink_card:
+            self._backlink_card.destroy()
+            self._backlink_card = None
+        source = self._backlink_source()
+        if source:
+            store, key, text = source
+            self._backlink_job = _backlinks.submit(store.backlinks, key, text)
+            self._backlink_job.add_done_callback(lambda job: GLib.idle_add(self._show_backlinks, job))
+
+    def _show_backlinks(self, job) -> bool:
+        if job is not self._backlink_job or not self._context_box.get_mapped():
+            return False
+        self._backlink_job = None
+        try:
+            links = job.result()
+        except (OSError, ValueError) as exc:
+            if self._on_status_message:
+                self._on_status_message(f"Could not load backlinks. {exc}")
+            return False
+        if not links:
+            return False
+        card = self._add_context_card(f"Backlinks ({len(links)})", spacing=2)
+        self._backlink_card = card
+        self._context_box.reorder_child(card, 1)
+        for link in links:
+            button = Gtk.Button(relief=Gtk.ReliefStyle.NONE)
+            detail = "Quote changed" if link.changed else ("1 excerpt" if link.count == 1 else f"{link.count} excerpts")
+            button.get_accessible().set_name(f"{link.title} · {detail}")
+            button.set_tooltip_text(link.title)
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            content.add(Gtk.Label(label=link.title, xalign=0, ellipsize=Pango.EllipsizeMode.END))
+            hint = Gtk.Label(label=detail, xalign=0)
+            hint.get_style_context().add_class("muted-label")
+            content.add(hint)
+            button.add(content)
+            button.connect("clicked", lambda _button, note_id: self._on_open_note(note_id), link.note_id)
+            card.add(button)
+        card.show_all()
+        return False
 
     def _handle_section_activated(
         self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None

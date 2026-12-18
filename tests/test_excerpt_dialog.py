@@ -21,7 +21,9 @@ def test_excerpt_review_retry_preserves_observation_and_current_destination(tmp_
 
     store = NoteStore(tmp_path / "db")
     dest = store.create(str(uuid4()), "Earlier draft")
+    refreshed = []
     host = SimpleNamespace(window=None, note_store=store, _find_note_tab=lambda _: None,
+                           sidebar=SimpleNamespace(refresh_backlinks=lambda: refreshed.append(True)),
                            show_status_toast=lambda _: None)
     sample = Excerpt(quote="\tquoted line\n\n", source_label="Untitled.md")
     revision = []
@@ -44,3 +46,4 @@ def test_excerpt_review_retry_preserves_observation_and_current_destination(tmp_
     monkeypatch.setattr(ExcerptDialog, "run", lambda _: Gtk.ResponseType.CANCEL)
     MarkdownViewerApp._review_excerpt(host, sample)
     assert store.list_recent() == [saved]
+    assert refreshed == [True]

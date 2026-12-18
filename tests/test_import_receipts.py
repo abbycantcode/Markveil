@@ -103,6 +103,10 @@ def test_upgrade_v4_preserves_existing_notes(tmp_path):
     store = NoteStore(tmp_path / "db")
     existing = store.create("earlier", "before importing")
     with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("DROP INDEX notes_by_trash_date")
+        db.execute("ALTER TABLE notes DROP COLUMN trashed_utc")
+        db.execute("DROP INDEX excerpts_by_source")
+        db.execute("ALTER TABLE note_excerpts DROP COLUMN source_key")
         db.execute("DROP TABLE IF EXISTS import_receipts")
         db.execute("PRAGMA user_version = 4")
 
@@ -110,4 +114,4 @@ def test_upgrade_v4_preserves_existing_notes(tmp_path):
     assert store.import_source(existing.id) is None
     assert store.get(existing.id) == existing
     with closing(sqlite3.connect(store.path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (5,)
+        assert db.execute("PRAGMA user_version").fetchone() == (6,)

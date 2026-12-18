@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from gi.repository import Gio, GLib
@@ -128,7 +129,18 @@ class ProjectSession:
         if self.active:
             self._send(self.active, "Append", text)
 
-    def _send(self, token: str, method: str, text: str | None = None, *, timestamp: int = 0) -> None:
+    def send_batch(self, token: str, text: str, done: Callable[[bool], None]) -> None:
+        """Deliver one undoable insert, independent of the current recording route."""
+        project = self.items.get(token)
+        if not project or not project.ready or not project.owner:
+            done(False)
+            return
+        self._send(token, "Append", text, done=done)
+
+    def _send(
+        self, token: str, method: str, text: str | None = None, *, timestamp: int = 0,
+        done: Callable[[bool], None] | None = None,
+    ) -> None:
         project = self.items[token]
         route_generation = self._route_generation
         # D-Bus delivers messages on this connection in order. Capture the
@@ -137,6 +149,9 @@ class ProjectSession:
             try:
                 bus.call_finish(result)
             except GLib.Error:
+                if done is not None:
+                    done(False)
+                    return
                 if token not in self.items:
                     return
                 if method == "Append":
@@ -146,6 +161,8 @@ class ProjectSession:
                 elif method == "Present":
                     self.report(f"Could not open {project.title}.")
             else:
+                if done is not None:
+                    done(True)
                 if method == "Present" and self.items.get(token) is project and project.owner:
                     self.presented(project.owner, timestamp)
 

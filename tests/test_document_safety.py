@@ -212,3 +212,79 @@ def test_paste_at_cursor_and_make_link_are_single_undo_actions(document, monkeyp
     tab.set_view_mode("preview")
     tab.paste_markdown()
     assert reads == [True, False, False]
+
+
+def test_paste_image_only_on_request_creates_private_png_and_one_undo(document, monkeypatch):
+    from gi.repository import Gdk, GdkPixbuf
+    from mdviewer.image_paste import ImagePasteDialog
+
+    tab, path = document
+    original = path.read_text()
+    clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+    image = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 64, 32)
+    image.fill(0x2774EAFF)
+    clipboard.set_image(image)
+    menu = Gtk.Menu()
+    tab.source_view.emit("populate-popup", menu)
+    item = next(i for i in menu.get_children() if i.get_label() == "Paste image…")
+    assert list(path.parent.glob("*.png")) == []
+    monkeypatch.setattr(ImagePasteDialog, "run", lambda dialog: Gtk.ResponseType.CANCEL)
+    item.activate()
+    assert tab.get_text() == original and not list(path.parent.glob("*.png"))
+
+    def confirm(dialog):
+        dialog.alt.set_text("Pilot [25%]")
+        return Gtk.ResponseType.ACCEPT
+
+    monkeypatch.setattr(ImagePasteDialog, "run", confirm)
+    buf = tab.source_buffer
+    buf.select_range(buf.get_iter_at_offset(2), buf.get_iter_at_offset(6))
+    item.activate()
+    first, = path.parent.glob("*.png")
+    assert first.stat().st_mode & 0o777 == 0o600
+    assert GdkPixbuf.Pixbuf.new_from_file(str(first)).get_width() == 64
+    from mdviewer.markdown_engine import render_document
+    assert tab.get_text() == original.replace("Plan", f"![Pilot &#91;25%&#93;]({first.name})")
+    assert f'<img alt="Pilot [25%]" src="{first.name}">' in render_document(tab.get_text()).body_markup
+    buf.undo()
+    assert tab.get_text() == original and first.exists()
+    tab.set_view_mode("split")
+    tab.paste_image()
+    assert len(list(path.parent.glob("*.png"))) == 2
+    assert path.read_text() == original
+    clipboard.clear()
+
+
+def test_paste_image_rechecks_target_and_fails_without_partial_file(document, monkeypatch):
+    from gi.repository import Gdk, GdkPixbuf
+    from mdviewer.image_paste import ImagePasteDialog
+
+    tab, path = document
+    clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+    clipboard.set_text("no image", -1)
+    tab.paste_image()
+    assert not tab.dirty
+    image = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 32, 32)
+    image.fill(0x556677FF)
+    clipboard.set_image(image)
+
+    def interrupt(dialog):
+        tab.source_buffer.insert_at_cursor("newer")
+        return Gtk.ResponseType.ACCEPT
+
+    monkeypatch.setattr(ImagePasteDialog, "run", interrupt)
+    tab.paste_image()
+    assert not list(path.parent.glob("*.png"))
+    draft = tab.get_text()
+    monkeypatch.setattr(ImagePasteDialog, "run", lambda _: Gtk.ResponseType.ACCEPT)
+
+    def fail(_):
+        raise OSError("out of space")
+
+    monkeypatch.setattr("mdviewer.image_paste.os.fsync", fail)
+    tab.paste_image()
+    assert "out of space" in tab._notice_label.get_text()
+    assert tab.get_text() == draft and not list(path.parent.glob("*.png"))
+    tab.readonly = True
+    assert not tab.can_paste_image
+    clipboard.clear()

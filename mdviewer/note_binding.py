@@ -26,6 +26,7 @@ class NoteBinding:
         self.note_id = note.id if note else str(uuid4())
         self.body = note.body if note else ""
         self.error: Exception | None = None
+        self.trash_revision: int | None = None
         self.generation = 0
         self._on_status = on_status
         self._preserve_cleared = preserve_cleared
@@ -159,7 +160,7 @@ class NoteBinding:
             return False
         if self.note is not None:
             try:
-                self.store.delete(self.note_id, self.revision)
+                self.trash_revision = self.store.delete(self.note_id, self.revision)
             except OSError as exc:
                 self.error = exc
                 self._status(f"Could not delete: {exc}")

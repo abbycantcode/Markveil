@@ -298,3 +298,27 @@ def test_pause_all_handles_closed_project_and_locked_session(service):
     service.project_action(token, "close")
     service.set_all_paused(False)
     assert service.active_project is None and not service.observing
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_manual_batch_is_acknowledged_once_without_changing_capture(project_app, failed):
+    app = project_app
+    bus = app.project_session.connection()
+    token = start(app, "Destination", ":1.8")
+    active = start(app, "Recording", ":1.9")
+    app.set_all_paused(True)
+    done = Mock()
+    app.project_session.send_batch(token, "first\n\nsecond", done)
+    done.assert_not_called()
+    call = bus.call.call_args.args
+    assert (call[0], call[3], call[4].unpack()) == (":1.8", "Append", ("first\n\nsecond",))
+    if failed:
+        bus.call_finish.side_effect = GLib.Error("Unavailable")
+    call[-1](bus, None)
+    done.assert_called_once_with(not failed)
+    assert app.all_paused and app.active_project == active
+    app.project_session.close(token, detach=False)
+    done.reset_mock()
+    app.project_session.send_batch(token, "must not redirect", done)
+    done.assert_called_once_with(False)
+    assert bus.call.call_count == 1

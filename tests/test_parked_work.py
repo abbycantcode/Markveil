@@ -150,6 +150,8 @@ def test_schema_upgrade_from_v2_keeps_existing_project_notes(tmp_path):
     project = store.create_project("Existing")
     note = store.create("one", "earlier note", project.id)
     with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("DROP INDEX notes_by_trash_date")
+        db.execute("ALTER TABLE notes DROP COLUMN trashed_utc")
         db.execute("DROP TABLE import_receipts")
         db.execute("DROP TABLE note_excerpts")
         db.execute("DROP TABLE parked_groups")

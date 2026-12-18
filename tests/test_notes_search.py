@@ -2,7 +2,7 @@
 
 import os
 
-from mdviewer.notes_search import FILE_LIMIT, Source, find_matches, scan_folders
+from mdviewer.notes_search import FILE_LIMIT, Source, find_matches, passages, scan_folders
 
 
 def inbox(key, title, body, updated=0):
@@ -40,6 +40,32 @@ def test_live_source_shadows_saved_copy_before_matching():
     live = inbox("n", "new title", "edited text", 20)
     assert not find_matches([old, live], "needle")
     assert [m.source for m in find_matches([old, live], "")] == [live]
+
+
+def test_groups_count_lines_and_stream_original_unicode_offsets():
+    doc = inbox("n", "Summary", "Straße\r\nOther\rStraße twice STRASSE\u2029  Straße")
+    title_only = inbox("t", "Straße", "No body hit")
+    title, group = find_matches([doc, title_only], "STRASSE")
+    assert title.count == 0 and not list(passages(title, "strasse"))
+    assert group.count == 3 and group.line_number == 1
+    lines = list(passages(group, "strasse"))
+    assert [m.line_number for m in lines] == [1, 3, 4]
+    assert [doc.body[m.start:m.end] for m in lines] == ["Straße"] * 3
+    preview, = find_matches([doc], "")
+    assert not preview.count and not list(passages(preview, ""))
+
+
+def test_dense_search_can_be_cancelled_inside_a_single_document():
+    doc = inbox("n", "Summary", "x\n" * (FILE_LIMIT // 2))
+    calls = 0
+
+    def cancelled():
+        nonlocal calls
+        calls += 1
+        return calls >= 3
+
+    assert find_matches([doc], "x", cancelled) == []
+    assert 3 <= calls <= 5
 
 
 def test_recursive_scanning_is_bounded_and_follows_no_links(tmp_path):

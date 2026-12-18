@@ -26,6 +26,14 @@ By default, project copies go only to the active project document so they do not
 
 On GNOME 46, run `mdv --install-project-dock`, then sign out and back in once to load the dock controls and Wayland capture bridge.
 
+### Turn earlier clips into a note
+
+1. Press `Super+V`, open the picker menu and choose **Select clips**. Click a row or press `Enter` to select it. You can change the search without losing your selection.
+2. Choose **Review** or press `Ctrl+Enter`. Clips start in chronological order. Use the arrows or `Alt+↑` and `Alt+↓` to move a clip. Preview plain blocks, bullets, a numbered list, blockquotes or separated sections.
+3. Optionally expand **Source and annotation** to add a title, an HTTP or HTTPS link and a comment. Choose **New note**, **Append to note** or **Send to project**.
+
+Sending to an open clipboard project adds the batch in one undoable edit, even when recording is paused. Your recording settings stay the same. History keeps one copy of repeated text. Use live project recording when every repeat matters.
+
 ### Clipboard history and HTML pasting
 
 Markveil also includes two everyday clipboard tools:
@@ -45,6 +53,12 @@ Markveil also includes two everyday clipboard tools:
 
 See the [desktop verification matrix](docs/clipboard-history-verification.md) for tested desktop setups.
 
+### Paste a screenshot
+
+Copy an image, then open a saved Markdown file in **Edit** or **Split**. Right-click in the editor and choose **Paste image…**, or find it in the **Clipboard** menu. Check the preview, enter alternative text and choose **Insert**. Markveil saves a uniquely named PNG beside the document and inserts a relative Markdown link.
+
+Undo removes the link and keeps the PNG. Include the image when sharing the file. Image paste accepts up to 32 megapixels. Background capture stays text-only.
+
 ## Notes
 
 ### Capture and find notes
@@ -57,15 +71,31 @@ For capture from a desktop shortcut, open GNOME **Settings → Keyboard → View
 
 Inbox notes live in `$XDG_DATA_HOME/markveil/notes.sqlite3`, usually `~/.local/share/markveil/notes.sqlite3`. Use **Keep in Inbox** to keep a draft or a selected Clipboard History entry. Open an Inbox note in Studio and choose **Export Markdown…** to write a UTF-8 copy. Subsequent edits to the Inbox tab continue saving to the Inbox.
 
+### Collect matching passages
+
+**Find Notes** shows how many lines match in each document. Press `Enter` on a document to open its first match. Expand it with the arrow or `Right`, then press `Enter` on a specific line to jump there.
+
+Check lines across several results or press `Space` to select them. Choose **Save excerpts** (`Ctrl+Enter`) to collect the full lines and their sources in a new Inbox note, in selection order. Changing the query clears the selection. Markveil checks the sources again before saving. If a passage has changed, refresh the results and choose it again.
+
+### Restore deleted notes
+
+With an Inbox note open, choose **Move to Trash…**. Use **Notes → Undo move to Trash** for your last deletion in this window, or **Notes → Trash…** to search, preview and restore an older note. Its project and saved source details stay with it. Trashed notes stay out of search and remain available after a restart.
+
+To remove a note permanently, select it in Trash, open the **⋮** menu and confirm **Delete permanently…**. This cannot be undone. Other notes that quote this text keep their own copies.
+
 ### Repeated observations
 
-Leave a Quick Note in the Inbox or choose a project to group related notes. In **Find Notes**, use the project filter to narrow results, or select an Inbox note and choose **Move to project…**.
+Leave a Quick Note in the Inbox or choose a project to group related notes. In **Find Notes**, use the project filter to narrow results. Open the **⋮** menu for **New project…** or select an Inbox note and choose **Move to project…** from that menu.
 
 After a capture saves, **View earlier note** appears when Markveil finds a close match in the same project, or among other unassigned notes. Read the earlier entry and choose **Keep both** or **Append dated observation**. Appending adds the new observation and its date to the earlier entry. The original capture stays searchable. You can close Quick Note without answering the suggestion.
 
 ### Save a quotation with its source
 
 Select a passage in the editor or preview, then choose **Add selection to note…** from the context menu or **Review & Agent**. Check the source, add an optional observation, and choose an existing Inbox note or create one. Editor selections include the source line range. Preview selections include the location Markveil can identify. A file link opens the source on this computer. A managed-note link opens its Inbox entry in Markveil, and its ID remains readable in exports. An unsaved draft uses its tab label.
+
+Open the source file or Inbox note and choose **Context → Backlinks** to see which Inbox notes quote it. Select a title to open the citing note. **Quote changed** means Markveil could no longer find the quotation in the source. For Preview selections it also checks the rendered text, so adding bold or italic formatting can leave the quote intact.
+
+Backlinks track the source and quotation blocks Markveil saves with excerpts. You can edit the surrounding note and observations. Removing a block removes its backlink. Handwritten Markdown links are outside this list.
 
 For example, an exported excerpt from a local file can contain the following Markdown.
 
@@ -118,7 +148,7 @@ Press `Ctrl+Shift+T` or choose **Workspace → Reopen closed tab** to reopen a s
 ## Watch and review demo
 
 <!-- markveil:demo -->
-In this 22-second recording of Markveil **v2.3.1**, the reviewer checks two edits together. The first expands the pilot from 10% to 25% of readers. The second names Sam for the Friday handoff.
+In this 22-second recording of Markveil **v2.4.0**, the reviewer checks two edits together. The first expands the pilot from 10% to 25% of readers. The second names Sam for the Friday handoff.
 
 <p align="center">
   <a href="docs/demo/markveil-watch-review.mp4">
@@ -161,8 +191,8 @@ In this 22-second recording of Markveil **v2.3.1**, the reviewer checks two edit
       <p><strong>Visual diffs.</strong> Compare the current file with a reviewed revision to catch changes across several saves.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/hero-obsidian-studio.png" alt="The Watch bar shows revision 3 and reviewed revision 1 beside per-section token estimates in Obsidian" width="100%" />
-      <p><strong>Watch and Context.</strong> Track the latest save and check which sections use the most tokens.</p>
+      <img src="docs/screenshots/hero-obsidian-studio.png" alt="Watch shows revision 3 and reviewed revision 1. Context flags the changed quote in Pilot feedback." width="100%" />
+      <p><strong>Watch and Context.</strong> See which notes quote the document and notice when a passage changes.</p>
     </td>
   </tr>
 </table>
