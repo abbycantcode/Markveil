@@ -234,12 +234,13 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
     def _cleared_choice(self) -> str:
         dialog = Gtk.MessageDialog(
             transient_for=self, modal=True, destroy_with_parent=True,
-            message_type=Gtk.MessageType.QUESTION, text="Delete this note from the Inbox?",
+            message_type=Gtk.MessageType.QUESTION, text="Move this note to Trash?",
         )
-        dialog.format_secondary_text("You cleared its text. Its last saved version is still available.")
+        dialog.format_secondary_text("You cleared its text. Recover the saved note from Notes → Trash.")
         dialog.add_button("Keep editing", Gtk.ResponseType.CANCEL)
         dialog.add_button("Restore saved text", Gtk.ResponseType.REJECT)
-        dialog.add_button("Delete note", Gtk.ResponseType.ACCEPT)
+        dialog.add_button("Move to Trash", Gtk.ResponseType.ACCEPT)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
         try:
             choice = dialog.run()
         finally:

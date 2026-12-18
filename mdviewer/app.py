@@ -166,6 +166,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._saved_config = deepcopy(self.config)
         self._session_store = SessionStore()
         self.note_store = NoteStore()
+        self._last_trashed: tuple[str, int] | None = None
         self.parked_work = ParkedWork(self.note_store)
         self._resumed_work: dict[str, Claim] = {}
         self._deferred_note_snapshots: list[TabSnapshot] = []
@@ -325,6 +326,8 @@ class MarkdownViewerApp(Gtk.Application):
             on_delete_comment=self._on_sidebar_delete_comment,
             on_comments_exported=self._on_sidebar_comments_exported,
             on_open_agentic_file=self.open_file,
+            backlink_source=self._backlink_source,
+            on_open_note=self.open_note,
             on_tab_changed=self._on_sidebar_tab_changed,
             on_status_message=self.show_status_toast,
         )
@@ -502,12 +505,18 @@ class MarkdownViewerApp(Gtk.Application):
         self._add_menu_action(notes, pop, "Quick Note", self.action_quick_note)
         self._add_menu_action(notes, pop, "Inbox", self.action_open_inbox)
         self._add_menu_action(notes, pop, "Find Notes", self.action_find_notes, "Ctrl+Shift+F")
+        self._add_menu_action(notes, pop, "Trash…", self.action_trash)
+        self._undo_trash = self._add_menu_action(notes, pop, "Undo move to Trash", self.action_undo_trash)
+        self._undo_trash.get_child().show_all()
+        self._undo_trash.set_no_show_all(True)
+        self._undo_trash.hide()
 
         clipboard = page("clipboard", "Clipboard")
         self._add_menu_action(clipboard, pop, "Open clipboard", self.action_open_clipboard, "Ctrl+Shift+V")
         self._menu_paste_markdown = self._add_menu_action(
             clipboard, pop, "Paste as Markdown here", self.action_paste_markdown,
         )
+        self._menu_paste_image = self._add_menu_action(clipboard, pop, "Paste image…", self.action_paste_image)
         self._add_menu_action(clipboard, pop, "Clipboard history", self.action_clipboard_history)
 
         workspace = page("workspace", "Workspace")
@@ -529,7 +538,7 @@ class MarkdownViewerApp(Gtk.Application):
             main, pop, "Export Markdown…", self.action_save_as, "Ctrl+Shift+S"
         )
         self._menu_delete_note = self._add_menu_action(
-            main, pop, "Delete from Inbox…", self.action_delete_note
+            main, pop, "Move to Trash…", self.action_delete_note
         )
         self._menu_print = self._add_menu_action(
             main, pop, "Print / Export PDF…", self.action_print, "Ctrl+P"
@@ -1293,6 +1302,13 @@ class MarkdownViewerApp(Gtk.Application):
         if tab:
             tab.request_add_excerpt()
 
+    def _backlink_source(self):
+        tab = self.get_active_tab()
+        if tab is None:
+            return None
+        source = tab.note_binding.note_id if tab.note_binding else tab.current_file
+        return (self.note_store, source, tab.get_text()) if source else None
+
     def _review_excerpt(self, excerpt) -> None:
         try:
             notes = self.note_store.list_recent()
@@ -1331,6 +1347,7 @@ class MarkdownViewerApp(Gtk.Application):
                 tab = self._find_note_tab(saved.id)
                 if tab:
                     tab.bind_note(self.note_store, saved)
+                self.sidebar.refresh_backlinks()
                 self.show_status_toast(f"Added selection to “{saved.title}”.")
                 return
         finally:
@@ -1555,6 +1572,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._menu_park.set_sensitive(has_tab)
         self._menu_reopen.set_sensitive(bool(self._closed_tabs))
         self._menu_paste_markdown.set_sensitive(has_tab and tab.can_paste_markdown)
+        self._menu_paste_image.set_sensitive(has_tab and tab.can_paste_image)
         self._menu_copy_path.set_sensitive(has_tab and bool(tab.current_file))
         self._menu_mark_reviewed.set_sensitive(has_tab and tab.can_mark_reviewed)
         self._menu_since_reviewed.set_sensitive(has_tab and tab.reviewed_label is not None)
@@ -1937,10 +1955,11 @@ class MarkdownViewerApp(Gtk.Application):
             return False
         dialog = Gtk.MessageDialog(
             transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
-            text=f"Delete “{tab.display_name}” from the Inbox?",
+            text=f"Move “{tab.display_name}” to Trash?",
         )
+        dialog.format_secondary_text("Restore the note at any time from Notes → Trash.")
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        dialog.add_button("Delete from Inbox", Gtk.ResponseType.ACCEPT)
+        dialog.add_button("Move to Trash", Gtk.ResponseType.ACCEPT)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
         response = dialog.run()
         dialog.destroy()
@@ -1955,13 +1974,50 @@ class MarkdownViewerApp(Gtk.Application):
         binding.discard()
         tab.note_binding = None
         self.close_tab(tab, force=True)
-        self.show_status_toast("Deleted from Inbox")
+        if binding.trash_revision is not None:
+            self._last_trashed = (binding.note_id, binding.trash_revision)
+            self._undo_trash.show()
+        self.show_status_toast("Moved to Trash. Undo in the Notes menu.")
         return True
+
+    def action_undo_trash(self) -> None:
+        if self._last_trashed is None:
+            return
+        try:
+            restored = self.note_store.restore(*self._last_trashed)
+        except OSError as exc:
+            self.show_status_toast(f"Could not restore the note. {exc}")
+            if not isinstance(exc, NoteConflict):
+                return
+        else:
+            self.open_note(restored.id)
+        self._last_trashed = None
+        self._undo_trash.hide()
+
+    def action_trash(self) -> None:
+        from mdviewer.trash import TrashDialog
+
+        dialog = TrashDialog(self.window, self.note_store)
+        try:
+            dialog.run()
+            if self._last_trashed and (dialog.restored and dialog.restored.id == self._last_trashed[0]
+                                       or not any(n.id == self._last_trashed[0] for n in dialog.notes)):
+                self._last_trashed = None
+                self._undo_trash.hide()
+        finally:
+            dialog.destroy()
+        if dialog.restored:
+            self.open_note(dialog.restored.id)
 
     def action_paste_markdown(self) -> None:
         tab = self.get_active_tab()
         if tab:
             tab.paste_markdown()
+
+    def action_paste_image(self) -> None:
+        tab = self.get_active_tab()
+        if tab:
+            tab.paste_image()
 
     def action_open_clipboard(self) -> None:
         payload = read_clipboard_smart(prefer_html_convert=True, record_history=False)

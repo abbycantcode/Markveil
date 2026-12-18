@@ -434,8 +434,12 @@ def test_new_project_move_dialog_filter_and_reopen(workspace):
     project, = w.app.note_store.list_projects()
     picker.search.set_text("apple")
     until(lambda: len(picker.model) == 1 and picker.move_project.get_sensitive())
+    assert picker.move_project.get_parent() is picker.menu.items
+    assert picker.new_project.get_parent() is picker.menu.items
     picker.move_project.clicked()
     dialog = visible_dialog(picker)
+    assert [window for window in Gtk.Window.list_toplevels()
+            if isinstance(window, Gtk.Dialog) and window.get_transient_for() is picker] == [dialog]
     combo = next(child for child in dialog.get_content_area().get_children()
                  if isinstance(child, Gtk.ComboBoxText))
     assert combo.set_active_id(project.id)
@@ -519,6 +523,181 @@ def test_stale_closed_note_move_respects_displayed_revision(workspace):
     picker._move_note(source, project.id)
     assert store.get(original.id) == newer
     assert "Could not move" in picker.status.get_text()
+
+
+def press(widget, key, control=False):
+    from gi.repository import Gdk
+    event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+    event.keyval = key
+    event.state = Gdk.ModifierType.CONTROL_MASK if control else 0
+    return widget.emit("key-press-event", event)
+
+
+def test_expand_with_keyboard_jump_to_third_live_passage_and_open_parent(workspace):
+    from gi.repository import Gdk
+
+    live = workspace.add_tab("Log\nStraße\ntwo STRASSE\n   Straße means street.")
+    for child in (False, True):
+        picker = workspace.open()
+        picker.search.set_text("STRASSE")
+        picker.search.set_position(-1)
+        until(lambda: not picker._scanning and len(picker.model) == 1)
+        assert picker.model[0][2].startswith("3 matches")
+        if child:
+            assert press(picker.search, Gdk.KEY_Right)
+            until(lambda: picker.model.iter_n_children(picker.model[0].iter) == 3)
+            assert picker.model[(0, 2)][1] == "Line 4"
+            picker.tree.set_cursor((0, 2))
+            assert press(picker.tree, Gdk.KEY_Return)
+        else:
+            picker.search.emit("activate")
+        until(lambda: not picker.get_visible())
+        assert live.line == (4 if child else 2)
+        assert live.source_buffer.get_text(*live.source_buffer.get_selection_bounds(), True) == "Straße"
+
+
+def test_save_checked_live_inbox_and_folder_passages_together(workspace):
+    from uuid import uuid4
+    from gi.repository import Gdk
+
+    w = workspace
+    note = w.app.note_store.create(str(uuid4()), "# Review\nrollback outside")
+    path = w.root / "file.md"
+    path.write_text("intro\nrollback from file")
+    live = w.add_tab("Draft\nrollback once\nrollback twice\nrollback from edits", w.root / "dirty.md")
+    live.dirty = True
+    opened = []
+    w.app.open_note = opened.append
+    picker = w.open()
+    picker.search.set_text("rollback")
+    until(lambda: not picker._scanning and len(picker.model) == 3)
+    indices = {row[1]: i for i, row in enumerate(picker.model)}
+    index = indices["dirty.md"]
+    picker.tree.expand_row(picker.model[index].path, False)
+    until(lambda: picker.model.iter_n_children(picker.model[index].iter) == 3)
+    picker.tree.set_cursor((index, 2))
+    assert press(picker.tree, Gdk.KEY_space)
+    assert picker.save_excerpts.get_visible()
+    picker.toggle.emit("toggled", str(indices["Review"]))
+    picker.toggle.emit("toggled", str(indices["file.md"]))
+    assert picker.status.get_text().startswith("3 selected")
+    assert press(picker.tree, Gdk.KEY_Return, control=True)
+    picker.save_excerpts.clicked()  # prevent duplicate writes
+    until(lambda: bool(opened))
+    assert not picker.get_visible()
+    saved, = opened
+    body = w.app.note_store.get(saved).body
+    assert body.index("rollback from edits") < body.index("rollback outside") < body.index("rollback from file")
+    assert note.id in body and "(unsaved)" in body
+    assert f"{path.as_uri()}#L2" in body and "line 4" in body
+    assert "rollback once" not in body and len(w.app.note_store.list_recent()) == 2
+
+
+@pytest.mark.parametrize("kind", ["file", "inbox", "live"])
+def test_changed_source_blocks_the_entire_selection(workspace, kind):
+    from uuid import uuid4
+
+    w = workspace
+    w.add_tab("one match")
+    if kind == "file":
+        path = w.root / "note.md"
+        path.write_text("another match")
+    elif kind == "inbox":
+        note = w.app.note_store.create(str(uuid4()), "another match")
+    else:
+        live = w.add_tab("another match")
+    picker = w.open()
+    picker.search.set_text("match")
+    until(lambda: not picker._scanning and len(picker.model) == 2)
+    picker.toggle.emit("toggled", "0")
+    picker.toggle.emit("toggled", "1")
+    if kind == "file":
+        path.write_text("unrelated match")
+    elif kind == "inbox":
+        w.app.note_store.delete(note.id, note.revision)
+    else:
+        live.source_buffer.set_text("unrelated match")
+        live.edit_generation += 1
+    picker.save_excerpts.clicked()
+    until(lambda: not picker._saving)
+    assert picker.get_sensitive() and picker.get_visible()
+    assert "Refresh" in picker.status.get_text()
+    assert not w.app.note_store.list_recent()
+
+
+def test_dense_matches_are_loaded_in_pages_and_can_be_opened(workspace):
+    from mdviewer.notes_picker import PAGE_SIZE
+
+    w = workspace
+    path = w.root / "many.md"
+    path.write_text("match\n" * PAGE_SIZE + "final match")
+    picker = w.open()
+    picker.search.set_text("match")
+    until(lambda: not picker._scanning and len(picker.model) == 1)
+    parent = picker.model[0].iter
+    assert picker.model.iter_n_children(parent) == 1
+    picker.tree.expand_row(picker.model[0].path, False)
+    until(lambda: picker.model.iter_n_children(parent) == PAGE_SIZE + 1)
+    more = (0, PAGE_SIZE)
+    assert "more" in picker.model[more][2]
+    picker.tree.row_activated(picker.model[more].path, picker.tree.get_column(1))
+    until(lambda: picker.model[more][2] == "final match")
+    picker.tree.row_activated(picker.model[more].path, picker.tree.get_column(1))
+    until(lambda: not picker.get_visible())
+    assert w.tabs[-1].line == PAGE_SIZE + 1
+
+
+def test_explicit_passage_rechecks_changed_file_and_uses_editor_newlines(workspace):
+    w = workspace
+    path = w.root / "windows.md"
+    path.write_bytes(b"one hit\r\ntwo hits\r\nthird hit")
+    picker = w.open()
+    picker.search.set_text("hit")
+    until(lambda: not picker._scanning and len(picker.model) == 1)
+    picker.tree.expand_row(picker.model[0].path, False)
+    until(lambda: picker.model.iter_n_children(picker.model[0].iter) == 3)
+    path.write_bytes(b"first hit\r\nnew hit")
+    picker.tree.row_activated(picker.model[(0, 2)].path, picker.tree.get_column(1))
+    until(lambda: len(picker.model) and picker.model[0][0].count == 2)
+    assert not w.tabs
+    picker.tree.expand_row(picker.model[0].path, False)
+    until(lambda: picker.model.iter_n_children(picker.model[0].iter) == 2)
+    picker.tree.row_activated(picker.model[(0, 1)].path, picker.tree.get_column(1))
+    until(lambda: not picker.get_visible())
+    tab, = w.tabs
+    assert tab.line == 2
+    assert tab.source_buffer.get_text(*tab.source_buffer.get_selection_bounds(), True) == "hit"
+
+
+def test_folder_scan_finishing_keeps_checked_passages_until_query_changes(workspace, monkeypatch):
+    import mdviewer.notes_picker as module
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def scan(*_):
+        started.set()
+        assert release.wait(5)
+        return [], 0
+
+    monkeypatch.setattr(module, "scan_folders", scan)
+    workspace.add_tab("Draft\nfirst hit\nsecond hit")
+    picker = workspace.open()
+    picker.search.set_text("hit")
+    try:
+        until(started.is_set)
+        until(lambda: len(picker.model) and picker._scanning and picker.roots.get_visible())
+        picker.tree.expand_row(picker.model[0].path, False)
+        until(lambda: picker.model.iter_n_children(picker.model[0].iter) == 2)
+        picker.toggle.emit("toggled", "0:1")
+    finally:
+        release.set()
+    until(lambda: not picker._scanning and len(picker.model)
+          and picker.model.iter_n_children(picker.model[0].iter) == 2)
+    assert picker.model[(0, 1)][5] and picker.save_excerpts.get_visible()
+    picker.search.set_text("new query")
+    until(lambda: picker.status.get_text().startswith("0 results"))
+    assert not picker._selected and not picker.save_excerpts.get_visible()
 
 
 if __name__ == "__main__":

@@ -260,3 +260,148 @@ def test_pause_all_shows_active_state_and_blocks_new_recordings(project_picker):
     picker.refresh()
     assert picker.add_project.get_sensitive() and picker.capture.get_sensitive()
     assert picker._project_rows["Drafts"].toggle.get_sensitive()
+
+
+@pytest.fixture
+def batch_picker(project_picker, tmp_path, monkeypatch):
+    from mdviewer.notes_store import NoteStore
+
+    app, picker, Gtk = project_picker
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(app, "report", lambda message: setattr(app, "status", message), raising=False)
+    assert not picker.select_clips.get_sensitive()
+    for text in ("A rare line", "second", "third", "fourth", "fifth", "spare"):
+        app.history.add(text)
+    picker.refresh()
+    accessible(picker.menu, "Select clips").clicked()
+    return app, picker, picker._batch, NoteStore()
+
+
+def test_select_five_filter_reorder_and_keep_the_preview(batch_picker):
+    from gi.repository import Gdk
+
+    app, picker, batch, store = batch_picker
+    before = list(app.history.entries)
+    assert not batch.confirm.get_sensitive()
+    for term in ("third", "rare", "fourth", "second", "fifth"):
+        batch.search.set_text(term)
+        batch.search.emit("activate")
+    batch.search.set_text("no matches")
+    assert len(batch.selected) == 5 and batch.confirm.get_sensitive()
+    batch.search.set_text("rare")
+    assert batch.rows[0][2]
+    key = SimpleNamespace(keyval=Gdk.KEY_Return, state=Gdk.ModifierType.CONTROL_MASK)
+    assert batch._key(batch, key)
+    assert batch.markdown == "A rare line\n\nsecond\n\nthird\n\nfourth\n\nfifth"
+    assert not batch.up.get_sensitive() and batch.down.get_sensitive()
+    batch.order.set_cursor(1)
+    key = SimpleNamespace(keyval=Gdk.KEY_Up, state=Gdk.ModifierType.MOD1_MASK)
+    assert batch._key(batch, key)
+    batch.order.set_cursor(3)
+    batch.down.clicked()
+    assert not batch.down.get_sensitive()
+    batch.back.clicked()
+    batch.confirm.clicked()
+    batch.style.set_active_id("numbered")
+    batch.details["url"].set_text("invalid")
+    assert not batch.confirm.get_sensitive()
+    batch.details["url"].set_text("https://example.org")
+    batch.details["title"].set_text("Survey")
+    batch.details["annotation"].set_text("Follow up")
+    expected = ("1. second\n2. A rare line\n3. third\n4. fifth\n5. fourth\n\n"
+                "Source: [Survey](https://example.org)\n\n**Annotation**\n\nFollow up")
+    buffer = batch.preview.get_buffer()
+    assert buffer.get_text(*buffer.get_bounds(), True) == expected
+    assert not store.path.exists()
+    batch.confirm.clicked()
+    assert picker._batch is None
+    assert [n.body for n in store.list_recent()] == [expected]
+    assert app.history.entries == before and not app.preferences.enabled
+    assert not app.actions
+
+
+def test_append_preserves_other_writes_and_requires_reselection(batch_picker):
+    app, _, batch, store = batch_picker
+    project = store.create_project("Research")
+    note = store.create("original", "line", project.id)
+    batch.search.emit("activate")
+    batch.confirm.clicked()
+    batch.destination.set_active_id("append")
+    assert not batch.confirm.get_sensitive()
+    batch.target.set_active_id(note.id)
+    store.update(note.id, note.revision, "newer edits")
+    batch.confirm.clicked()
+    assert store.get(note.id).body == "newer edits"
+    assert not batch.confirm.get_sensitive() and "changed" in batch.status.get_text()
+    batch.target.set_active_id(note.id)
+    batch.confirm.clicked()
+    updated = store.get(note.id)
+    assert updated.body == "newer edits\n\nspare"
+    assert updated.project_id == project.id and "Appended" in app.status
+
+
+def test_eviction_or_clear_disallows_preserving_outdated_selection(batch_picker):
+    app, picker, batch, store = batch_picker
+    batch.search.emit("activate")
+    batch.confirm.clicked()
+    app.history.clear()
+    batch.confirm.clicked()
+    assert batch.pages.get_visible_child_name() == "select"
+    assert not batch.confirm.get_sensitive() and not batch.selected
+    assert not batch.preview.get_buffer().get_char_count()
+    assert not store.path.exists()
+    picker.destroy()
+    assert batch.closed and picker._batch is None
+
+
+def test_send_to_project_uses_chosen_token_once_and_waits_for_ack(batch_picker, monkeypatch):
+    from unittest.mock import Mock
+
+    app, picker, batch, store = batch_picker
+    monkeypatch.setattr(app, "project_session", Mock(), raising=False)
+    for key in ("staging", "receiver", "active"):
+        app.create_project(key)
+    app.active_project = "active"
+    app.projects["active"].ready = app.projects["receiver"].ready = True
+    app.all_paused = True
+    batch.search.emit("activate")
+    batch.confirm.clicked()
+    batch.destination.set_active_id("project")
+    assert not batch.target.set_active_id("staging")
+    batch.target.set_active_id("receiver")
+    app.projects["staging"].ready = True
+    picker.refresh()
+    assert batch.target.get_active_id() == "receiver"
+    batch.target.set_active_id("staging")
+    del app.projects["staging"]
+    picker.refresh()
+    assert not batch.confirm.get_sensitive()
+    batch.target.set_active_id("receiver")
+    batch.confirm.clicked()
+    batch.confirm.clicked()
+    send = app.project_session.send_batch
+    send.assert_called_once_with("receiver", "spare", batch._sent)
+    assert picker._batch is batch
+    send.call_args.args[-1](False)
+    assert not batch.confirm.get_sensitive() and "unconfirmed" in batch.status.get_text()
+    batch.target.set_active_id("receiver")
+    batch.confirm.clicked()
+    send.call_args.args[-1](True)
+    assert app.active_project == "active" and app.all_paused
+    assert not store.path.exists() and picker._batch is None
+
+
+def test_cancel_after_review_restores_single_clip_activation(batch_picker, monkeypatch):
+    from gi.repository import Gdk
+
+    app, picker, batch, store = batch_picker
+    batch.search.emit("activate")
+    batch.confirm.clicked()
+    escape = SimpleNamespace(keyval=Gdk.KEY_Escape, state=0)
+    assert batch._key(batch, escape) and not batch.closed
+    assert batch._key(batch, escape)
+    assert picker._batch is None and not store.path.exists()
+    restored = []
+    monkeypatch.setattr(app, "restore", restored.append, raising=False)
+    picker.search.emit("activate")
+    assert restored == [app.history.entries[0]]

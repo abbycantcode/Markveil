@@ -509,6 +509,7 @@ popover.markveil-popover modelbutton:disabled label {{
 }}
 
 /* A compact title bar and directly selectable reading modes. */
+dialog.markveil-window headerbar.main-headerbar,
 window.markveil-window headerbar.main-headerbar {{
     background-image: none;
     background-color: {bar_bg};
@@ -519,11 +520,13 @@ window.markveil-window headerbar.main-headerbar {{
     padding: 2px 10px;
     min-height: 40px;
 }}
+dialog.markveil-window headerbar.main-headerbar .title,
 window.markveil-window headerbar.main-headerbar .title,
 window.markveil-window headerbar.main-headerbar .location {{
     color: {bar_fg};
     font-weight: 600;
 }}
+dialog.markveil-window headerbar.main-headerbar button,
 window.markveil-window headerbar.main-headerbar button {{
     background-image: none;
     background-color: transparent;
@@ -536,20 +539,27 @@ window.markveil-window headerbar.main-headerbar button {{
     min-width: 20px;
     padding: 3px 6px;
 }}
+dialog.markveil-window headerbar.main-headerbar > button image,
 window.markveil-window headerbar.main-headerbar > button image,
+dialog.markveil-window headerbar.main-headerbar > button label,
 window.markveil-window headerbar.main-headerbar > button label,
+dialog.markveil-window headerbar.main-headerbar button.titlebutton image,
 window.markveil-window headerbar.main-headerbar button.titlebutton image,
 window.markveil-window headerbar.main-headerbar .mode-selector button image,
 window.markveil-window headerbar.main-headerbar .mode-selector button label {{
     color: {bar_fg};
 }}
+dialog.markveil-window headerbar.main-headerbar button:hover,
 window.markveil-window headerbar.main-headerbar button:hover,
+dialog.markveil-window headerbar.main-headerbar > button:checked,
 window.markveil-window headerbar.main-headerbar > button:checked {{
     background-color: {bar_hover};
 }}
+dialog.markveil-window headerbar.main-headerbar > button:checked,
 window.markveil-window headerbar.main-headerbar > button:checked {{
     background-color: alpha({bar_fg}, 0.14);
 }}
+dialog.markveil-window headerbar.main-headerbar > button:active,
 window.markveil-window headerbar.main-headerbar > button:active {{
     background-color: alpha({bar_fg}, 0.22);
 }}
@@ -566,6 +576,7 @@ window.markveil-window headerbar.main-headerbar .mode-selector button {{
     padding: 2px 9px;
 }}
 window.markveil-window headerbar.main-headerbar .mode-selector button:checked,
+dialog.markveil-window headerbar.main-headerbar button.suggested-action,
 window.markveil-window headerbar.main-headerbar button.suggested-action {{
     background-color: {mode_bg};
     color: {mode_fg};
@@ -573,14 +584,27 @@ window.markveil-window headerbar.main-headerbar button.suggested-action {{
 }}
 window.markveil-window headerbar.main-headerbar .mode-selector button:checked image,
 window.markveil-window headerbar.main-headerbar .mode-selector button:checked label,
+dialog.markveil-window headerbar.main-headerbar button.suggested-action label,
+window.markveil-window.clip-batch headerbar.main-headerbar button.suggested-action label,
+dialog.markveil-window headerbar.main-headerbar button.suggested-action image,
 window.markveil-window headerbar.main-headerbar button.suggested-action image {{
     color: {mode_fg};
 }}
+window.markveil-window.clip-batch headerbar.main-headerbar button.suggested-action:disabled {{
+    background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
+}}
+window.markveil-window.clip-batch headerbar.main-headerbar button.suggested-action:disabled label {{
+    color: alpha({bar_fg}, 0.65);
+}}
+dialog.markveil-window headerbar.main-headerbar > button:focus,
 window.markveil-window headerbar.main-headerbar > button:focus,
 window.markveil-window headerbar.main-headerbar .mode-selector button:focus {{
     outline-color: {bar_fg};
 }}
 window.markveil-window headerbar.main-headerbar .mode-selector button:checked:focus,
+dialog.markveil-window headerbar.main-headerbar button.suggested-action:focus,
 window.markveil-window headerbar.main-headerbar button.suggested-action:focus {{
     outline-color: {mode_fg};
 }}
@@ -735,6 +759,7 @@ window.markveil-window .mdv-sidebar .open-documents row:not(:selected) image {{
 }}
 
 /* Sidebar & Bar Flat Buttons (with explicit enabled/hover/checked/disabled states) */
+window.markveil-window .clip-order button,
 window.markveil-window .mdv-sidebar button,
 window.markveil-window .mdv-statusbar button,
 window.markveil-window .search-bar button,
@@ -762,6 +787,7 @@ window.markveil-window .search-bar button image {{
     text-shadow: none;
     opacity: 1.0;
 }}
+window.markveil-window .clip-order button:hover,
 window.markveil-window .mdv-sidebar button:hover,
 window.markveil-window .mdv-statusbar button:hover,
 window.markveil-window .search-bar button:hover {{
@@ -781,6 +807,7 @@ window.markveil-window .mdv-sidebar button:checked image,
 window.markveil-window .search-bar button:checked label {{
     color: {t.selection_text};
 }}
+window.markveil-window .clip-order button:disabled,
 window.markveil-window .mdv-sidebar button:disabled,
 window.markveil-window .mdv-statusbar button:disabled,
 window.markveil-window .search-bar button:disabled {{
@@ -789,6 +816,9 @@ window.markveil-window .search-bar button:disabled {{
     color: {t.muted};
     border-color: transparent;
     opacity: 1.0;
+}}
+window.markveil-window .clip-order button:disabled image {{
+    opacity: 0.5;
 }}
 window.markveil-window .mdv-sidebar button:disabled label,
 window.markveil-window .mdv-sidebar button:disabled image,

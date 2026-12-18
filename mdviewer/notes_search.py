@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 import stat
 
+from mdviewer.note_excerpts import Excerpt
+
 FILE_LIMIT = 2 * 1024 * 1024
 _LINE_END = re.compile(r"\r\n|[\n\r\u2029]")
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -52,6 +54,7 @@ class Match:
     end: int
     rank: int
     column: int = 0
+    count: int = 0  # matching lines, excluding title-only hits
 
     @property
     def excerpt(self):
@@ -83,29 +86,55 @@ def _lines(body):
     yield start, body[start:]
 
 
-def match_source(source, needle):
-    """Match one source against an already case-folded, single-line query."""
+def _hits(source, needle, cancelled):
+    """Yield one span per matching line. Defer mapping Unicode offsets until display."""
+    for number, (offset, line) in enumerate(_lines(source.body), 1):
+        if number % 256 == 0 and cancelled():
+            return
+        folded = line.casefold()
+        index = folded.find(needle)
+        if index >= 0:
+            yield number, offset, line, folded, index
+
+
+def _passage(source, rank, needle, hit, count=1):
+    number, offset, line, folded, index = hit
+    start, end = _original_span(line, folded, index, len(needle))
+    return Match(source, line, number, offset + start, offset + end, rank, start, count)
+
+
+def passages(match, needle, cancelled=lambda: False):
+    """Stream a group's matching lines on demand, without storing all of them."""
+    if needle:
+        for hit in _hits(match.source, needle, cancelled):
+            yield _passage(match.source, match.rank, needle, hit)
+
+
+def match_source(source, needle, cancelled=lambda: False):
+    """Rank one document, keeping its first passage and a count of matching lines."""
     title = source.title.casefold()
     in_title = needle in title
     if not in_title and needle not in source.folded_body:
         return None
     rank = 0 if not needle or title == needle else (1 if in_title else 2)
+    if needle:
+        hits = _hits(source, needle, cancelled)
+        first_hit = next(hits, None)
+        if first_hit is not None:
+            count = 1 + sum(1 for _ in hits)
+            return None if cancelled() else _passage(source, rank, needle, first_hit, count)
+        if not in_title or cancelled():
+            return None
     first = None
     for number, (offset, line) in enumerate(_lines(source.body), 1):
-        if first is None and line.strip():
-            first = Match(source, line, number, offset, offset, rank)
-        if not needle:
-            if line.strip() and line.strip().lstrip("#").strip() != source.title:
-                return Match(source, line, number, offset, offset, rank)
+        if number % 256 == 0 and cancelled():
+            return None
+        if not line.strip():
             continue
-        folded = line.casefold()
-        index = folded.find(needle)
-        if index >= 0:
-            start, end = _original_span(line, folded, index, len(needle))
-            return Match(source, line, number, offset + start, offset + end, rank, start)
-    if in_title:
-        return first or Match(source, "", 1, 0, 0, rank)
-    return None
+        first = first or Match(source, line, number, offset, offset, rank)
+        if needle or line.strip().lstrip("#").strip() != source.title:
+            return Match(source, line, number, offset, offset, rank)
+    return first or Match(source, "", 1, 0, 0, rank)
 
 
 def find_matches(sources, query, cancelled=lambda: False):
@@ -114,10 +143,10 @@ def find_matches(sources, query, cancelled=lambda: False):
     for source in {doc.key: doc for doc in sources}.values():
         if cancelled():
             return []
-        match = match_source(source, needle)
+        match = match_source(source, needle, cancelled)
         if match is not None:
             matches.append(match)
-    return sorted(matches, key=lambda m: (m.rank, -m.source.updated, m.source.key))
+    return [] if cancelled() else sorted(matches, key=lambda m: (m.rank, -m.source.updated, m.source.key))
 
 
 @contextmanager
@@ -144,7 +173,9 @@ def _read_file(path, root, directory_fd):
         data = stream.read(FILE_LIMIT + 1)
     if len(data) > FILE_LIMIT or b"\x00" in data:
         return None
-    body = data.decode("utf-8")
+    # Match the editor's newline normalization so child offsets stay valid
+    # when a closed folder result opens in a new tab.
+    body = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     if any(ord(char) < 32 and char not in "\t\r\n\f" for char in body[:8192]):
         return None
     return Source(("file", str(path)), path.name, body, root.name or str(root),
@@ -159,6 +190,42 @@ def reload_file(source):
             return _read_file(path, root, fd)
     except (OSError, UnicodeError):
         return None
+
+
+def checked_excerpts(matches, live, get_note):
+    """Revalidate each source once. Never silently substitute a different line."""
+    tabs = {source.resolved_key: source for source in live}
+    checked = {}
+    excerpts = []
+    for match in matches:
+        source = match.source
+        kind, key = source.key
+        if source.key not in checked:
+            tab = tabs.get(source.key)
+            if source.tab_id is not None and (tab is None or tab.tab_id != source.tab_id):
+                raise ValueError("A tab changed. Refresh the results and select the passages again.")
+            if kind == "inbox":
+                saved = get_note(key)
+                if saved is None:
+                    raise ValueError("A note was deleted. Refresh the results and try again.")
+            elif kind == "file" and (not tab or not tab.dirty):
+                saved = reload_file(source)
+            else:
+                saved = tab
+            current = tab or saved
+            unsaved = bool(tab and tab.is_unsaved)
+            if (current is None or current.body != source.body
+                    or not unsaved and (saved is None or saved.body != source.body)):
+                raise ValueError("A source changed. Refresh the results and select the passages again.")
+            label = source.title + (" (unsaved)" if unsaved else "")
+            checked[source.key] = label
+        excerpts.append(Excerpt(
+            quote=match.line, source_label=checked[source.key],
+            source_path=key if kind == "file" else None,
+            source_note_id=key if kind == "inbox" else None,
+            start_line=match.line_number, end_line=match.line_number,
+        ))
+    return excerpts
 
 
 def scan_folders(roots, cancelled=lambda: False):

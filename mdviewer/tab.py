@@ -731,6 +731,8 @@ class DocumentTab(Gtk.Box):
         selected = self.source_buffer.get_has_selection()
         if self.can_paste_markdown:
             add("Paste as Markdown here", self.paste_markdown)
+            if self.can_paste_image:
+                add("Paste image…", self.paste_image)
             if selected:
                 add("Make link from clipboard", lambda: self.paste_markdown(as_link=True))
         if selected and self._on_add_excerpt:
@@ -739,6 +741,51 @@ class DocumentTab(Gtk.Box):
     @property
     def can_paste_markdown(self) -> bool:
         return not self.readonly and not self.diff_active and self.view_mode in ("edit", "split")
+
+    @property
+    def can_paste_image(self) -> bool:
+        return bool(self.can_paste_markdown and self.current_file and not self.note_binding
+                    and detect_file_kind(self.current_file) == "markdown")
+
+    def paste_image(self) -> None:
+        from mdviewer.image_paste import ImagePasteDialog, save_image
+
+        if self._cleaned_up or not self.can_paste_image:
+            return
+
+        def target():
+            buf = self.source_buffer
+            return (self.current_file, self.member_id, self.edit_generation,
+                    buf.get_iter_at_mark(buf.get_insert()).get_offset(),
+                    buf.get_iter_at_mark(buf.get_selection_bound()).get_offset())
+
+        before = target()
+        image = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_image()
+        if self._cleaned_up or not self.can_paste_image or target() != before:
+            return
+        if image is None:
+            self.show_notice("Copy an image or a screenshot first.")
+            return
+        if image.get_width() * image.get_height() > 32_000_000:
+            self.show_notice("Choose a smaller image (up to 32 megapixels).")
+            return
+        document = Path(self.current_file)
+        parent = self.get_toplevel()
+        dialog = ImagePasteDialog(parent if isinstance(parent, Gtk.Window) else None, image, document)
+        try:
+            if dialog.run() != Gtk.ResponseType.ACCEPT:
+                return
+            alt = dialog.alt.get_text()
+        finally:
+            dialog.destroy()
+        if self._cleaned_up or not self.can_paste_image or target() != before:
+            return
+        try:
+            reference = save_image(document, image, alt)
+        except (OSError, GLib.Error) as exc:
+            self.show_notice(f"Could not save the image. {exc}", Gtk.MessageType.ERROR)
+            return
+        self._insert_at_selection(reference)
 
     def paste_markdown(self, *, as_link: bool = False) -> None:
         """Insert at the cursor without creating a clipboard tab or a history entry."""
@@ -773,6 +820,10 @@ class DocumentTab(Gtk.Box):
         if not text:
             self.show_notice("No text on the clipboard.")
             return
+        self._insert_at_selection(text)
+
+    def _insert_at_selection(self, text: str) -> None:
+        buf = self.source_buffer
         self.vim_editor.interrupt()
         buf.begin_user_action()
         try:

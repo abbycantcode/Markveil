@@ -5,17 +5,23 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
+from itertools import islice
 import threading
 
 import gi
 
+from mdviewer.controls import ActionMenu, icon_button
 from mdviewer.gtk_styles import install_note_header
-from mdviewer.notes_search import FILE_LIMIT, Source, find_matches, match_source, reload_file, scan_folders
+from mdviewer.notes_search import (
+    FILE_LIMIT, Source, checked_excerpts, find_matches, match_source, passages, reload_file, scan_folders,
+)
 from mdviewer.notes_store import note_title
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+
+PAGE_SIZE = 64
 
 
 def _tab_key(tab):
@@ -72,11 +78,11 @@ class NotesPicker(Gtk.Window):
         self.set_default_size(780, 480)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         header = install_note_header(self)
-        refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU)
-        refresh.set_tooltip_text("Refresh notes")
-        refresh.get_accessible().set_name("Refresh notes")
+        refresh = icon_button("view-refresh-symbolic", "Refresh notes")
         refresh.connect("clicked", lambda *_: self.refresh())
         header.pack_start(refresh)
+        self.menu = ActionMenu("Note actions")
+        header.pack_end(self.menu)
 
         # The folder scan and query workers are independent, so typing can
         # search live drafts and the Inbox while the disk scan is in flight.
@@ -92,15 +98,18 @@ class NotesPicker(Gtk.Window):
         self._scanning = True
         self._error = ""
         self._closed = False
+        self._selected = {}
+        self._pages = {}
+        self._saving = False
 
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, border_width=16)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=16)
         self.add(content)
         self.search = Gtk.SearchEntry()
         self.search.set_placeholder_text("Find a title or passage")
         self.search.get_accessible().set_name("Find notes")
         content.pack_start(self.search, False, False, 0)
 
-        controls = Gtk.Box(spacing=14)
+        controls = Gtk.Box(spacing=8)
         content.pack_start(controls, False, False, 0)
         self.scopes = {}
         for label in (("Inbox",) if inbox_only else ("Inbox", "This window", "Selected folders")):
@@ -110,17 +119,28 @@ class NotesPicker(Gtk.Window):
             self.scopes[label] = toggle
             toggle.connect("toggled", self._search_changed)
         actions = Gtk.Box(spacing=8)
-        self._project_controls(controls, actions)
+        actions.get_style_context().add_class("mdv-statusbar")
+        actions.set_size_request(-1, 34)
+        self._project_controls(controls)
 
-        self.model = Gtk.ListStore(object, str, str, str, str)
+        self.model = Gtk.TreeStore(object, str, str, str, str, bool, bool)
         self.tree = Gtk.TreeView(model=self.model)
         self.tree.set_enable_search(False)
         self.tree.get_accessible().set_name("Matching notes")
-        for i, (label, width) in enumerate((("Title", 145), ("Passage", 245),
-                                           ("Source", 110), ("Date", 100)), 1):
-            cell = Gtk.CellRendererText(xpad=9, ypad=7)
+        self.tree.get_accessible().set_description("Right expands a group. Space selects a passage. "
+                                                   "Ctrl+Enter saves selected lines in the Inbox.")
+        for i, (label, width) in enumerate((("Title", 165), ("Passage", 145),
+                                           ("Source", 93), ("Date", 96)), 1):
+            cell = Gtk.CellRendererText(xpad=6, ypad=6)
             cell.set_property("ellipsize", Pango.EllipsizeMode.END)
-            column = Gtk.TreeViewColumn(label, cell, text=i)
+            column = Gtk.TreeViewColumn(label)
+            if i == 1:
+                self.toggle = Gtk.CellRendererToggle()
+                self.toggle.connect("toggled", lambda _cell, path: self._toggle(path))
+                column.pack_start(self.toggle, False)
+                column.set_attributes(self.toggle, active=5, visible=6)
+            column.pack_start(cell, True)
+            column.set_attributes(cell, text=i)
             column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
             column.set_fixed_width(width)
             column.set_resizable(True)
@@ -135,35 +155,39 @@ class NotesPicker(Gtk.Window):
         self.status.get_style_context().add_class("muted-label")
         self.status.set_line_wrap(True)
         actions.pack_start(self.status, True, True, 0)
+        self.save_excerpts = Gtk.Button.new_with_label("Save excerpts")
+        self.save_excerpts.set_tooltip_text("Save checked lines in a new Inbox note (Ctrl+Enter)")
+        self.save_excerpts.set_no_show_all(True)
+        self.save_excerpts.connect("clicked", self._save_excerpts)
+        actions.pack_end(self.save_excerpts, False, False, 0)
         content.pack_start(actions, False, False, 0)
         if not inbox_only:
-            content.pack_start(Gtk.Separator(), False, False, 0)
             self._folder_controls(content)
         self.search.connect("changed", self._search_changed)
         self.search.connect("activate", lambda *_: self._activate())
         self.search.connect("stop-search", lambda *_: self.destroy())
         self.search.connect("key-press-event", self._entry_key)
         self.tree.get_selection().connect("changed", self._on_selection)
-        self.tree.connect("row-activated", lambda *_: self._activate())
+        self.tree.connect("row-activated", lambda _tree, path, _column: self._activate(path))
+        self.tree.connect("row-expanded", self._expanded)
+        self.tree.connect("key-press-event", self._tree_key)
         self.connect("key-press-event", self._key)
         self.connect("destroy", self._on_destroy)
         self.connect("show", self._shown)
 
-    def _project_controls(self, controls, actions):
+    def _project_controls(self, controls):
         self.project_filter = Gtk.ComboBoxText()
+        self.project_filter.get_cells()[0].props.ellipsize = Pango.EllipsizeMode.END
+        self.project_filter.set_size_request(130, -1)
         self.project_filter.get_accessible().set_name("Project filter")
         self.project_filter.append("all", "All projects")
         self.project_filter.append("inbox", "Unassigned Inbox")
         self.project_filter.set_active_id("all")
         self._filter_handler = self.project_filter.connect("changed", self._search_changed)
-        self.new_project = Gtk.Button.new_with_label("New project…")
-        self.new_project.connect("clicked", self._new_project_dialog)
-        self.move_project = Gtk.Button.new_with_label("Move to project…")
+        self.new_project = self.menu.action("New project…", self._new_project_dialog)
+        self.move_project = self.menu.action("Move to project…", self._move_dialog)
         self.move_project.set_sensitive(False)
-        self.move_project.connect("clicked", self._move_dialog)
         controls.pack_end(self.project_filter, False, False, 0)
-        actions.pack_end(self.move_project, False, False, 0)
-        actions.pack_end(self.new_project, False, False, 0)
 
     def _project_dialog(self, title, accept, control):
         dialog = Gtk.Dialog(title=title, transient_for=self, modal=True, destroy_with_parent=True)
@@ -201,12 +225,13 @@ class NotesPicker(Gtk.Window):
 
     def _on_selection(self, selection):
         model, row = selection.get_selected()
-        source = model[row][0].source if row else None
+        match = model[row][0] if row else None
+        source = match.source if match else None
         self.move_project.set_sensitive(bool(source and source.key[0] == "inbox" and source.revision))
 
     def _move_dialog(self, *_):
         model, row = self.tree.get_selection().get_selected()
-        if row is None:
+        if row is None or model[row][0] is None:
             return
         source = model[row][0].source
         destination = Gtk.ComboBoxText()
@@ -265,11 +290,13 @@ class NotesPicker(Gtk.Window):
 
     def _folder_controls(self, content):
         controls = Gtk.Box(spacing=8)
+        controls.get_style_context().add_class("mdv-statusbar")
         self.folder_hint = Gtk.Label(label="Add a folder to search local Markdown and text files.",
                                      xalign=0, wrap=True)
         self.folder_hint.get_style_context().add_class("muted-label")
         controls.pack_start(self.folder_hint, True, True, 0)
         self.roots = Gtk.ComboBoxText()
+        self.roots.get_cells()[0].props.ellipsize = Pango.EllipsizeMode.MIDDLE
         self.roots.get_accessible().set_name("Selected folder path")
         self.roots.set_no_show_all(True)
         controls.pack_start(self.roots, True, True, 0)
@@ -354,7 +381,7 @@ class NotesPicker(Gtk.Window):
             self.roots.set_visible(bool(roots))
             self.remove.set_visible(bool(roots))
             self.remove.set_sensitive(bool(roots))
-        self._search_changed()
+        self._search_changed(keep_checks=not error)
         return False
 
     def _live_sources(self):
@@ -377,11 +404,16 @@ class NotesPicker(Gtk.Window):
         self._cache = current
         return tuple(source for _, source in current.values())
 
-    def _search_changed(self, *_):
+    def _search_changed(self, *_, keep_checks=False):
         self._query_cancel.set()
         cancel = self._query_cancel = threading.Event()
         if self._query_job is not None:
             self._query_job.cancel()
+        # Don't lose checked Inbox or live passages when a folder scan finishes.
+        if not keep_checks:
+            self._selected.clear()
+        self._pages.clear()
+        self.save_excerpts.hide()
         self.model.clear()
         self.status.set_text(self._error or "Searching…")
         scopes = {name for name, button in self.scopes.items() if button.get_active()}
@@ -407,19 +439,164 @@ class NotesPicker(Gtk.Window):
                 date = datetime.fromtimestamp(source.updated).strftime("%Y-%m-%d")
             else:
                 date = "Unsaved" if source.is_unsaved else "Open"
-            self.model.append([match, source.title, match.excerpt, source.label, date])
+            multiple = match.count > 1
+            preview = f"{match.count} matches · {match.excerpt}" if multiple else match.excerpt
+            parent = self.model.append(None, [
+                match, source.title, preview, source.label, date,
+                not multiple and (source.key, match.line_number) in self._selected, match.count == 1,
+            ])
+            if multiple:
+                # A single placeholder gives the group an expander. No child
+                # matches are materialized until the group is opened.
+                self.model.append(parent, [None, "", "Loading…", "", "", False, False])
+                if any(key == source.key for key, _ in self._selected):
+                    self.tree.expand_row(self.model.get_path(parent), False)
         if len(self.model) and self.tree.get_selection().count_selected_rows() == 0:
             self.tree.get_selection().select_path(0)
-        if self._error:
-            self.status.set_text(self._error)
-        else:
-            summary = f"{count} {'result' if count == 1 else 'results'}"
-            if self._skipped:
-                summary += f" · {self._skipped} skipped"
-            if not self.inbox_only and self.roots.get_active() >= 0:
-                summary += f" · {FILE_LIMIT // (1024 ** 2)} MiB file limit"
-            self.status.set_text(summary + (" · Searching…" if self._scanning else ""))
+        self._summary = f"{count} {'result' if count == 1 else 'results'}"
+        if self._skipped:
+            self._summary += f" · {self._skipped} skipped"
+        if not self.inbox_only and self.roots.get_active() >= 0:
+            self._summary += f" · {FILE_LIMIT // (1024 ** 2)} MiB file limit"
+        if self._scanning:
+            self._summary += " · Searching…"
+        self._update_status()
         return len(self.model) < count
+
+    def _expanded(self, tree, parent, path):
+        if self.model[self.model.iter_children(parent)][0] is None:
+            self._next_page(parent)
+
+    def _next_page(self, parent):
+        group = self.model[parent][0]
+        key = group.source.key
+        cancel = self._query_cancel
+        if key not in self._pages:
+            self._pages[key] = passages(group, self.search.get_text().casefold(), cancel.is_set)
+        iterator = self._pages[key]
+        if iterator is None:
+            return
+        self._pages[key] = None  # disable repeated activation while the page loads
+        index = self.model.iter_n_children(parent) - 1
+        placeholder = self.model.iter_nth_child(parent, index)
+        self.model[placeholder][2] = "Loading…"
+
+        def fill(batch):
+            if cancel.is_set():
+                return False
+            for offset, match in enumerate(batch):
+                checked = (key, match.line_number) in self._selected
+                values = [match, f"Line {match.line_number}", match.excerpt, "", "", checked, True]
+                if offset == 0:
+                    # Keep the cursor and expanded state when replacing the placeholder.
+                    self.model[placeholder] = values
+                else:
+                    self.model.append(parent, values)
+            if index + len(batch) < group.count:
+                self._pages[key] = iterator
+                self.model.append(parent, [None, "", "Show more matches…", "", "", False, False])
+            else:
+                del self._pages[key]
+            return False
+
+        def load():
+            if not cancel.is_set():
+                GLib.idle_add(fill, list(islice(iterator, PAGE_SIZE)))
+        self._matcher.submit(load)
+
+    def _update_status(self):
+        self.save_excerpts.set_visible(bool(self._selected))
+        if self._selected:
+            self.status.set_text(f"{len(self._selected)} selected · Ctrl+Enter to save in Inbox")
+        else:
+            self.status.set_text(self._error or self._summary)
+
+    def _toggle(self, path):
+        row = self.model[path]
+        match = row[0]
+        if not row[6] or self._saving:
+            return
+        key = match.source.key, match.line_number
+        if row[5]:
+            del self._selected[key]
+        else:
+            self._selected[key] = match
+        row[5] = not row[5]
+        self._update_status()
+
+    def _save_excerpts(self, *_):
+        if self._saving or not self._selected:
+            return
+        self._saving = True
+        self.set_sensitive(False)
+        self.status.set_text("Checking selected passages…")
+        chosen = tuple(self._selected.values())
+        live = self._live_sources()
+        store = self.app.note_store
+
+        def finish(note, error):
+            if self._closed:
+                return False
+            self._saving = False
+            self.set_sensitive(True)
+            if error:
+                self.status.set_text(error)
+            else:
+                self.destroy()
+                self.app.open_note(note.id)
+            return False
+
+        def save(excerpts):
+            try:
+                note = store.create_excerpts(excerpts)
+            except (ValueError, OSError) as exc:
+                GLib.idle_add(finish, None, f"Could not save excerpts: {exc}")
+            else:
+                GLib.idle_add(finish, note, "")
+
+        def confirm(excerpts):
+            if self._closed:
+                return False
+            # GTK buffers may have changed while checking disk and the Inbox.
+            current = {tab.tab_id: tab for tab in self._live_sources()}
+            keys = {match.source.key for match in chosen}
+            if any(current.get(tab.tab_id) is not tab for tab in live if tab.resolved_key in keys):
+                return finish(None, "A tab changed. Refresh the results and select the passages again.")
+            self._matcher.submit(save, excerpts)
+            return False
+
+        def verify():
+            try:
+                excerpts = checked_excerpts(chosen, live, store.get)
+            except (ValueError, OSError) as exc:
+                GLib.idle_add(finish, None, str(exc))
+            else:
+                GLib.idle_add(confirm, excerpts)
+        self._matcher.submit(verify)
+
+    def _tree_key(self, tree, event):
+        path, _column = tree.get_cursor()
+        if path is None:
+            return False
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            if event.state & Gdk.ModifierType.CONTROL_MASK:
+                self._save_excerpts()
+            else:
+                self._activate(path)
+        elif event.keyval == Gdk.KEY_space:
+            self._toggle(path)
+        elif event.keyval == Gdk.KEY_Right:
+            if tree.row_expanded(path):
+                path.down()
+                tree.set_cursor(path)
+            else:
+                tree.expand_row(path, False)
+        elif event.keyval == Gdk.KEY_Left:
+            if not tree.collapse_row(path) and path.up() and path.get_depth():
+                tree.set_cursor(path)
+        else:
+            return False
+        return True
 
     def _key(self, _window, event):
         if event.keyval == Gdk.KEY_Escape:
@@ -428,6 +605,18 @@ class NotesPicker(Gtk.Window):
         return False
 
     def _entry_key(self, _entry, event):
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and event.state & Gdk.ModifierType.CONTROL_MASK:
+            self._save_excerpts()
+            return True
+        if (event.keyval == Gdk.KEY_Right and not self.search.get_selection_bounds()
+                and self.search.get_position() == len(self.search.get_text())):
+            model, row = self.tree.get_selection().get_selected()
+            if row and model.iter_has_child(row):
+                path = model.get_path(row)
+                self.tree.grab_focus()
+                self.tree.set_cursor(path)
+                self.tree.expand_row(path, False)
+                return True
         if event.keyval not in (Gdk.KEY_Down, Gdk.KEY_Up) or not len(self.model):
             return False
         model, row = self.tree.get_selection().get_selected()
@@ -451,14 +640,21 @@ class NotesPicker(Gtk.Window):
                 return tab
         return None
 
-    def _activate(self):
-        model, row = self.tree.get_selection().get_selected()
+    def _activate(self, path=None):
+        row = self.model.get_iter(path) if path is not None else self.tree.get_selection().get_selected()[1]
         if row is None:
             return
-        source = model[row][0].source
+        match = self.model[row][0]
+        if match is None:
+            self._next_page(self.model.iter_parent(row))
+            return
+        source = match.source
+        # A group opens its first current hit. For an explicit child, never
+        # substitute another occurrence after a change to the source.
+        passage = match if self.model.iter_parent(row) is not None else None
         tab = self._live_tab(source)
         if tab is not None:
-            self._revalidate_tab(tab, source)
+            self._revalidate_tab(tab, source, passage)
         elif source.tab_id is not None:
             self.refresh()
         elif source.key[0] == "inbox":
@@ -466,31 +662,35 @@ class NotesPicker(Gtk.Window):
             if tab is None:
                 self.refresh()
             else:
-                self._revalidate_tab(tab, source)
+                self._revalidate_tab(tab, source, passage)
         elif source.root:
             cancel = self._query_cancel
             query = self.search.get_text().casefold()
 
             def reread():
                 current = reload_file(source)
-                match = match_source(current, query) if current is not None else None
-                GLib.idle_add(self._open_file, cancel, current, match)
+                if current is not None:
+                    if passage and current.body != source.body:
+                        current = None
+                    elif not passage and not match_source(current, query, cancel.is_set):
+                        current = None
+                GLib.idle_add(self._open_file, cancel, current, passage)
             self._matcher.submit(reread)
 
-    def _open_file(self, cancel, source, match):
+    def _open_file(self, cancel, source, passage):
         if cancel.is_set():
             return False
-        if match is None:
+        if source is None:
             self.refresh()
             return False
         tab = self.app.open_file(source.key[1], mode="edit")
         if tab is None:
             self.refresh()
         else:
-            self._revalidate_tab(tab, source)
+            self._revalidate_tab(tab, source, passage)
         return False
 
-    def _revalidate_tab(self, tab, source):
+    def _revalidate_tab(self, tab, source, passage):
         # The editor can change between indexing, file reopening, and selecting
         # a row. Match exactly the text the user will see and check its generation.
         body = tab.get_text()
@@ -503,7 +703,10 @@ class NotesPicker(Gtk.Window):
         query = self.search.get_text().casefold()
 
         def recheck():
-            match = match_source(current, query)
+            if passage is not None:
+                match = passage if current.body == passage.source.body else None
+            else:
+                match = match_source(current, query, cancel.is_set)
             GLib.idle_add(self._navigate, cancel, generation, tab, match)
         self._matcher.submit(recheck)
 
@@ -533,3 +736,5 @@ class NotesPicker(Gtk.Window):
         self._matcher.shutdown(wait=False, cancel_futures=True)
         self._stored = ()
         self._cache.clear()
+        self._pages.clear()
+        self._selected.clear()
