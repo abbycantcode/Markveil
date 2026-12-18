@@ -815,6 +815,7 @@ def test_application_menu_recent_files_and_disabled_actions(
         "notes": ("Find Notes", "action_find_notes"),
         "clipboard": ("Clipboard history", "action_clipboard_history"),
         "workspace": ("Resume work…", "action_resume_work"),
+        "review": ("Message Boards…", "action_boards"),
     }
     calls = []
     for _, method in actions.values():

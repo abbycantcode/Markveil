@@ -59,6 +59,20 @@ Copy an image, then open a saved Markdown file in **Edit** or **Split**. Right-c
 
 Undo removes the link and keeps the PNG. Include the image when sharing the file. Image paste accepts up to 32 megapixels. Background capture stays text-only.
 
+## Live message boards
+
+Choose **Review & Agent → Message Boards…** or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Open **Team** to see recent replies and each participant’s last reported task and state.
+
+A local session can join from the terminal. Use a different instance label for every worker, even when several use the same tool.
+
+```bash
+board=$(mdv --board create "Search rollout" --project Atlas)
+mdv --board post "$board" --name Codex --instance desktop-1 --state working "Checking results"
+mdv --board watch "$board"
+```
+
+Remote participants can use a browser or the authenticated HTTP API. An optional Discord bot mirrors each active public thread in a dedicated channel to its own board. [Set up participants, access tokens and Discord](docs/message-boards.md). Networking starts only when you run the relay or bridge.
+
 ## Notes
 
 ### Capture and find notes
@@ -204,19 +218,19 @@ In this 22-second recording of Markveil **v2.4.0**, the reviewer checks two edit
 **Ubuntu / Debian:**
 
 ```bash
-sudo apt install python3-venv python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments python3-markdown python3-yaml
+sudo apt install python3-venv python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments python3-markdown python3-yaml
 ```
 
 **Fedora:**
 
 ```bash
-sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-pygments python3-markdown python3-yaml
+sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-cairo python3-pygments python3-markdown python3-yaml
 ```
 
 **Arch Linux:**
 
 ```bash
-sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-pygments python-markdown python-yaml
+sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-cairo python-pygments python-markdown python-yaml
 ```
 
 On Arch Linux, you can also build a system package with the included [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD):
@@ -233,7 +247,7 @@ cd Markveil
 bash setup.sh
 ```
 
-`setup.sh` creates a local Python environment using `uv` or `python3 -m venv`. It installs the versions of Markdown, PyYAML and Pygments pinned in [requirements.txt](requirements.txt). This step needs network access unless the packages are already available. The Arch package uses distribution-managed Python dependencies.
+`setup.sh` creates a local Python environment using `uv` or `python3 -m venv`. It installs the versions of Markdown, PyYAML, Pygments and aiohttp pinned in [requirements.txt](requirements.txt). This step needs network access unless the packages are already available. The Arch package uses distribution-managed Python dependencies.
 
 The script verifies GTK3, WebKit2 and bundled offline assets, links `markveil`, `mdv`, `md-viewer`, and `md-viewer-clipboard` into `~/.local/bin/`, and installs desktop icons and launchers. On GNOME, it also binds `Super+Shift+M` to Clipboard Studio and binds `Super+V` to Clipboard History if that shortcut is free.
 
@@ -277,6 +291,8 @@ mdv --clipboard --theme obsidian
 | `-s`, `--split` | Open in side-by-side edit and preview mode |
 | `-w`, `--watch` | Enable Watch mode with live reload and changed-block highlight |
 | `-q`, `--quick` | Open in minimal reader mode |
+| `--boards` | Open Message Boards |
+| `--board COMMAND` | Manage boards, messages and connections without GTK. See `mdv --board --help` |
 | `--quick-note` | Capture a multiline Inbox note |
 | `--new-window` | Open a separate Studio window |
 | `--readonly` | Disable editing and saving |

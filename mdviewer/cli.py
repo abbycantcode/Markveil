@@ -55,6 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="markveil",
         description="Markveil: native Markdown studio for Linux and local coding-agent workflows.",
+        epilog="Use --boards for Message Boards or --board --help for the headless board commands.",
     )
     parser.add_argument(
         "files",
@@ -285,6 +286,14 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point for Markveil CLI."""
     full_argv = sys.argv if argv is None else argv
     prog = full_argv[0] if full_argv else "markveil"
+    if full_argv[1:2] == ["--board"]:
+        from mdviewer.board_cli import main as boards_main
+
+        return boards_main(full_argv[2:])
+    if full_argv[1:] == ["--boards"]:
+        from mdviewer.board_window import run_boards
+
+        return run_boards(prog)
     options = parse_args(full_argv[1:])
 
     if options.quick_note:

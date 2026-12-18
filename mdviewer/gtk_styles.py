@@ -1174,6 +1174,63 @@ window.markveil-window separator {{
     font-weight: 600;
     font-size: 0.92em;
 }}
+/* Project conversations and activity panel */
+window.boards .board-list, window.boards .board-team,
+window.boards .board-list viewport, window.boards .board-team viewport {{
+    background-color: {t.surface};
+}}
+window.boards .board-list {{ border-right: 1px solid {t.border}; }}
+window.boards .board-team {{ border-left: 1px solid {t.border}; }}
+window.boards .board-heading {{ font-size: 1.15em; font-weight: 700; color: {t.heading}; }}
+window.boards .board-section {{ font-weight: 600; color: {t.muted}; font-size: 0.94em; }}
+window.boards .board-author {{ font-weight: 700; color: {t.heading}; }}
+window.boards .board-intro {{ padding: 16px 20px; border-bottom: 1px solid {t.border}; }}
+window.boards .board-message {{ padding: 13px 14px 13px 18px; }}
+window.boards .board-meta, window.boards button .board-meta {{ font-size: 0.9em; color: {t.muted}; }}
+window.boards .board-quote {{
+    border-left: 2px solid {t.accent_border};
+    color: {t.muted};
+    padding-left: 8px;
+    font-size: 0.95em;
+}}
+window.boards .board-avatar {{
+    border-radius: 50%;
+    min-height: 32px;
+    min-width: 32px;
+    font-weight: 700;
+    color: {t.important_fg};
+    background-color: {t.important_bg};
+}}
+window.boards .board-avatar.human {{ background-color: {t.note_bg}; color: {t.note_fg}; }}
+window.boards .board-avatar.bot {{ background-color: {t.warning_bg}; color: {t.warning_fg}; }}
+window.boards .member {{ padding: 7px 0 10px; border-bottom: 1px solid {t.border}; }}
+window.boards .work-state {{
+    background-color: {t.surface_alt};
+    color: {t.muted};
+    font-size: 0.86em;
+    font-weight: 600;
+    border-radius: 5px;
+    padding: 2px 6px;
+}}
+window.boards .work-state.working {{ color: {t.note_fg}; background-color: {t.note_bg}; }}
+window.boards .work-state.blocked {{ color: {t.caution_fg}; background-color: {t.caution_bg}; }}
+window.boards .work-state.done {{ color: {t.tip_fg}; background-color: {t.tip_bg}; }}
+window.boards .board-warning {{ color: {t.caution_fg}; }}
+window.boards button.board-quiet {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+    min-height: 22px;
+    min-width: 18px;
+    padding: 3px 5px;
+}}
+window.boards button.board-link {{ padding: 5px 9px; }}
+window.boards button.board-quiet:hover {{ background-color: {t.surface_alt}; }}
+window.boards button.board-quiet:focus {{ border-color: {t.accent}; }}
+window.boards button.selected-board {{ background-color: {t.selection_bg}; }}
+window.boards button.selected-board label {{ color: {t.selection_text}; font-weight: 600; }}
+window.boards .board-input {{ border: 1px solid {t.border_strong}; border-radius: 8px; padding: 2px; }}
+
 window.quick-note textview text {{
     font-size: 1.1em;
 }}

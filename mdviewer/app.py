@@ -576,6 +576,7 @@ class MarkdownViewerApp(Gtk.Application):
             review, pop, "Export Review Comments…", self.action_export_reviews
         )
         separator(review)
+        self._add_menu_action(review, pop, "Message Boards…", self.action_boards)
         self._agent_btn = self._add_menu_action(
             review, pop, "Ask Local Agent…", self.action_ask_agent, "Ctrl+Shift+A"
         )
@@ -1822,6 +1823,14 @@ class MarkdownViewerApp(Gtk.Application):
         group_id = choose_resume_work(self.window, groups)
         if group_id:
             self.resume_work(group_id)
+
+    def action_boards(self) -> None:
+        from mdviewer.history_ipc import launch
+
+        try:
+            launch(["--boards"])
+        except OSError as exc:
+            self.show_status_toast(f"Could not open Message Boards: {exc}")
 
     def action_quick_note(self) -> None:
         from mdviewer.history_ipc import launch
