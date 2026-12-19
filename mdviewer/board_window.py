@@ -18,6 +18,7 @@ from mdviewer.board_host import OwnerClient  # noqa: E402
 from mdviewer.boards import BoardStore, MAX_TEXT, PAGE, Sender, STATES  # noqa: E402
 from mdviewer.board_team import TeamPanel, avatar, badge, caption, identity_label, label, styled, timestamp  # noqa: E402
 from mdviewer.controls import ActionMenu, ActionPopover, icon_button  # noqa: E402
+from mdviewer.gtk_styles import install_note_header  # noqa: E402
 from mdviewer.themes import THEMES  # noqa: E402
 
 
@@ -104,6 +105,7 @@ class BoardPage(Gtk.Box):
         self.actions.add(self.team_button)
         self.actions.add(self.menu)
         self.actions.show_all()
+        self.activity_label.set_no_show_all(True)
 
         self.navigation = styled(_column(4, margin=10), "board-nav")
         self.sidebar, boards_back, self.board_count = _panel("Boards", self.navigation)
@@ -119,19 +121,21 @@ class BoardPage(Gtk.Box):
 
         heading = styled(_column(5), "board-intro")
         self.project = caption("", "board-section")
-        heading.add(self.project)
-        title_row = Gtk.Box(spacing=8)
-        self.title_label = caption("", "board-heading")
+        self.project_row = Gtk.Box(spacing=8)
+        self.project_row.pack_start(self.project, True, True, 0)
+        self.title_label = caption("", "board-heading", wrap=True)
+        self.title_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.title_label.set_lines(2)
         self.kind = caption("", "board-type", valign=Gtk.Align.CENTER)
         self.copy_id = styled(icon_button("edit-copy-symbolic", "Copy board ID"), "board-quiet", "board-icon")
         self.copy_id.connect("clicked", lambda _b: self._copy_board_id())
         self.kind_tools = Gtk.Box(spacing=3, valign=Gtk.Align.CENTER)
         self.kind_tools.add(self.kind)
         self.kind_tools.add(self.copy_id)
-        title_row.pack_start(self.title_label, True, True, 0)
-        title_row.add(self.kind_tools)
-        self.info = caption("", "board-meta")
-        heading.add(title_row)
+        self.project_row.add(self.kind_tools)
+        self.info = caption("", "board-meta", wrap=True)
+        heading.add(self.project_row)
+        heading.add(self.title_label)
         heading.add(self.info)
         self.chat.add(heading)
         self.messages = _column(0)
@@ -197,13 +201,16 @@ class BoardPage(Gtk.Box):
         self.composer.add(entry)
         footer = styled(Gtk.Box(spacing=6), "board-compose-footer")
         self.composer.add(footer)
-        self.hint = caption("", "board-meta")
+        self.hint = caption("", "board-meta", wrap=True)
+        self.hint.set_ellipsize(Pango.EllipsizeMode.END)
+        self.hint.set_lines(2)
         footer.pack_start(self.hint, True, True, 0)
         self.work = styled(ActionMenu("Work state for this post", label="Message"), "board-quiet")
+        self.work.set_valign(Gtk.Align.CENTER)
         for state in ("", *STATES):
             self.work.action(state.capitalize() or "Message", lambda value=state: self._set_state(value))
         footer.add(self.work)
-        self.send = styled(Gtk.Button(label="Send"), "suggested-action", "board-send")
+        self.send = styled(Gtk.Button(label="Send", valign=Gtk.Align.CENTER), "suggested-action", "board-send")
         self.send.set_tooltip_text("Send message (Ctrl+Enter)")
         self.send.connect("clicked", self._send)
         footer.add(self.send)
@@ -431,8 +438,7 @@ class BoardPage(Gtk.Box):
         self.composer.set_sensitive(not closed)
         self.reply_bar.set_visible(bool(self.reply))
         self._edited()
-        self.project.set_visible(bool(board))
-        self.kind_tools.set_visible(bool(board))
+        self.project_row.set_visible(bool(board))
         self.info.hide()
         self.team_count.set_text(str(len(members)))
         if not board:
@@ -728,10 +734,17 @@ class BoardPage(Gtk.Box):
         self._latest()
         self.editor.grab_focus()
 
-    def _dialog(self, title, action):
-        dialog = Gtk.Dialog(title=title, transient_for=self.get_toplevel(), modal=True, destroy_with_parent=True)
+    def _dialog(self, title, action, *, width=390, height=-1):
+        owner = self.get_toplevel()
+        dialog = Gtk.Dialog(title=title, transient_for=owner, modal=True, destroy_with_parent=True)
         styled(dialog, "markveil-window", "board-dialog")
-        dialog.set_default_size(390, -1)
+        install_note_header(dialog)
+        if owner.get_mapped():
+            owner_width, owner_height = owner.get_size()
+            width = min(width, max(320, owner_width - 24))
+            if height > 0:
+                height = min(height, max(260, owner_height - 60))
+        dialog.set_default_size(width, height)
         dialog.get_content_area().set_border_width(14)
         dialog.get_content_area().set_spacing(8)
         if action:
@@ -821,10 +834,12 @@ class BoardPage(Gtk.Box):
         dialog.destroy()
 
     def _connect_help(self):
-        dialog = self._dialog("Connect agents", "")
-        dialog.set_default_size(470, 474)
+        dialog = self._dialog("Connect agents", "", width=470, height=474)
         content = _column(9)
-        dialog.get_content_area().pack_start(_scroll(content), True, True, 0)
+        scroll = _scroll(content)
+        scroll.set_can_focus(True)
+        scroll.get_accessible().set_name("Agent connection instructions")
+        dialog.get_content_area().pack_start(scroll, True, True, 0)
         for title, description, command in [
             ("Local sessions", "Give each session its own instance label. Use read or watch to receive replies.",
              f"mdv --board watch {self.active}\nmdv --board post {self.active} --name Codex --instance editor --state working 'Reviewing'"),
@@ -837,5 +852,6 @@ class BoardPage(Gtk.Box):
             content.add(caption(description, wrap=True))
             content.add(caption(command, "muted-label", wrap=True, selectable=True))
         dialog.show_all()
+        scroll.grab_focus()
         dialog.run()
         dialog.destroy()

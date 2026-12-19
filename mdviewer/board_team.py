@@ -122,7 +122,7 @@ class Activity(Gtk.Box):
 
     def do_size_allocate(self, allocation):
         # At the minimum panel width, a dozen points still need distinct positions.
-        width = max(66, min(allocation.width * 2 // 5, allocation.width - 126, 240))
+        width = max(66, min(allocation.width // 2, allocation.width - 126, 240))
         self.names.set_size_request(width, -1)
         Gtk.Box.do_size_allocate(self, allocation)
 
@@ -296,17 +296,17 @@ class TeamPanel(Gtk.Box):
         self._board = None
         self._inspected = None
         self._jump = jump
-        self.summary = styled(Gtk.Box(spacing=6, homogeneous=True), "board-team-summary")
+        self.summary = styled(Gtk.Box(spacing=6), "board-team-summary")
         self.counts = {}
         for state, symbol in (("working", "◆"), ("blocked", "■"), ("done", "✓")):
-            stat = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), "board-team-stat", state)
+            stat = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), state)
             self.counts[state] = caption("0", "board-stat-count")
             total = Gtk.Box(spacing=5)
             total.add(label(symbol, "board-status-symbol"))
             total.add(self.counts[state])
             stat.add(total)
             stat.add(caption(state.capitalize(), "board-meta"))
-            self.summary.add(stat)
+            self.summary.pack_start(stat, True, True, 0)
         self.add(self.summary)
 
         self.empty = caption("Participants appear here when they post.", "board-meta", wrap=True)

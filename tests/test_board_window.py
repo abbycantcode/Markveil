@@ -491,3 +491,55 @@ def test_activity_selection_survives_posts_and_jumps_from_compact_panel(workspac
     quote.clicked()
     _pump(lambda: page._jump_target is None)
     assert page.rows[page.feed.get_children().index(page._highlighted)]["id"] == first["id"]
+
+
+def test_board_typography_and_controls_at_large_text_size(workspace):
+    from mdviewer.gtk_styles import build_gtk_css
+
+    page = workspace
+    window = page.get_toplevel()
+    provider = Gtk.CssProvider()
+    provider.load_from_data(build_gtk_css("folio").encode())
+    screen = Gdk.Screen.get_default()
+    Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    settings = Gtk.Settings.get_default()
+    default_dpi = settings.get_property("gtk-xft-dpi")
+
+    try:
+        settings.set_property("gtk-xft-dpi", 96 * 1024)
+        page.store.post(page.active, Sender("Reviewer", "synthetic"), "Review ready.", state="done")
+        page._tick()
+        _pump(lambda: screen.get_resolution() == 96 and _at_end(page))
+        labels = (page.title_label, page.hint, page.feed.get_children()[-1].message_text,
+                  page.panel.graph.names.get_children()[-1], page.panel.counts["done"])
+        heights = [label.get_layout().get_pixel_size()[1] for label in labels]
+
+        settings.set_property("gtk-xft-dpi", 144 * 1024)
+        _pump(lambda: all(label.get_layout().get_pixel_size()[1] >= old * 1.35
+                          for label, old in zip(labels, heights)))
+
+        window.resize(848, 720)
+        _pump(lambda: page.team.get_allocated_width() == 230 and page.team.get_mapped())
+        state_labels = [stat.get_children()[-1] for stat in page.panel.summary.get_children()]
+        assert all(not label.get_layout().is_ellipsized() for label in state_labels)
+
+        window.resize(400, 720)
+        _pump(lambda: page.chat.get_allocated_width() == 400 and page.chat.get_mapped())
+        assert not page.title_label.get_layout().is_ellipsized()
+        assert not page.hint.get_layout().is_ellipsized()
+        for widget in (page.editor, page.work, page.send, page.copy_id):
+            left, _ = widget.translate_coordinates(page, 0, 0)
+            assert 0 <= left < left + widget.get_allocated_width() <= 400
+
+        page.team_button.clicked()
+        _pump(lambda: page.team.get_mapped() and not page.chat.get_mapped())
+        graph = page.panel.graph
+        graph.area.grab_focus()
+        _arrow(graph.area, Gdk.KEY_Home)
+        assert graph.selection == graph.posts[0]["id"]
+        _arrow(page.panes, Gdk.KEY_Escape)
+        _pump(lambda: page.chat.get_mapped())
+        assert window.get_focus() is page.team_button
+    finally:
+        settings.set_property("gtk-xft-dpi", default_dpi)
+        Gtk.StyleContext.remove_provider_for_screen(screen, provider)

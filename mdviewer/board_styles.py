@@ -31,7 +31,7 @@ def build_board_css(t: ThemeSpec) -> str:
 }}
 .boards .board-panel-title {{
     color: {t.heading};
-    font-size: 15px;
+    font-size: 11.25pt;
     font-weight: 600;
 }}
 .boards .board-feed {{
@@ -44,12 +44,12 @@ def build_board_css(t: ThemeSpec) -> str:
 }}
 .boards .board-heading {{
     color: {t.heading};
-    font-size: 25px;
+    font-size: 18.75pt;
     font-weight: 600;
 }}
 .boards .board-section, .boards .board-type {{
     color: {t.muted};
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
 }}
 .boards .board-nav-section {{
@@ -57,19 +57,19 @@ def build_board_css(t: ThemeSpec) -> str:
 }}
 .boards .board-meta, .boards .board-placeholder {{
     color: {t.muted};
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 500;
 }}
 .boards .board-placeholder {{
-    font-size: 14px;
+    font-size: 10.5pt;
 }}
 .boards .board-topic-icon {{
-    font-size: 14px;
+    font-size: 10.5pt;
     color: {t.muted};
 }}
 .boards .board-author {{
     color: {t.heading};
-    font-size: 13px;
+    font-size: 9.75pt;
     font-weight: 600;
 }}
 .boards .board-message {{
@@ -81,14 +81,14 @@ def build_board_css(t: ThemeSpec) -> str:
     border-left-color: {t.accent};
 }}
 .boards .board-message-text, .boards .board-composer textview {{
-    font-size: 14px;
+    font-size: 10.5pt;
     color: {t.text};
 }}
 .boards .board-avatar {{
     border-radius: 8px;
     background-color: {t.important_bg};
     color: {t.important_fg};
-    font-size: 13px;
+    font-size: 9.75pt;
     font-weight: 600;
 }}
 .boards .board-avatar.human {{
@@ -107,7 +107,7 @@ def build_board_css(t: ThemeSpec) -> str:
     padding: 3px 7px;
     min-height: 0;
     color: {t.muted};
-    font-size: 12px;
+    font-size: 9pt;
     box-shadow: none;
 }}
 .boards .board-quote:hover, .boards .board-quote:focus {{
@@ -126,7 +126,7 @@ def build_board_css(t: ThemeSpec) -> str:
     border-top: 1px solid {t.border};
     padding: 12px 21px;
     color: {t.muted};
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
 }}
 .boards .board-composer {{
@@ -166,7 +166,7 @@ def build_board_css(t: ThemeSpec) -> str:
     padding: 3px 8px;
     min-width: 0;
     min-height: 23px;
-    font-size: 12px;
+    font-size: 9pt;
 }}
 .boards button.board-quiet:hover, .board-tools > button:hover {{
     background-color: {t.surface_alt};
@@ -186,14 +186,14 @@ def build_board_css(t: ThemeSpec) -> str:
 .boards button.board-link {{
     padding: 4px 7px;
     color: {t.text};
-    font-size: 13px;
+    font-size: 9.75pt;
 }}
 .boards button.selected-board label, .boards .board-unread {{
     color: {t.accent};
     font-weight: 600;
 }}
 .boards .board-unread {{
-    font-size: 11px;
+    font-size: 8.25pt;
 }}
 .boards button.board-latest {{
     background-color: {t.accent_soft};
@@ -207,11 +207,8 @@ def build_board_css(t: ThemeSpec) -> str:
     padding: 0 0 9px;
     border-bottom: 1px solid {t.border};
 }}
-.boards .board-team-stat {{
-    padding: 0 4px;
-}}
 .boards .board-stat-count {{
-    font-size: 18px;
+    font-size: 13.5pt;
     font-weight: 600;
 }}
 .boards .working .board-stat-count, .boards .working .board-status-symbol, .boards .work-state.working {{
@@ -229,7 +226,7 @@ def build_board_css(t: ThemeSpec) -> str:
     background-color: {t.surface_alt};
 }}
 .boards .board-trace-text, .boards .board-member {{
-    font-size: 13px;
+    font-size: 9.75pt;
     color: {t.text};
 }}
 .boards .board-member {{
@@ -237,7 +234,7 @@ def build_board_css(t: ThemeSpec) -> str:
 }}
 .boards .work-state {{
     color: {t.muted};
-    font-size: 11px;
+    font-size: 8.25pt;
     font-weight: 600;
 }}
 .boards .board-warning {{
