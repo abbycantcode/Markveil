@@ -17,6 +17,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
 from mdviewer.appearance import ThemeSample  # noqa: E402
+from mdviewer.artwork import DocumentGlyph  # noqa: E402
 from mdviewer.controls import text_scale  # noqa: E402
 from mdviewer.themes import THEMES  # noqa: E402
 
@@ -30,6 +31,7 @@ class Target:
     hint: str = ""
     keys: str = ""
     theme: str = ""
+    path: str = ""
 
 
 def _fold(text):
@@ -139,11 +141,13 @@ def _catalog(app, workspaces, document):
     tabs = app.get_all_tabs()
     for tab in sorted(tabs, key=lambda t: t is current):
         yield Target(app._tab_title(tab), "Open documents", "file", partial(_open_tab, app, tab),
-                     "Current" if tab is current else _parent(tab.current_file))
+                     "Current" if tab is current else _parent(tab.current_file), path=tab.current_file or "")
     opened = {tab.current_file for tab in tabs}
-    for path in app.config.recent_files:
-        if path not in opened and isfile(path):
-            yield Target(Path(path).name, "Recent files", "history", partial(app.open_file, path), _parent(path))
+    for group, paths in (("Pinned files", app.config.pinned_files), ("Recent files", app.config.recent_files)):
+        for path in paths:
+            if path not in opened and isfile(path):
+                yield Target(Path(path).name, group, "file", partial(app.open_file, path), _parent(path), path=path)
+                opened.add(path)
     for index, (key, name, icon) in enumerate(workspaces):
         if key == "home" and not current:
             continue
@@ -326,6 +330,8 @@ class Navigator(Gtk.EventBox):
             box = Gtk.Box(spacing=11)
             if target.theme:
                 box.add(ThemeSample(THEMES[target.theme]))
+            elif target.icon == "file":
+                box.add(DocumentGlyph(target.path))
             else:
                 icon = target.icon if target.icon.endswith("-symbolic") else f"markveil-{target.icon}-symbolic"
                 box.add(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU))

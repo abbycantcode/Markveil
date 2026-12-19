@@ -32,7 +32,7 @@ Press `Ctrl+K` anywhere in the main window, or click the path above your documen
 
 ## Working across panels
 
-- **Home** opens recent files, agent environments and note shortcuts. Use `Alt+Home` while working and `Esc` to return. The first button in the header opens the same workspace choices on small screens.
+- **Home** opens recent files, agent environments and note shortcuts. Hover over a recent file or focus its row to reveal the pin. Pinned files stay above recent files and remain searchable. Dates show when each file was modified. An unavailable pin can still be removed. Use `Alt+Home` while working and `Esc` to return. The first button in the header opens the same workspace choices on small screens.
 - **Documents** keeps files and inspectors in one column. Drag a file to move its tab, or focus its row and press `Alt+Up` or `Alt+Down`. The tab strip appears when the navigator is hidden and several files are open.
 - **Split** remembers the proportion of the editor and preview. The dividers beside and below the file list control the navigator width and inspector height independently. On small windows the navigator can fill the window and Split places the preview below the editor.
 - **Message Boards** gives the conversation priority as the window narrows. Drag either edge of the conversation or focus a divider and press the arrow keys. See [board controls and the reply timeline](message-boards.md#arrange-the-board).

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from os.path import isfile
+from datetime import datetime
 from pathlib import Path
+from stat import S_ISREG
 from typing import Callable
 from urllib.parse import urlparse
 
@@ -15,7 +16,7 @@ gi.require_version("WebKit2", "4.1")
 
 from gi.repository import Gdk, GLib, Gtk, Pango, WebKit2  # noqa: E402
 
-from mdviewer.artwork import Horizon  # noqa: E402
+from mdviewer.artwork import DocumentGlyph, Horizon  # noqa: E402
 from mdviewer.agent_cli import (  # noqa: E402
     PROMPT_PRESETS,
     SUPPORTED_AGENT_IDS,
@@ -200,6 +201,8 @@ class WelcomeView(Gtk.ScrolledWindow):
         self,
         *,
         recent_files: list[str] | None = None,
+        pinned_files: list[str] | None = None,
+        on_pin: Callable[[str, bool], None] | None = None,
         theme: str = "folio",
         on_quick_note: Callable[[], None] | None = None,
         on_open_file: Callable[[], None] | None = None,
@@ -218,6 +221,7 @@ class WelcomeView(Gtk.ScrolledWindow):
 
         register_icons()
         self._on_open_recent = on_open_recent
+        self._on_pin = on_pin
         self._outer = outer = _WelcomeColumn(
             orientation=Gtk.Orientation.VERTICAL, spacing=26, halign=Gtk.Align.CENTER,
             valign=Gtk.Align.START, margin_start=28, margin_end=28, margin_top=64, margin_bottom=24,
@@ -324,8 +328,8 @@ class WelcomeView(Gtk.ScrolledWindow):
 
         self.add(outer)
         self._short_titles = False
-        self._recent_paths = []
-        self.set_recent_files(recent_files or [])
+        self._recent_dates = []
+        self.set_recent_files(recent_files or [], pinned_files or [])
 
     def do_size_allocate(self, allocation) -> None:
         scale = text_scale(self)
@@ -358,45 +362,86 @@ class WelcomeView(Gtk.ScrolledWindow):
             context.remove_class("compact")
         for hint in self._shortcut_hints:
             hint.set_visible(width / scale >= 546)
-        for path in self._recent_paths:
-            path.set_visible(width / scale >= 278)
+        for date in self._recent_dates:
+            date.set_visible(width / scale >= 540)
         Gtk.ScrolledWindow.do_size_allocate(self, allocation)
 
-    def set_recent_files(self, paths: list[str]) -> None:
-        for child in list(self._recent_list.get_children()):
-            self._recent_list.remove(child)
-
-        self._recent_paths.clear()
-        existing = [p for p in paths if isfile(p)]
-        for file_path in existing[:8]:
+    def set_recent_files(self, paths: list[str], pinned: list[str] | None = None) -> None:
+        pinned = pinned or []
+        pins = set(pinned)
+        focus = None
+        for row in self._recent_list.get_children():
+            if row.pin and row.pin.is_focus():
+                focus = row.file_path
+            row.destroy()
+        self._recent_dates.clear()
+        today = datetime.now().date()
+        unpinned = 0
+        for file_path in dict.fromkeys([*pinned, *paths]):
             path = Path(file_path)
-            row = Gtk.ListBoxRow()
-            row.file_path = file_path  # type: ignore[attr-defined]
+            is_pinned = file_path in pins
+            if not is_pinned and unpinned >= 8:
+                break
+            try:
+                info = path.stat()
+                available = S_ISREG(info.st_mode)
+            except (OSError, ValueError):
+                available = False
+            if not available and not is_pinned:
+                continue
+            if not is_pinned:
+                unpinned += 1
+            row = Gtk.ListBoxRow(activatable=available)
+            row.file_path = file_path
+            row.pin = None
             row.set_tooltip_text(file_path)
-
-            labels = Gtk.Box(spacing=12)
-            glyph = Gtk.Image.new_from_icon_name("markveil-file-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
-            glyph.set_pixel_size(19)
-            glyph.get_style_context().add_class("recent-glyph")
-            labels.pack_start(glyph, False, False, 0)
+            row.get_accessible().set_name(path.name)
+            row.get_accessible().set_description(file_path)
+            content = Gtk.Box(spacing=12)
+            content.pack_start(DocumentGlyph(file_path, large=True), False, False, 0)
+            labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, valign=Gtk.Align.CENTER)
+            content.pack_start(labels, True, True, 0)
             name = Gtk.Label(label=path.name, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
-            name.set_max_width_chars(34)
             name.get_style_context().add_class("recent-name")
-            labels.pack_start(name, True, True, 0)
-
-            parent_path = path.parent
-            if parent_path.is_relative_to(Path.home()):
-                parent_path = Path("~") / parent_path.relative_to(Path.home())
-            parent = Gtk.Label(label=str(parent_path), xalign=1, ellipsize=Pango.EllipsizeMode.START)
-            parent.get_style_context().add_class("muted-label")
-            parent.set_max_width_chars(18)
-            self._recent_paths.append(parent)
-            labels.pack_end(parent, False, True, 0)
-
-            row.add(labels)
+            labels.add(name)
+            folder = path.parent
+            if folder.is_relative_to(Path.home()):
+                folder = Path("~") / folder.relative_to(Path.home())
+            location = str(folder) if available else f"Unavailable · {folder}"
+            parent = Gtk.Label(label=location, xalign=0, ellipsize=(Pango.EllipsizeMode.START if available
+                                                                  else Pango.EllipsizeMode.END))
+            parent.get_style_context().add_class("muted-label" if available else "missing-file")
+            labels.add(parent)
+            if available:
+                try:
+                    changed = datetime.fromtimestamp(info.st_mtime)
+                except (ValueError, OverflowError, OSError):
+                    changed = None
+                if changed:
+                    days = (today - changed.date()).days
+                    date = {0: "Today", 1: "Yesterday"}.get(days, changed.strftime(
+                        "%b %-d" if changed.year == today.year else "%b %-d, %Y"))
+                    modified = Gtk.Label(label=date, xalign=1)
+                    modified.set_tooltip_text(changed.strftime("Modified %b %-d, %Y at %H:%M"))
+                    modified.get_style_context().add_class("recent-date")
+                    modified.set_no_show_all(True)
+                    self._recent_dates.append(modified)
+                    content.add(modified)
+            if self._on_pin:
+                title = f"Unpin {path.name}" if is_pinned else f"Pin {path.name} to Home"
+                icon = "markveil-pinned-symbolic" if is_pinned else "markveil-pin-symbolic"
+                row.pin = icon_button(icon, title)
+                row.pin.get_style_context().add_class("pinned" if is_pinned else "pin-file")
+                row.pin.set_valign(Gtk.Align.CENTER)
+                row.pin.connect("clicked", lambda _, p=file_path, value=not is_pinned: self._on_pin(p, value))
+                content.add(row.pin)
+            row.add(content)
             self._recent_list.add(row)
-
         self._recent_list.show_all()
+        if focus:
+            rows = self._recent_list.get_children()
+            if rows:
+                next((r for r in rows if r.file_path == focus), rows[0]).pin.grab_focus()
 
     def _handle_recent_activated(
         self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None

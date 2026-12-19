@@ -143,3 +143,45 @@ def test_search_loaded_boards_retains_drafts(studio):
         assert page.active == pilot and page._text() == "Unsent private message"
 
     _run_app_scenario(studio, verify)
+
+
+def test_pin_files_on_home_without_losing_recents_or_missing_files(studio, tmp_path):
+    from mdviewer.config import load_config
+
+    first = tmp_path / "First.md"
+    second = tmp_path / "Other.json"
+    first.write_text("# First")
+    second.write_text('{"key": 1}')
+    studio.config.recent_files = [str(first), str(second)]
+
+    def verify(app):
+        home = app.welcome_view
+        rows = home._recent_list
+        other = rows.get_row_at_index(1)
+        other.pin.grab_focus()
+        other.pin.clicked()
+        _pump_events()
+        pinned = rows.get_row_at_index(0)
+        assert pinned.file_path == str(second) and app.window.get_focus() is pinned.pin
+        assert len(rows.get_children()) == 2
+        assert app.config.recent_files == [str(first), str(second)]
+        assert app.get_active_tab() is None
+        app._save_config_safe()
+        assert load_config().pinned_files == [str(second)]
+        app.config.recent_files = [str(first)]
+        app._navigate_btn.clicked()
+        _choose(app, "other.json", "Other.json")
+        tab = app.get_active_tab()
+        assert tab.current_file == str(second)
+        assert all(label.glyph.kind == "data" for label, _ in app._tab_labels[tab])
+        app.close_tab(tab, force=True)
+        second.unlink()
+        app._show_welcome()
+        unavailable = rows.get_row_at_index(0)
+        assert not unavailable.get_activatable() and unavailable.pin.is_sensitive()
+        unavailable.pin.clicked()
+        app._save_config_safe()
+        assert not app.config.pinned_files and not load_config().pinned_files
+        assert [row.file_path for row in rows] == [str(first)]
+
+    _run_app_scenario(studio, verify)

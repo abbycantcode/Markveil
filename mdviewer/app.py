@@ -26,6 +26,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer import APP_ID, clipboard as _clipboard_mod  # noqa: E402
 from mdviewer.appearance import ThemeMenu  # noqa: E402
+from mdviewer.artwork import DocumentGlyph  # noqa: E402
 from mdviewer.controls import ActionMenu, fit_dialog_width, icon_button, register_icons, text_scale  # noqa: E402
 from mdviewer.cli import LaunchOptions, parse_args  # noqa: E402
 from mdviewer.clipboard import read_clipboard_smart, write_clipboard_text  # noqa: E402
@@ -452,6 +453,8 @@ class MarkdownViewerApp(Gtk.Application):
         if self.welcome_view is None:
             self.welcome_view = WelcomeView(
                 recent_files=self.config.recent_files,
+                pinned_files=self.config.pinned_files,
+                on_pin=self._pin_document,
                 theme=self.resolved_theme,
                 on_quick_note=self.action_quick_note,
                 on_open_file=self.action_open_file,
@@ -466,8 +469,14 @@ class MarkdownViewerApp(Gtk.Application):
             self._content_stack.add_named(self.welcome_view, "welcome")
             self.welcome_view.show_all()
         else:
-            self.welcome_view.set_recent_files(self.config.recent_files)
+            self.welcome_view.set_recent_files(self.config.recent_files, self.config.pinned_files)
         self._content_stack.set_visible_child_name("welcome")
+
+    def _pin_document(self, path: str, pinned: bool) -> None:
+        files = self.config.pinned_files
+        self.config.pinned_files = ([path] if pinned else []) + [f for f in files if f != path]
+        self._schedule_config_save()
+        self.welcome_view.set_recent_files(self.config.recent_files, self.config.pinned_files)
 
     def _build_workspace_rail(self) -> Gtk.Widget:
         rail = self._rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -1335,10 +1344,10 @@ class MarkdownViewerApp(Gtk.Application):
 
     def _document_label(self, tab: DocumentTab) -> Gtk.Box:
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        icon = Gtk.Image.new_from_icon_name("markveil-file-symbolic", Gtk.IconSize.MENU)
-        icon.get_style_context().add_class("open-document-icon")
+        icon = DocumentGlyph(tab.current_file)
         box.pack_start(icon, False, False, 0)
         title = Gtk.Label(xalign=0)
+        title.glyph = icon
         title.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         title.set_max_width_chars(26)
         if not self._tab_labels.get(tab):
@@ -1416,6 +1425,8 @@ class MarkdownViewerApp(Gtk.Application):
             return
         title = self._tab_title(tab)
         for label, dot in self._tab_labels.get(tab, ()):
+            label.glyph.set_document(tab.current_file, note=tab.note_binding, clipboard=tab.clipboard_mode,
+                                     diff=tab.diff_active)
             label.set_text(title)
             label.set_tooltip_text(tab.current_file or tab.display_name)
             dot.set_visible(tab.dirty)

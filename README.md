@@ -17,7 +17,7 @@
 
 Use the icons along the left edge to switch between **Documents** (`Alt+1`), **Message Boards** (`Alt+2`) and **Live Clipboard** (`Alt+3`). In a narrow window, select the Markveil logo to open the workspace menu. Your open documents and unsent board replies stay in place. From either tool, `Ctrl+W` returns to Documents.
 
-Press `Alt+Home` to revisit recent files, agent environments and note shortcuts without closing your tabs. Press `Esc` to return to your active document.
+Press `Alt+Home` to revisit recent files, agent environments and note shortcuts without closing your tabs. Pin a file to keep it at the top of Home. Press `Esc` to return to your active document.
 
 ## Appearance and layout
 
@@ -219,8 +219,8 @@ In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edit
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/documents.png" alt="The Documents workspace lists five recent files beside the commands to open, create, resume and find notes" width="100%" />
-      <p><strong>Workspace.</strong> Reopen a recent file, search your notes or resume a group of parked documents.</p>
+      <img src="docs/screenshots/documents.png" alt="The pinned release plan and recent files sit beside shortcuts for resuming work and taking notes" width="100%" />
+      <p><strong>Workspace.</strong> Pin a file, search Markveil or resume a group of parked documents.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/agentic-env-folio.png" alt="The Agents sidebar lists four environments beside a release review skill and its linked checklist" width="100%" />

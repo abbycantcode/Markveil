@@ -154,6 +154,32 @@ def _format_bytes(size: int) -> str:
     return f"{size / (1024 * 1024):.2f} MB"
 
 
+class _OutlineTitle(Gtk.CellRendererText):
+    """Draw one continuous reading position guide, even in a virtualized tree."""
+
+    def do_render(self, cr, widget, background, cell, flags):
+        cr.save()
+        context = widget.get_style_context()
+        ink = context.get_color(Gtk.StateFlags.NORMAL)
+        center = background.x + 7
+        cr.set_source_rgba(ink.red, ink.green, ink.blue, .14)
+        cr.rectangle(center, background.y, 1, background.height)
+        cr.fill()
+        if flags & Gtk.CellRendererState.SELECTED:
+            ink = context.get_color(Gtk.StateFlags.SELECTED)
+            cr.set_source_rgba(ink.red, ink.green, ink.blue, 1)
+            cr.set_line_cap(1)
+            cr.set_line_width(3)
+            cr.move_to(center + .5, background.y + 7)
+            cr.line_to(center + .5, background.y + background.height - 7)
+            cr.stroke()
+        cr.restore()
+        # GtkCellRendererText reserves equal padding on the right. Spend that
+        # space on the heading instead, keeping the copy column independent.
+        cell.width += max(0, self.props.xpad - 5)
+        Gtk.CellRendererText.do_render(self, cr, widget, background, cell, flags)
+
+
 class DocumentSidebar(Gtk.Box):
     """Four-tab document sidebar: Outline, Context Inspector, Review Comments, and Agentic Env."""
 
@@ -348,7 +374,7 @@ class DocumentSidebar(Gtk.Box):
         self._outline_list = Gtk.TreeView(headers_visible=False, activate_on_single_click=True)
         self._outline_list.get_style_context().add_class("document-outline")
         self._outline_list.get_accessible().set_name("Document outline")
-        label = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=8)
+        label = _OutlineTitle(ellipsize=Pango.EllipsizeMode.END, ypad=8)
         title = Gtk.TreeViewColumn("Heading", label, text=0, xpad=1, weight=2)
         title.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         title.set_expand(True)
@@ -458,8 +484,8 @@ class DocumentSidebar(Gtk.Box):
         model = Gtk.ListStore(str, int, int, str)
         for heading in headings:
             row = model.append((
-                heading.text, 6 + 10 * (heading.level - 1),
-                Pango.Weight.BOLD if heading.level == 1 else Pango.Weight.NORMAL,
+                heading.text, 17 + 12 * (heading.level - 1),
+                Pango.Weight.SEMIBOLD if heading.level == 1 else Pango.Weight.NORMAL,
                 escape(f"H{heading.level}: {heading.text} (line {heading.line})"),
             ))
             self._outline_rows.setdefault(heading.slug, row)

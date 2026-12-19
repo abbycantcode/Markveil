@@ -35,6 +35,7 @@ class AppConfig:
     allow_remote_images: bool = False
     custom_css_path: str = ""
     recent_files: list[str] = field(default_factory=list)
+    pinned_files: list[str] = field(default_factory=list)
     preferred_agent: str = "auto"
     status_bar_visible: bool = True
     vim_editing: bool = False
@@ -82,7 +83,7 @@ def _coerce_float(value: Any, default: float, minimum: float, maximum: float) ->
     return max(minimum, min(maximum, float(value)))
 
 
-def _normalize_recent_files(items: Any, max_items: int = MAX_RECENT_FILES) -> list[str]:
+def _normalize_recent_files(items: Any, max_items: int | None = MAX_RECENT_FILES) -> list[str]:
     if not isinstance(items, list):
         return []
     seen: set[str] = set()
@@ -94,7 +95,7 @@ def _normalize_recent_files(items: Any, max_items: int = MAX_RECENT_FILES) -> li
             continue
         seen.add(item)
         result.append(item)
-        if len(result) >= max_items:
+        if max_items is not None and len(result) >= max_items:
             break
     return result
 
@@ -131,6 +132,7 @@ def _config_from_dict(raw: dict[str, Any]) -> AppConfig:
         allow_remote_images=_coerce_bool(raw.get("allow_remote_images"), defaults.allow_remote_images),
         custom_css_path=custom_css_path,
         recent_files=_normalize_recent_files(raw.get("recent_files")),
+        pinned_files=_normalize_recent_files(raw.get("pinned_files"), None),
         preferred_agent=preferred_agent,
         status_bar_visible=_coerce_bool(raw.get("status_bar_visible"), defaults.status_bar_visible),
         vim_editing=_coerce_bool(raw.get("vim_editing"), defaults.vim_editing),
@@ -176,6 +178,7 @@ def save_config(
 
     payload = asdict(cfg)
     payload["recent_files"] = _normalize_recent_files(cfg.recent_files)
+    payload["pinned_files"] = _normalize_recent_files(cfg.pinned_files, None)
 
     tmp_name: str | None = None
     try:

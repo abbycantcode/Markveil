@@ -1,5 +1,6 @@
 """Run a single scene in the disposable desktop created by release_media.py."""
 
+from datetime import datetime, timedelta
 import os
 from pathlib import Path
 import subprocess
@@ -83,8 +84,8 @@ Start with the support team. Compare the first ten results for each query.
 """,
     "Checklist.md": "# Sign-off checklist",
     "Architecture.md": "# Search architecture",
-    "Pilot feedback.md": "# Pilot feedback",
-    "Index benchmarks.md": "# Index benchmarks",
+    "Pilot feedback.csv": "Team,Queries,Issues\nSupport,100,2\nPreview,250,3\n",
+    "Index benchmarks.json": '{"p50": 28, "p95": 87, "unit": "ms"}',
 }
 
 SKILL = """---
@@ -130,8 +131,12 @@ If errors exceed 1% for five minutes, restore the previous index.""",
 def prepare_library():
     library = Path.home() / "Library"
     library.mkdir()
-    for name, body in SAMPLES.items():
-        (library / name).write_text(body)
+    today = datetime.now()
+    for age, (name, body) in enumerate(SAMPLES.items()):
+        path = library / name
+        path.write_text(body)
+        changed = (today - timedelta(days=age)).timestamp()
+        os.utime(path, (changed, changed))
     agents = {
         ".agents/skills/release-review/SKILL.md": SKILL,
         ".agents/skills/release-review/Checklist.md": "# Sign-off checklist",
@@ -377,6 +382,7 @@ def main(scene, directory):
     )
     if not files:
         app.config.recent_files = [str(library / f) for f in SAMPLES]
+        app.config.pinned_files = [str(plan)]
 
     def capture(studio):
         studio.window.move(12, 12)
@@ -384,7 +390,10 @@ def main(scene, directory):
         if not files:
             studio.window.resize(960, 672)
             assert studio.welcome_view.get_visible()
-            assert len(studio.welcome_view._recent_list.get_children()) == len(SAMPLES)
+            rows = studio.welcome_view._recent_list.get_children()
+            assert [r.file_path for r in rows] == app.config.recent_files
+            assert rows[0].pin.get_style_context().has_class("pinned")
+            assert studio._navigate_btn.get_mapped()
         else:
             studio.window.resize(1290, 758)
             if scene == "live-clipboard":

@@ -322,8 +322,8 @@
     box-shadow: 0 1px 3px alpha(black, .13), 0 0 0 1px alpha(black, .035);
 }
 .markveil-window .workspace-rail {
-    background: $surface;
-    border-right: 1px solid alpha($border,.56);
+    background: linear-gradient(to bottom, mix($surface,$accent_soft,.45), $surface 60%, mix($surface,$accent_soft,.28));
+    border-right: 1px solid alpha($border,.7);
     padding: 11px 8px 10px;
 }
 .markveil-window .workspace-rail button {
@@ -490,8 +490,13 @@ label.markveil-tab-drag {
     border-radius: 6px;
     font: 500 10pt "Geist", "Noto Sans", sans-serif;
 }
-.markveil-window .open-documents row image.open-document-icon { color: $muted; }
-.markveil-window .open-documents row:selected image.open-document-icon { color: $accent; }
+.studio .document-glyph { color: $muted; }
+.studio .document-glyph.file-markdown { color: $accent; }
+.studio .document-glyph.file-table, .studio .document-glyph.file-diff { color: $tip_fg; }
+.studio .document-glyph.file-mermaid, .studio .document-glyph.file-code { color: $syntax_keyword; }
+.studio .document-glyph.file-data, .studio .document-glyph.file-clipboard { color: $syntax_function; }
+.studio .document-glyph.file-note { color: $warning_fg; }
+.studio .open-documents row:selected .document-glyph { color: $accent; }
 .markveil-window .open-documents row:not(:selected):not(:hover) .document-close:not(:focus) { opacity: 0; }
 .markveil-window .open-documents row .document-close:hover { background: alpha($text, .08); }
 .markveil-window .sidebar-tabs { padding: 10px 10px 8px; }
@@ -733,18 +738,20 @@ menu.markveil-menu, .markveil-window menu {
 }
 .markveil-window .dashboard.compact .library-tabs button { margin-right: 6px; font-size: 10pt; }
 .markveil-window .welcome-recent row {
-    min-height: 31px;
+    min-height: 40px;
     padding: 8px;
     color: $text;
-    border-radius: 8px;
+    border-radius: 9px;
 }
-.markveil-window .welcome-recent row image.recent-glyph {
-    color: $accent;
-    background: $accent_soft;
-    border-radius: 8px;
-    padding: 6px;
-}
-.markveil-window .welcome-recent .recent-name { font-size: 10.5pt; font-weight: 500; }
+.markveil-window .welcome-recent .recent-name { color: $heading; font-size: 11pt; font-weight: 600; }
+.markveil-window .welcome-recent .recent-date,
+.markveil-window .welcome-recent .muted-label { color: $muted; font-size: 9pt; }
+.markveil-window .welcome-recent .missing-file { color: $caution_fg; font-size: 9pt; }
+.markveil-window .welcome-recent .pin-file,
+.markveil-window .welcome-recent .pinned { color: $muted; padding: 2px 4px; }
+.markveil-window .welcome-recent row:not(:hover):not(:focus) button.pin-file:not(:focus) { opacity: 0; }
+.markveil-window .welcome-recent .pinned { color: $accent; }
+.markveil-window .welcome-recent button:hover { color: $heading; background: alpha($text,.08); }
 .markveil-window .empty-library {
     padding: 46px 6px;
     margin: 10px 1px;
