@@ -1,0 +1,450 @@
+"""Exercise real GTK board switching, message controls and live updates."""
+
+from types import SimpleNamespace
+import time
+from uuid import uuid4
+
+import pytest
+
+from mdviewer.board_window import BoardPage, BoardStore, Sender, Gtk, Gdk, GLib
+
+
+def _pump(until=lambda: True):
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        if until():
+            return
+        time.sleep(0.02)
+    assert until()
+
+
+@pytest.mark.parametrize("theme", ["folio", "obsidian"])
+def test_interactive_boards(theme, tmp_path):
+    if not Gtk.init_check()[0]:
+        pytest.skip("GTK display required")
+    app = Gtk.Application(application_id=f"dev.abby.Test.n{uuid4().hex}")
+    store = BoardStore(tmp_path / "boards.sqlite3")
+    errors = []
+
+    def exercise(win):
+        try:
+            _interact(win, store)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            win.get_toplevel().destroy()
+            app.quit()
+        return False
+
+    def activate(a):
+        window = Gtk.ApplicationWindow(application=a)
+        window.set_default_size(1110, 710)
+        page = BoardPage(store, theme)
+        header = Gtk.HeaderBar()
+        header.pack_end(page.actions)
+        window.set_titlebar(header)
+        window.add(page)
+        window.show()
+        GLib.idle_add(exercise, page)
+
+    app.connect("activate", activate)
+    app.run(["boards-test"])
+    if errors:
+        raise errors[0]
+
+
+def _interact(win, store):
+    _pump()
+    assert not win.composer.get_visible()
+    assert not win.connect_action.is_sensitive()
+    first = store.create("Documentation", "Test board")
+    second = store.create("Development", "Test board")
+    win.select(first)
+    assert not win.send.is_sensitive()
+    browser = Sender("Antigravity", "local-3", team="Docs")
+    posted = store.post(first, browser, "A" * 1200, state="working")
+    _pump(lambda: bool(win.rows))
+    assert win.rows == [posted]
+    assert win.team.get_mapped() and win.sidebar.get_mapped()
+    row, = win.feed.get_children()
+    menu = row.get_children()[-1]
+    assert menu.get_accessible().get_name() == f'Message {posted["id"]} options'
+    menu.clicked()
+    _pump(lambda: win.message_actions.get_mapped())
+    reply, copy = win.message_actions.items.get_children()
+    assert reply.get_label() == "Reply" and copy.get_label() == "Copy text"
+    reply.clicked()
+    assert win.reply_bar.get_visible()
+    win.buffer.set_text("Reviewing\nchanges")
+    win.work.items.get_children()[1].clicked()
+    assert win.work.caption.get_text() == "Working"
+    win.select(second)
+    assert not win.state
+    assert not win._text() and win.reply is None
+    win.select(first)
+    assert win._text() == "Reviewing\nchanges" and win.reply == posted
+    plain = SimpleNamespace(keyval=Gdk.KEY_Return, state=0)
+    assert not win._key(win.editor, plain)
+    ctrl_enter = SimpleNamespace(keyval=Gdk.KEY_Return, state=Gdk.ModifierType.CONTROL_MASK)
+    assert win._key(win.editor, ctrl_enter)
+    assert not win._text() and not win.reply
+    assert store.read(first)[-1]["reply_to"] == posted["id"]
+    assert store.read(first)[-1]["state"] == "working"
+    assert not win.state and not store.read(second)
+
+    win.get_toplevel().resize(540, 670)
+    _pump(lambda: win.chat.get_allocated_width() == 540 and not win.team.get_mapped())
+    win.team_button.clicked()
+    _pump(lambda: win.team.get_allocated_width() == 540)
+    assert not win.chat.get_mapped()
+    win.switcher.clicked()
+    _pump(lambda: win.sidebar.get_allocated_width() == 540)
+    assert not win.team.get_mapped()
+    win.select(first)
+    _pump(lambda: win.chat.get_mapped())
+    win.buffer.set_text("keep this draft")
+    store.archive(first)
+    win.send.clicked()
+    assert win.error.get_visible() and win._text() == "keep this draft"
+    win._tick()
+    assert not win.send.is_sensitive()
+    assert win.archive_action.get_label() == "Reopen board"
+    # The archive refresh creates new row controls. Wait until the last one
+    # is in the viewport before pointing the shared popover at it.
+    archived_menu = win.feed.get_children()[-1].get_children()[-1]
+
+    def menu_visible():
+        if not archived_menu.get_mapped() or archived_menu.get_allocated_width() <= 1:
+            return False
+        _, y = archived_menu.translate_coordinates(win.history, 0, 0)
+        return 0 <= y < win.history.get_allocated_height()
+
+    _pump(menu_visible)
+    archived_menu.clicked()
+    _pump(lambda: win.message_actions.get_mapped())
+    assert not reply.is_sensitive() and copy.is_sensitive()
+    store.archive(first, False)
+    win._tick()
+    assert not win.message_actions.get_visible()
+    assert win.send.is_sensitive()
+    win.send.clicked()
+    assert store.read(first)[-1]["text"] == "keep this draft"
+
+
+def test_remote_loading_does_not_block_studio(tmp_path):
+    from threading import Event
+
+    from mdviewer.board_host import OwnerClient
+
+    if not Gtk.init_check()[0]:
+        pytest.skip("GTK display required")
+    store = BoardStore(tmp_path / "boards.sqlite3")
+    first = store.create("Studio", "Documentation")
+    second = store.create("Studio", "Release review")
+    store.post(second, Sender("Writer", "studio"), "Latest message")
+    release = Event()
+
+    class Remote(OwnerClient):
+        def boards(self):
+            assert release.wait(4)
+            return store.boards()
+
+        def read(self, board):
+            return store.read(board)
+
+        def team(self, board):
+            return store.team(board)
+
+    window = Gtk.Window()
+    page = BoardPage(Remote(tmp_path), "folio")
+    window.add(page)
+    try:
+        window.show()
+        assert page._loading and not page.rows
+        release.set()
+        _pump(lambda: not page._loading)
+        assert page.active == second and page.rows == store.read(second)
+        page.select(first)
+        page.select(second)
+        _pump(lambda: not page._loading)
+        assert page.active == second and page.rows == store.read(second)
+        window.hide()
+        assert not page.timer
+    finally:
+        release.set()
+        window.destroy()
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    from mdviewer.config import load_config, save_config
+
+    if not Gtk.init_check()[0]:
+        pytest.skip("GTK display required")
+    store = BoardStore(tmp_path / "boards.sqlite3")
+    board = store.create("Release", "Verification for production")
+    store.create("Release", "Verification for staging")
+    for i in range(18):
+        agent = Sender("Codex", f"studio-account-{i % 2 + 1}")
+        store.post(board, agent, f"Post {i}. " + "Check keyboard navigation and focus. " * 3)
+    path = tmp_path / "config.json"
+    config = load_config(path)
+    page = BoardPage(store, "folio", config, lambda: save_config(config, path))
+    window = Gtk.Window()
+    window.set_default_size(1200, 690)
+    header = Gtk.HeaderBar()
+    header.pack_end(page.actions)
+    window.set_titlebar(header)
+    window.add(page)
+    window.show()
+    try:
+        _pump(lambda: page.rows and _at_end(page) and page.editor.get_allocated_height() > 1)
+        yield page
+    finally:
+        window.destroy()
+
+
+def _at_end(page):
+    adj = page.history.get_vadjustment()
+    return adj.get_value() > 0 and adj.get_value() >= adj.get_upper() - adj.get_page_size() - 1
+
+
+def _drag(handle, distance):
+    for signal, kind, x in [
+        ("button-press-event", Gdk.EventType.BUTTON_PRESS, 300),
+        ("motion-notify-event", Gdk.EventType.MOTION_NOTIFY, 300 + distance),
+        ("button-release-event", Gdk.EventType.BUTTON_RELEASE, 300 + distance),
+    ]:
+        event = Gdk.Event.new(kind)
+        event.window = handle.get_window()
+        if kind != Gdk.EventType.MOTION_NOTIFY:
+            event.button = 1
+        event.x_root = x
+        assert handle.emit(signal, event)
+
+
+def _arrow(handle, key, shift=False):
+    event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+    event.keyval = key
+    event.state = Gdk.ModifierType.SHIFT_MASK if shift else 0
+    assert handle.emit("key-press-event", event)
+
+
+def test_resizing_and_automatic_fold_preserve_layout(workspace, tmp_path):
+    from mdviewer.config import load_config
+
+    page = workspace
+    window = page.get_toplevel()
+    left, right = page.panes.left_handle, page.panes.right_handle
+
+    def widths():
+        return tuple(node.get_allocated_width() if node.get_mapped() else 0
+                     for node in (page.sidebar, page.chat, page.team))
+
+    _drag(left, 55)
+    _pump(lambda: widths() == (265, 612, 305))
+    assert window.get_focus() is left
+    _drag(right, -60)
+    _pump(lambda: widths() == (265, 552, 365))
+    _arrow(left, Gdk.KEY_Left)
+    _arrow(right, Gdk.KEY_Right, shift=True)
+    _pump(lambda: widths() == (253, 565, 364))
+    assert _at_end(page)
+    # The unread marker must fit within the minimum sidebar, even for a long name.
+    other = next(b["id"] for b in page.boards if b["id"] != page.active)
+    page.store.post(other, Sender("Writer", "studio"), "A new message")
+    page._tick()
+    window.resize(848, 690)
+    _pump(lambda: widths() == (160, 440, 230))
+    assert page._nav_rows[other][1].get_mapped()
+    window.resize(800, 690)
+    _pump(lambda: widths() == (253, 538, 0))
+    window.resize(540, 690)
+    _pump(lambda: widths() == (0, 540, 0))
+    page.team_button.clicked()
+    _pump(lambda: widths() == (0, 0, 540))
+    window.resize(1200, 690)
+    _pump(lambda: widths() == (253, 565, 364))
+    page.switcher.clicked()
+    page.team_button.clicked()
+    _pump(lambda: widths() == (0, 1200, 0))
+    saved = load_config(tmp_path / "config.json")
+    assert not saved.board_list_visible and not saved.board_team_visible
+    assert (saved.board_list_width, saved.board_team_width) == (253, 364)
+    window.resize(540, 690)
+    _pump(lambda: widths() == (0, 540, 0))
+    page.switcher.clicked()
+    _pump(lambda: widths() == (540, 0, 0))
+    window.resize(1200, 690)
+    _pump(lambda: widths() == (0, 1200, 0))
+    assert saved == load_config(tmp_path / "config.json")
+    reset = next(b for b in page.menu.items.get_children() if b.get_label() == "Reset layout")
+    reset.clicked()
+    _pump(lambda: widths() == (210, 667, 305))
+
+
+def test_reading_anchor_unread_and_board_focus(workspace):
+    page = workspace
+    board = page.active
+    other = next(b["id"] for b in page.boards if b["id"] != board)
+    adj = page.history.get_vadjustment()
+    anchor = page.feed.get_children()[5]
+
+    def top(widget):
+        return widget.translate_coordinates(page.messages, 0, 0)[1]
+
+    adj.set_value(top(anchor) + 12)
+    seen = page.seen[board]
+    button = page._nav_rows[other][0]
+    button.grab_focus()
+    posted = page.store.post(board, Sender("Hermes", "studio"), "Check this result")
+    page._tick()
+    _pump(lambda: page.latest.get_mapped())
+    assert page.get_toplevel().get_focus() is button
+    assert page.latest.get_label() == "New messages ↓"
+    assert page.seen[board] == seen and page._nav_rows[board][1].get_visible()
+    page.get_toplevel().resize(875, 690)
+    _pump(lambda: page.get_allocated_width() == 875 and adj.get_value() == top(anchor) + 12)
+    page.select(other)
+    page.select(board)
+    _pump(lambda: adj.get_value() == top(page.feed.get_children()[5]) + 12)
+    assert page.seen[board] == seen
+    page.latest.clicked()
+    _pump(lambda: _at_end(page) and page.seen[board] == posted["id"])
+    assert not page.latest.get_visible() and not page._nav_rows[board][1].get_visible()
+    page.get_toplevel().resize(540, 690)
+    _pump(lambda: page.chat.get_allocated_width() == 540)
+    page.team_button.clicked()
+    _pump(lambda: not page.history.get_mapped())
+    again = page.store.post(board, Sender("Hermes", "studio"), "Update while hidden")
+    page._tick()
+    _pump()
+    assert page.seen[board] == posted["id"]
+    page.team_button.clicked()
+    _pump(lambda: _at_end(page) and page.seen[board] == again["id"])
+
+
+def test_disambiguate_agents_grow_draft_and_show_archive_notice(workspace):
+    from mdviewer.board_team import Activity
+
+    page = workspace
+    graph = next(child for child in page.panel.get_children() if isinstance(child, Activity))
+    names = graph.names.get_children()
+    assert len(names) == 2
+    for n, label in enumerate(names, 1):
+        full = f"Codex · studio-account-{n} · local"
+        assert label.get_tooltip_text() == label.get_accessible().get_name() == full
+        assert label.get_ellipsize().value_nick == "middle"
+    width = graph.names.get_allocated_width()
+    _drag(page.panes.right_handle, -140)
+    _pump(lambda: graph.names.get_allocated_width() > width)
+    draft = "Line\n" * 25
+    page.buffer.set_text(draft)
+    _pump(lambda: page.editor.get_allocated_height() == 156 and _at_end(page))
+    page.buffer.set_text("Line\n" * 4)
+    _pump(lambda: 60 < page.editor.get_allocated_height() < 156 and _at_end(page))
+    page.store.archive(page.active)
+    page._tick()
+    _pump(lambda: page.archived.get_mapped() and not page.composer.get_mapped())
+    assert not page.send.is_sensitive()
+    page.store.archive(page.active, False)
+    page._tick()
+    _pump(lambda: page.composer.get_mapped() and not page.archived.get_mapped())
+    assert page._text() == "Line\n" * 4
+    page.buffer.set_text("")
+    _pump(lambda: page.editor.get_allocated_height() == 60 and _at_end(page))
+
+
+def test_reading_position_survives_a_full_page_rollover(workspace, monkeypatch):
+    from mdviewer import boards, board_window
+
+    page = workspace
+    board = page.active
+    other = next(b["id"] for b in page.boards if b["id"] != board)
+    previous = page.rows
+    for module in (boards, board_window):
+        monkeypatch.setattr(module, "PAGE", len(previous))
+    adj = page.history.get_vadjustment()
+    adj.set_value(8)
+    post = page.store.post(board, Sender("Avery", "studio"), "New page")
+    page._tick()
+    _pump(lambda: page.latest.get_mapped())
+    assert page.rows == previous and page.seen[board] < post["id"]
+    page.select(other)
+    page.select(board)
+    _pump(lambda: page.rows == previous and page.latest.get_mapped())
+    page.latest.clicked()
+    _pump(lambda: _at_end(page) and page.seen[board] == post["id"])
+    assert page.rows[-1] == post and not page.latest.get_visible()
+    page.earlier.clicked()
+    _pump(lambda: page.rows == previous[:1] and page.latest.get_mapped())
+    page.select(other)
+    page.select(board)
+    _pump(lambda: page.rows == previous[:1] and page.latest.get_mapped())
+    assert page.latest.get_label() == "Back to latest"
+
+
+def test_retry_after_lost_post_response_keeps_one_message(workspace, monkeypatch):
+    page = workspace
+    board = page.active
+    other = next(b["id"] for b in page.boards if b["id"] != board)
+    parent = page.rows[-1]
+    post = page.store.post
+    page._reply(parent)
+    page._set_state("working")
+    page.buffer.set_text("One update from Studio")
+
+    def lose_first_response(*args, **kwargs):
+        post(*args, **kwargs)
+        monkeypatch.setattr(page.store, "post", post)
+        raise OSError("The reply from the board host was lost.")
+
+    monkeypatch.setattr(page.store, "post", lose_first_response)
+    page.send.clicked()
+    assert page.error.get_visible() and page._text() == "One update from Studio"
+    page.select(other)
+    page.select(board)
+    assert page.state == "working" and page.reply == parent
+    page.send.clicked()
+    assert not page.error.get_visible() and not page._text()
+    messages = [row for row in page.store.read(board) if row["text"] == "One update from Studio"]
+    assert len(messages) == 1
+    assert messages[0]["reply_to"] == parent["id"] and messages[0]["state"] == "working"
+
+    page._reply(parent)
+    page._set_state("working")
+    page.buffer.set_text("One update from Studio")
+    page.send.clicked()
+    assert page.store.read(board)[-1]["id"] != messages[0]["id"]
+
+
+def test_discord_delivery_keeps_message_focus_and_selection(workspace):
+    page = workspace
+    board = page.active
+    first = page.rows[0]
+    reply = page.store.post(board, Sender("Writer", "studio"), "Queued reply", reply_to=first["id"])
+    with page.store.database(write=True) as db:
+        db.execute("UPDATE boards SET channel='700', thread='900' WHERE id=?", (board,))
+    page._tick()
+    _pump()
+    original = page.feed.get_children()
+    body = original[0].get_children()[1].get_children()[-1]
+    body.grab_focus()
+    body.select_region(0, 6)
+    assert page.get_toplevel().get_focus() is body
+
+    with page.store.database(write=True) as db:
+        db.execute("UPDATE messages SET discord_id='1100' WHERE id=?", (first["id"],))
+    incoming = page.store.post(board, Sender("Taylor", "discord-account", source="discord"),
+                               "Arrived together", discord_id="1101")
+    page._tick()
+    _pump()
+
+    assert page.rows[0]["discord_id"] == "1100"
+    assert page.rows[-2]["id"] == reply["id"] and page.rows[-2]["reply_discord_id"] == "1100"
+    assert page.rows[-1] == incoming
+    assert page.feed.get_children()[:-1] == original
+    assert page.get_toplevel().get_focus() is body
+    assert body.get_selection_bounds() == (True, 0, 6)

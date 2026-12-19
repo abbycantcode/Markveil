@@ -22,7 +22,10 @@ GALLERY = (
     "visual-diff-review",
     "hero-obsidian-studio",
 )
-IMAGES = tuple(f"docs/screenshots/{name}.png" for name in ("folio-studio", "clipboard-history", *GALLERY))
+IMAGES = tuple(
+    f"docs/screenshots/{name}.png"
+    for name in ("folio-studio", "message-boards", "live-clipboard", "clipboard-history", *GALLERY)
+)
 MEDIA = (*IMAGES, f"{DEMO}.mp4", f"{DEMO}.gif")
 MANIFEST = "docs/release-media.json"
 README = "README.md"
@@ -38,6 +41,8 @@ def capture(stage):
         "agentic-env-folio",
         "split-paper-editor",
         "clipboard-history",
+        "message-boards",
+        "live-clipboard",
         "review",
         "demo",
     ):

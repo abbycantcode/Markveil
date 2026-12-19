@@ -36,13 +36,22 @@ class ActionMenu(Gtk.MenuButton):
             self.add(content)
         else:
             self.set_image(Gtk.Image.new_from_icon_name("view-more-symbolic", Gtk.IconSize.MENU))
-        self.panel = Gtk.Popover.new(self)
-        self.panel.get_style_context().add_class("markveil-popover")
-        self.panel.get_style_context().add_class("app-menu")
-        self.items = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4)
-        self.panel.add(self.items)
-        self.items.show()
+        self.panel = ActionPopover(self)
+        self.items = self.panel.items
         self.set_popover(self.panel)
+
+    def action(self, label: str, callback: Callable[[], None]) -> Gtk.Button:
+        return self.panel.action(label, callback)
+
+
+class ActionPopover(Gtk.Popover):
+    def __init__(self, anchor: Gtk.Widget) -> None:
+        super().__init__(relative_to=anchor)
+        self.get_style_context().add_class("markveil-popover")
+        self.get_style_context().add_class("app-menu")
+        self.items = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4)
+        self.add(self.items)
+        self.items.show()
 
     def action(self, label: str, callback: Callable[[], None]) -> Gtk.Button:
         button = Gtk.Button(label=label)
@@ -50,7 +59,7 @@ class ActionMenu(Gtk.MenuButton):
         button.get_style_context().add_class("menu-action")
 
         def activate(_button: Gtk.Button) -> None:
-            self.panel.popdown()
+            self.popdown()
             callback()
 
         button.connect("clicked", activate)

@@ -815,6 +815,7 @@ def test_application_menu_recent_files_and_disabled_actions(
         "notes": ("Find Notes", "action_find_notes"),
         "clipboard": ("Clipboard history", "action_clipboard_history"),
         "workspace": ("Resume work…", "action_resume_work"),
+        "review": ("Message Boards…", "action_boards"),
     }
     calls = []
     for _, method in actions.values():
@@ -2862,3 +2863,143 @@ def test_review_resolution_copy_and_reattach(tmp_path, monkeypatch):
         assert first.line == 5 and first.quote == "Unique sentence"
 
     _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(path)])), verify)
+
+
+@pytest.mark.skipif(os.getenv("MARKVEIL_TEST_X11") != "1", reason="needs an isolated display and session bus")
+def test_workspace_tabs_share_window_and_recording_service(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.boards import BoardStore, Sender
+    from mdviewer.history_ipc import send_entry
+    from mdviewer import live_clipboard
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    monkeypatch.setenv("XDG_SEAT", "test-" + uuid4().hex)
+    store = BoardStore()
+    board = store.create("Sample", "Search")
+    store.post(board, Sender("Writer", "studio"), "Checking the results", state="working")
+    app = MarkdownViewerApp()
+    app.config.window_width = 1150
+
+    def switch(number):
+        event = SimpleNamespace(keyval=Gdk.KEY_1 + number - 1, state=Gdk.ModifierType.MOD1_MASK)
+        assert app._on_key_press(app.window, event)
+
+    def verify(studio):
+        # The test runner and test service are Python scripts outside the installed
+        # launcher. Only admit this fixture's unique session bus name.
+        peer = studio.get_dbus_connection().get_unique_name()
+        service = subprocess.Popen([sys.executable, "-c", """
+from mdviewer import history_app, history_studio
+import sys
+history_studio.markveil_peer = lambda bus, name: name == sys.argv[1]
+sys.exit(history_app.run_picker(attach=True))
+""", peer])
+        monkeypatch.setattr(live_clipboard, "markveil_peer", lambda bus, sender: True)
+        monkeypatch.setattr(live_clipboard, "launch", lambda args: None)
+        try:
+            studio.action_new_tab()
+            draft = studio.get_active_tab()
+            draft.source_buffer.set_text("Do not lose this edit")
+            studio._workspace_tabs._buttons["boards"].clicked()
+            page = studio._tools["boards"]
+            _wait_for(lambda: page.team.get_mapped() and page.rows, "team or messages missing")
+            assert page.get_toplevel() is studio.window and page.timer
+            page.buffer.set_text("Unsent reply")
+            studio.action_clipboard_history()
+            clips = studio._tools["clipboard"]
+            _wait_for(lambda: not clips.app.locked, "clipboard did not attach")
+            assert not page.timer and not clips.app.preferences.enabled
+            assert send_entry("A synthetic clip", False, explicit=True)
+            _wait_for(lambda: clips.detail.get_mapped(), "live preview missing")
+            assert clips._selected().text == "A synthetic clip"
+            clips._restore_selected()
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            _wait_for(lambda: clipboard.wait_for_text() == "A synthetic clip", "restore failed")
+            _pump_events(0.2)
+            studio.window.resize(540, 650)
+            _wait_for(lambda: studio.window.get_size()[0] == 540 and not clips.detail.get_mapped(),
+                      "clipboard detail did not collapse")
+            _wait_for(lambda: clips.search.get_allocated_width() == clips.history_panes.get_allocated_width(),
+                      "clipboard list did not fill the narrow workspace")
+            studio.window.resize(1150, 650)
+            _wait_for(lambda: clips.detail.get_mapped(), "clipboard detail did not expand")
+            switch(1)
+            assert len(clips.rows) == 0 and not clips.app.history.entries
+            assert studio.get_active_tab() is draft and draft.get_text() == "Do not lose this edit"
+            switch(2)
+            assert page._text() == "Unsent reply" and page.timer
+            studio.window.resize(540, 650)
+            _wait_for(lambda: not page.team.get_mapped(), "team did not collapse")
+            assert studio.window.get_size()[0] <= 540
+            switch(3)
+            _wait_for(lambda: len(clips.rows) > 0, "history did not reconnect")
+            assert not clips.detail.get_mapped()
+            assert clips.app.create_project("Field notes")
+            _wait_for(lambda: studio._workspace == "documents", "project did not open")
+            project = studio.get_active_tab()
+            assert project.clipboard_project and project is not draft
+            switch(3)
+            _wait_for(lambda: clips.app.observing, "project never started")
+            clipboard.set_text("First observation", -1)
+            _wait_for(lambda: "First observation" in project.get_text(), "capture not routed")
+            assert len(clips.rows) == 1  # Project-only clips stay out of history.
+            first = clips.app.active_project
+            assert clips.app.create_project("Second project")
+            _wait_for(lambda: studio._workspace == "documents", "second project did not open")
+            second = studio.get_active_tab()
+            switch(3)
+            _wait_for(lambda: clips.app.observing and clips.app.active_project != first, "route did not switch")
+            clipboard.set_text("Second observation", -1)
+            _wait_for(lambda: "Second observation" in second.get_text(), "second clip not routed")
+            assert "Second observation" not in project.get_text()
+            clips.app.project_action(clips.app.active_project, "close")
+            _wait_for(lambda: len(studio._project_documents) == 1, "project did not detach")
+            assert second in studio.get_all_tabs()
+            clips._project_rows[first].open.clicked()
+            _wait_for(lambda: studio._workspace == "documents", "project did not activate")
+            assert studio.get_windows() == [studio.window]
+            assert studio.get_active_tab() is project
+        finally:
+            service.terminate()
+            service.wait(timeout=5)
+
+    _run_app_scenario(app, verify)
+
+
+def test_boards_restore_reading_position_and_keyboard_focus(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.boards import BoardStore, Sender
+    from mdviewer.cli import LaunchOptions
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    store = BoardStore()
+    board = store.create("Review", "Search")
+    agent = Sender("Writer", "studio")
+    for index in range(18):
+        store.post(board, agent, f"{index} · Test keyboard navigation. " * 3)
+
+    def verify(studio):
+        page = studio._tools["boards"]
+        adj = page.history.get_vadjustment()
+        assert adj.get_upper() - adj.get_page_size() > 300
+        page.editor.grab_focus()
+        adj.set_value(210)
+        studio._show_workspace("documents")
+        newest = store.post(board, agent, "While hidden")
+        studio._show_workspace("boards")
+        _wait_for(lambda: page.latest.get_mapped(), "unread indicator missing")
+        assert adj.get_value() == 210 and page.seen[board] < newest["id"]
+        assert studio.window.get_focus() is page.editor
+        page.panes.right_handle.grab_focus()
+        studio._show_workspace("documents")
+        studio._show_workspace("boards")
+        _pump_events()
+        assert studio.window.get_focus() is page.panes.right_handle
+        assert adj.get_value() == 210
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[], workspace="boards")), verify)

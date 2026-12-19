@@ -563,6 +563,32 @@ dialog.markveil-window headerbar.main-headerbar > button:active,
 window.markveil-window headerbar.main-headerbar > button:active {{
     background-color: alpha({bar_fg}, 0.22);
 }}
+window.markveil-window headerbar.main-headerbar .workspace-tabs {{
+    margin: 6px 6px 6px 0;
+}}
+window.markveil-window headerbar.main-headerbar .tool-actions button:checked {{
+    background-color: alpha({bar_fg}, 0.14);
+}}
+window.markveil-window headerbar.main-headerbar .tool-actions button label,
+window.markveil-window headerbar.main-headerbar .tool-actions button image {{
+    color: {bar_fg};
+}}
+window.markveil-window headerbar.main-headerbar .workspace-tabs button {{
+    padding: 3px 8px;
+    min-height: 26px;
+    font-size: 0.94em;
+    font-weight: 500;
+}}
+window.markveil-window headerbar.main-headerbar .workspace-tabs button:checked {{
+    background-color: alpha({bar_fg}, 0.12);
+}}
+window.markveil-window headerbar.main-headerbar .workspace-tabs button:focus {{
+    border-color: {t.accent};
+}}
+window.markveil-window headerbar.main-headerbar .workspace-tabs button label,
+window.markveil-window headerbar.main-headerbar .workspace-tabs button image {{
+    color: {bar_fg};
+}}
 window.markveil-window headerbar.main-headerbar .mode-selector {{
     background-color: alpha({bar_fg}, 0.09);
     border-radius: 11px;
@@ -574,6 +600,13 @@ window.markveil-window headerbar.main-headerbar .mode-selector button {{
     font-weight: 500;
     min-height: 24px;
     padding: 2px 9px;
+}}
+window.markveil-window headerbar.main-headerbar.compact button,
+window.markveil-window headerbar.main-headerbar.compact .workspace-tabs button,
+window.markveil-window headerbar.main-headerbar.compact .mode-selector button {{
+    min-width: 18px;
+    padding-left: 3px;
+    padding-right: 3px;
 }}
 window.markveil-window headerbar.main-headerbar .mode-selector button:checked,
 dialog.markveil-window headerbar.main-headerbar button.suggested-action,
@@ -1174,6 +1207,69 @@ window.markveil-window separator {{
     font-weight: 600;
     font-size: 0.92em;
 }}
+/* Project conversations and activity panel */
+.boards .board-list, .boards .board-team,
+.boards .board-list viewport, .boards .board-team viewport {{
+    background-color: {t.surface};
+}}
+.boards .board-divider {{
+    background-image: linear-gradient(to right, transparent 4px, {t.border_strong} 4px,
+                                      {t.border_strong} 5px, transparent 5px);
+}}
+.boards .board-divider:hover, .boards .board-divider:focus {{
+    background-image: linear-gradient(to right, transparent 3px, {t.accent} 3px,
+                                      {t.accent} 6px, transparent 6px);
+}}
+.boards .board-heading {{ font-size: 1.15em; font-weight: 700; color: {t.heading}; }}
+.boards .board-section {{ font-weight: 600; color: {t.muted}; font-size: 0.94em; }}
+.boards .board-author {{ font-weight: 700; color: {t.heading}; }}
+.boards .board-intro {{ padding: 16px 20px; border-bottom: 1px solid {t.border}; }}
+.boards .board-message {{ padding: 13px 14px 13px 18px; }}
+.boards .board-meta, .boards button .board-meta {{ font-size: 0.9em; color: {t.muted}; }}
+.boards .board-quote {{
+    border-left: 2px solid {t.accent_border};
+    color: {t.muted};
+    padding-left: 8px;
+    font-size: 0.95em;
+}}
+.boards .board-avatar {{
+    border-radius: 50%;
+    min-height: 32px;
+    min-width: 32px;
+    font-weight: 700;
+    color: {t.important_fg};
+    background-color: {t.important_bg};
+}}
+.boards .board-avatar.human {{ background-color: {t.note_bg}; color: {t.note_fg}; }}
+.boards .board-avatar.bot {{ background-color: {t.warning_bg}; color: {t.warning_fg}; }}
+.boards .member {{ padding: 7px 0 10px; border-bottom: 1px solid {t.border}; }}
+.boards .work-state {{
+    background-color: {t.surface_alt};
+    color: {t.muted};
+    font-size: 0.86em;
+    font-weight: 600;
+    border-radius: 5px;
+    padding: 2px 6px;
+}}
+.boards .work-state.working {{ color: {t.note_fg}; background-color: {t.note_bg}; }}
+.boards .work-state.blocked {{ color: {t.caution_fg}; background-color: {t.caution_bg}; }}
+.boards .work-state.done {{ color: {t.tip_fg}; background-color: {t.tip_bg}; }}
+.boards .board-warning {{ color: {t.caution_fg}; }}
+.boards button.board-quiet {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+    min-height: 22px;
+    min-width: 18px;
+    padding: 3px 5px;
+}}
+.boards button.board-link {{ padding: 5px 9px; }}
+.boards button.board-quiet:hover {{ background-color: {t.surface_alt}; }}
+.boards button.board-quiet:focus {{ border-color: {t.accent}; }}
+.boards button.selected-board {{ background-color: {t.selection_bg}; }}
+.boards button.selected-board label {{ color: {t.selection_text}; font-weight: 600; }}
+.boards .board-input {{ border: 1px solid {t.border_strong}; border-radius: 8px; padding: 2px; }}
+
 window.quick-note textview text {{
     font-size: 1.1em;
 }}
@@ -1186,56 +1282,70 @@ window.quick-note .note-footer .muted-label {{
     font-size: 0.92em;
 }}
 .markveil-window .results-frame treeview.view,
-window.clipboard-picker treeview.view,
-window.clipboard-picker textview.clipboard-preview,
-window.clipboard-picker textview.clipboard-preview text {{
+.clipboard-picker treeview.view,
+.clipboard-picker textview.clipboard-preview,
+.clipboard-picker textview.clipboard-preview text {{
     background-color: {t.bg};
     color: {t.text};
 }}
 .markveil-window .results-frame treeview.view:hover,
-window.clipboard-picker treeview.view:hover {{
+.clipboard-picker treeview.view:hover {{
     background-color: {t.surface_alt};
 }}
 .markveil-window .results-frame treeview.view:selected,
-window.clipboard-picker treeview.view:selected {{
+.clipboard-picker treeview.view:selected {{
     background-color: {t.selection_bg};
     color: {t.selection_text};
 }}
 .markveil-window .results-frame treeview.view:focus,
-window.clipboard-picker treeview.view:focus {{
+.clipboard-picker treeview.view:focus {{
     outline-color: {t.accent};
 }}
-window.clipboard-picker .clipboard-footer {{
+.clipboard-picker .clip-detail {{
+    border-left: 1px solid {t.border};
+    padding-left: 12px;
+}}
+window.markveil-window .clipboard-picker button.flat {{
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: {t.accent};
+}}
+window.markveil-window .clipboard-picker button.flat:hover,
+window.markveil-window .clipboard-picker button.flat:focus {{
+    background-color: {t.surface_alt};
+}}
+.clipboard-picker .clipboard-footer {{
     border-top: 1px solid {t.border};
     padding-top: 7px;
     font-size: 0.92em;
 }}
-window.clipboard-picker .clipboard-copy-hint {{
+.clipboard-picker .clipboard-copy-hint {{
     color: {t.text};
     font-weight: 500;
 }}
-window.clipboard-picker .clipboard-project-row button {{
+.clipboard-picker .clipboard-project-row button {{
     min-width: 26px;
     min-height: 24px;
     padding: 0 2px;
 }}
-window.clipboard-picker .clipboard-project-row .project-recording {{
+.clipboard-picker .clipboard-project-row .project-recording {{
     color: {t.text};
     font-weight: 600;
 }}
-window.clipboard-picker .clipboard-project-row button.recording-stop {{
+.clipboard-picker .clipboard-project-row button.recording-stop {{
     background-image: none;
     background-color: #c22137;
     border-color: #a81c30;
     color: white;
 }}
-window.clipboard-picker .clipboard-project-row button.recording-stop:hover {{
+.clipboard-picker .clipboard-project-row button.recording-stop:hover {{
     background-color: #a81c30;
 }}
-window.clipboard-picker .clipboard-project-row button.recording-stop image {{
+.clipboard-picker .clipboard-project-row button.recording-stop image {{
     color: white;
 }}
-window.clipboard-picker headerbar.main-headerbar .new-clipboard-project:disabled image {{
+.clipboard-picker headerbar.main-headerbar .new-clipboard-project:disabled image {{
     opacity: 0.4;
 }}
 popover.markveil-popover.clipboard-actions checkbutton check {{

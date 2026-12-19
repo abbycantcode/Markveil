@@ -35,9 +35,12 @@ class ProjectDocument:
         open_document: Callable[[str], DocumentTab],
         present_document: Callable[[DocumentTab], None],
         notify_unavailable: Callable[[], None],
+        *, embedded: bool = False, detached=None,
     ) -> None:
         self._connection = connection
         self._token: str | None = token
+        self._path = DOCUMENT_PATH + "/p" + token if embedded else DOCUMENT_PATH
+        self._detached = detached
         self._open_document = open_document
         self._present_document = present_document
         self._notify_unavailable = notify_unavailable
@@ -67,7 +70,7 @@ class ProjectDocument:
         self._owner = owner
         try:
             self._registration = self._connection.register_object(
-                DOCUMENT_PATH, _DOCUMENT_NODE.interfaces[0], self._on_method_call,
+                self._path, _DOCUMENT_NODE.interfaces[0], self._on_method_call,
             )
         except GLib.Error:
             self._detach(notify_service=False)
@@ -148,3 +151,5 @@ class ProjectDocument:
         if self._registration:
             self._connection.unregister_object(self._registration)
             self._registration = 0
+        if self._detached:
+            self._detached(self)

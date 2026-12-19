@@ -2,10 +2,11 @@
 
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 from test_gui_smoke import _pump_events, _run_app_scenario, _wait_for
-from gi.repository import Gdk, GLib
+from gi.repository import Gdk, Gio, GLib
 from media_widgets import check_window
 from mdviewer.app import MarkdownViewerApp
 from mdviewer.cli import LaunchOptions
@@ -108,6 +109,15 @@ Quote the exact line that needs attention. Ask one question per comment so the a
 > Who takes over if the pilot runs past Friday?
 """
 
+CLIPS = (
+    "Search latency by region",
+    "Compare the top ten results for each query.",
+    "## Launch checklist",
+    "Restore the previous index after five minutes.",
+    "Confirm the Friday handoff with Sam.",
+    "Preview group: 25% of readers",
+)
+
 
 def prepare_library():
     library = Path.home() / "Library"
@@ -154,29 +164,98 @@ def snapshot(window, directory, name):
     image.savev(str(directory / f"{name}.png"), "png", [], [])
 
 
-def picker(directory):
+def clipboard_fixture():
     from mdviewer.history_app import HistoryApplication
 
     app = HistoryApplication()
     assert app.register(None)
-    app.activate()
-    for text in [
-        "Search latency by region",
-        "Compare the top ten results for each query.",
-        "## Launch checklist",
-        "Restore the previous index after five minutes.",
-        "Confirm the Friday handoff with Sam.",
-        "Preview group: 25% of readers",
-    ]:
+    for text in CLIPS:
         app.history.add(text, "Text")
     app.set_all_paused(True)
-    app.picker.refresh()
+    return app
+
+
+def picker(directory):
+    app = clipboard_fixture()
+    app.activate()
     assert len(app.picker.rows) == 6 and app.picker.notice.get_text() == "All capture paused."
     snapshot(app.picker, directory, "clipboard-history")
     app.picker.destroy()
     app.hold()
     GLib.idle_add(app.quit)
     app.run(["markveil", "--service"])
+
+
+def clipboard_service(studio_name):
+    from mdviewer import history_studio
+
+    history_studio.markveil_peer = lambda bus, sender: sender == studio_name
+    app = clipboard_fixture()
+    app.hold()
+    app.run(["markveil", "--service"])
+
+
+def live_clipboard(studio, directory):
+    from mdviewer import live_clipboard as client
+    from mdviewer.history import picker_id
+
+    # These fixture programs run on a private bus outside the installed launcher.
+    bus = studio.get_dbus_connection()
+    studio_name = bus.get_unique_name()
+
+    def service_owner():
+        try:
+            return bus.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
+                GLib.Variant("(s)", (picker_id(),)), GLib.VariantType.new("(s)"),
+                Gio.DBusCallFlags.NO_AUTO_START, 500, None,
+            ).unpack()[0]
+        except GLib.Error:
+            return None
+
+    service = subprocess.Popen([sys.executable, "-s", __file__, "clipboard-service", studio_name])
+    try:
+        _wait_for(service_owner, "synthetic clipboard service")
+        expected_owner = service_owner()
+        client.markveil_peer = lambda bus, sender: sender == expected_owner
+        studio._workspace_tabs._buttons["clipboard"].clicked()
+        page = studio._tools["clipboard"]
+        _wait_for(lambda: len(page.rows) == len(CLIPS) and page.detail.get_mapped(), "clipboard clips and preview")
+        assert page.notice.get_text() == "All capture paused."
+        assert page._selected().text == CLIPS[-1]
+        snapshot(studio.window, directory, "live-clipboard")
+    finally:
+        service.terminate()
+        service.wait(timeout=5)
+
+
+def board_fixture():
+    from mdviewer.boards import BoardStore, Sender
+
+    store = BoardStore()
+    store.create("Atlas", "Release notes")
+    store.create("Research", "Index benchmarks")
+    board = store.create("Atlas", "Search rollout")
+    lead = Sender("Sam", "studio", kind="human", team="Release")
+    reviewer = Sender("Reviewer", "qa-1", team="Release")
+    tester = Sender("Tester", "lab-1", team="Quality")
+    pilot = store.post(board, lead, "Compare the pilot results before opening the preview group.")
+    store.post(board, reviewer, "Reviewing the latency report.", state="working", reply_to=pilot["id"])
+    checks = store.post(board, tester, "Replayed the sample queries. The fallback passed.", state="done")
+    store.post(board, lead, "Share the release checklist when the review is ready.", reply_to=checks["id"])
+    return board, checks["id"]
+
+
+def message_boards(studio, directory, fixture):
+    from mdviewer.board_team import Activity
+
+    board, reply_to = fixture
+    studio._workspace_tabs._buttons["boards"].clicked()
+    page = studio._tools["boards"]
+    _wait_for(lambda: page.active == board and len(page.rows) == 4 and page.team.get_mapped(), "board conversation")
+    assert page.rows[-1]["reply_to"] == reply_to
+    assert any(isinstance(child, Activity) and len(child.lanes) == 3 for child in page.panel.get_children())
+    snapshot(studio.window, directory, "message-boards")
 
 
 def review(studio, plan, directory):
@@ -235,6 +314,8 @@ def main(scene, directory):
         raise RuntimeError("Run scripts/release_media.py with assertions enabled")
     # Xvfb puts the pointer in the middle of the window, which can trigger tooltips.
     Gdk.Display.get_default().get_default_seat().get_pointer().warp(Gdk.Screen.get_default(), 1530, 938)
+    if scene == "clipboard-service":
+        return clipboard_service(str(directory))
     if scene == "clipboard-history":
         return picker(directory)
     if scene == "demo":
@@ -242,6 +323,7 @@ def main(scene, directory):
 
         return record(directory)
 
+    board = board_fixture() if scene == "message-boards" else None
     library, skill = prepare_library()
     plan = library / "Release plan.md"
     files = [str(plan)]
@@ -271,6 +353,10 @@ def main(scene, directory):
             assert studio.welcome_view.get_visible()
         else:
             studio.window.resize(1290, 758)
+            if scene == "live-clipboard":
+                return live_clipboard(studio, directory)
+            if scene == "message-boards":
+                return message_boards(studio, directory, board)
             if scene == "review":
                 return review(studio, plan, directory)
             studio._main_paned.set_position(246 if split else 268 if scene == "folio-studio" else 284)

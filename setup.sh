@@ -25,7 +25,7 @@ else
     fi
 fi
 
-echo "[*] Installing pinned rendering dependencies into the venv..."
+echo "[*] Installing pinned Python dependencies into the venv..."
 if command -v uv >/dev/null 2>&1; then
     uv pip install --python "$SCRIPT_DIR/.venv/bin/python" -r "$SCRIPT_DIR/requirements.txt"
 else
@@ -40,6 +40,8 @@ import py_compile
 
 try:
     import gi
+    gi.require_foreign('cairo')
+    import aiohttp
     gi.require_version('Gtk', '3.0')
     gi.require_version('WebKit2', '4.1')
     for _ver in ('300', '3.0', '4'):
@@ -57,9 +59,9 @@ try:
 except Exception as exc:
     sys.stderr.write(
         f'[!] Missing system dependency: {exc}\n'
-        '    Ubuntu/Debian: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments\n'
-        '    Fedora:        sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-pygments python3-markdown python3-pyyaml\n'
-        '    Arch Linux:    sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-pygments python-markdown python-yaml\n'
+        '    Ubuntu/Debian: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments\n'
+        '    Fedora:        sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-cairo python3-pygments python3-markdown python3-pyyaml\n'
+        '    Arch Linux:    sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-cairo python-pygments python-markdown python-yaml\n'
     )
     sys.exit(1)
 
@@ -71,6 +73,8 @@ import mdviewer.cli
 root = '$SCRIPT_DIR'
 py_compile.compile(os.path.join(root, 'md_viewer.py'), doraise=True)
 
+for name in ('index.html', 'board.css', 'board.js'):
+    assert os.path.isfile(os.path.join(root, 'assets', 'boards', name)), f'Missing board asset {name}'
 assets_dir = os.path.join(root, 'assets', 'vendor')
 katex_js = os.path.join(assets_dir, 'katex', 'katex.min.js')
 katex_css = os.path.join(assets_dir, 'katex', 'katex.min.css')

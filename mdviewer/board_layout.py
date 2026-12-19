@@ -1,0 +1,179 @@
+"""Board panels. Keep user preferences separate from temporary layout constraints."""
+
+from __future__ import annotations
+
+from gi.repository import Atk, Gdk, Gtk
+
+from mdviewer.config import AppConfig, BOARD_LIST_MIN, BOARD_TEAM_MIN, BOARD_PANEL_MAX
+
+_CHAT_MIN = 440
+_GUTTER = 9
+_BOTH = _CHAT_MIN + 2 * _GUTTER + BOARD_LIST_MIN + BOARD_TEAM_MIN
+
+
+class _Divider(Gtk.EventBox):
+    """Focusable drag target. A thin visible line has a wider hit area."""
+
+    def __init__(self, name, resize):
+        super().__init__(can_focus=True, width_request=_GUTTER)
+        self.get_style_context().add_class("board-divider")
+        self.get_accessible().set_role(Atk.Role.SEPARATOR)
+        self.get_accessible().set_name(name)
+        hint = "Drag or use the left and right arrow keys to resize."
+        self.get_accessible().set_description(hint)
+        self.set_tooltip_text(f"{name}. {hint}")
+        self._resize = resize
+        self._start = None
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                        | Gdk.EventMask.BUTTON1_MOTION_MASK)
+        self.connect("realize", self._realize)
+        self.connect("button-press-event", self._press)
+        self.connect("motion-notify-event", self._motion)
+        self.connect("button-release-event", self._release)
+        self.connect("key-press-event", self._key)
+
+    def _realize(self, *_):
+        self.get_window().set_cursor(Gdk.Cursor.new_from_name(self.get_display(), "col-resize"))
+
+    def _press(self, _, event):
+        if event.button != 1:
+            return False
+        self.grab_focus()
+        self._start = event.x_root
+        return True
+
+    def _motion(self, _, event):
+        if self._start is None:
+            return False
+        self._resize(round(event.x_root - self._start))
+        self._start = event.x_root
+        return True
+
+    def _release(self, _, event):
+        if event.button != 1:
+            return False
+        self._start = None
+        return True
+
+    def _key(self, _, event):
+        if event.keyval not in (Gdk.KEY_Left, Gdk.KEY_Right):
+            return False
+        step = 1 if event.state & Gdk.ModifierType.SHIFT_MASK else 12
+        self._resize(step if event.keyval == Gdk.KEY_Right else -step)
+        return True
+
+
+class BoardPanes(Gtk.Box):
+    """In compact layouts a side panel can temporarily replace the other or the chat."""
+
+    def __init__(self, sidebar, chat, team, boards_button, team_button, config, save):
+        super().__init__()
+        self.sidebar, self.chat, self.team = sidebar, chat, team
+        self.boards_button, self.team_button = boards_button, team_button
+        self.config = config or AppConfig()
+        self._save = save
+        self._width = 0
+        self._temporary = None
+        self._syncing = False
+        self._left = self._right = 0
+        self.left_handle = _Divider("Board list width", lambda delta: self._resize(True, delta))
+        self.right_handle = _Divider("Team width", lambda delta: self._resize(False, -delta))
+        for widget in (sidebar, self.left_handle, chat, self.right_handle, team):
+            self.pack_start(widget, widget is chat, True, 0)
+        self.boards_button.connect("toggled", self._toggle, "boards")
+        self.team_button.connect("toggled", self._toggle, "team")
+
+    def do_get_preferred_width(self):
+        # The window must be able to shrink before panels fold.
+        return 320, max(320, Gtk.Box.do_get_preferred_width(self)[1])
+
+    def do_size_allocate(self, allocation):
+        if allocation.width != self._width:
+            self._width = allocation.width
+            if self._width >= _BOTH:
+                self._temporary = None
+            self._fit()
+        Gtk.Box.do_size_allocate(self, allocation)
+
+    def _toggle(self, button, which):
+        if self._syncing:
+            return
+        if self._width < _BOTH:
+            self._temporary = which if button.get_active() else "chat"
+        else:
+            if which == "boards":
+                self.config.board_list_visible = button.get_active()
+            else:
+                self.config.board_team_visible = button.get_active()
+            self._save()
+        self._fit()
+
+    def show_chat(self):
+        if not self.chat.get_visible():
+            self._temporary = None
+            self._fit()
+
+    def reset(self):
+        self._temporary = None
+        defaults = AppConfig()
+        self.config.board_list_width = defaults.board_list_width
+        self.config.board_team_width = defaults.board_team_width
+        self.config.board_team_visible = self.config.board_list_visible = True
+        self._save()
+        self._fit()
+
+    def _fit(self):
+        left = self.config.board_list_visible
+        right = self.config.board_team_visible
+        if self._temporary:
+            left, right = self._temporary == "boards", self._temporary == "team"
+        elif self._width < _BOTH:
+            if left:
+                right = False
+            if self._width < _CHAT_MIN + _GUTTER + (BOARD_LIST_MIN if left else BOARD_TEAM_MIN):
+                left = right = False
+
+        budget = self._width - _CHAT_MIN - _GUTTER * (left + right)
+        minimum = left * BOARD_LIST_MIN + right * BOARD_TEAM_MIN
+        chat = not (left or right) or budget >= minimum
+        self._left = self.config.board_list_width if left else 0
+        self._right = self.config.board_team_width if right else 0
+        if chat and (left or right) and self._left + self._right > budget:
+            # Distribute spare space in proportion to preferred widths above each minimum.
+            spare = budget - minimum
+            total = self._left + self._right - minimum
+            if left:
+                self._left = BOARD_LIST_MIN + round(spare * (self._left - BOARD_LIST_MIN) / total)
+            self._right = budget - self._left
+        self._syncing = True
+        for panel, handle, toggle, visible in (
+            (self.sidebar, self.left_handle, self.boards_button, left),
+            (self.team, self.right_handle, self.team_button, right),
+        ):
+            panel.set_visible(visible)
+            panel.set_hexpand(not chat)
+            handle.set_visible(visible and chat)
+            toggle.set_active(visible)
+        self._syncing = False
+        self.chat.set_visible(chat)
+        self._apply_widths()
+
+    def _apply_widths(self):
+        split = self.chat.get_visible()
+        self.sidebar.set_size_request(self._left if split and self._left else -1, -1)
+        self.team.set_size_request(self._right if split and self._right else -1, -1)
+
+    def _resize(self, left, delta):
+        # The opposite divider must stay still, even if the window has been constrained.
+        current, other = (self._left, self._right) if left else (self._right, self._left)
+        limit = self._width - _CHAT_MIN - _GUTTER - (other + _GUTTER if other else 0)
+        low = BOARD_LIST_MIN if left else BOARD_TEAM_MIN
+        width = max(low, min(current + delta, limit, BOARD_PANEL_MAX))
+        if width == current:
+            return
+        if left:
+            self.config.board_list_width = self._left = width
+        else:
+            self.config.board_team_width = self._right = width
+        self._apply_widths()
+        self._save()

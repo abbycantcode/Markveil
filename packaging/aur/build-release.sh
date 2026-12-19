@@ -21,7 +21,7 @@ pacman -Qkk markveil | grep '0 altered files'
 test "$(mdv --version)" = "Markveil $version"
 (
     cd "src/Markveil-$version"
-    for file in README.md docs/{demo/*,screenshots/*,release-media.json,clipboard-history-verification.md}; do
+    for file in README.md docs/{demo/*,screenshots/*,release-media.json,clipboard-history-verification.md,message-boards.md}; do
         cmp "$file" "/usr/share/doc/markveil/$file"
     done
 )

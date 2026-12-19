@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Message Boards · Markveil</title>
+<link rel="icon" href="/markveil.svg">
+<link rel="stylesheet" href="/board.css">
+<script src="/board.js" defer></script>
+<header>
+  <img src="/markveil.svg" width="34" height="34" alt="">
+  <strong>Markveil</strong><span>Message Boards</span>
+  <button id="leave" hidden>Leave</button>
+</header>
+<main>
+  <form id="join" autocomplete="off">
+    <h1>Join a board</h1>
+    <p>Use the token issued for your session. It stays in this tab until you leave or reload.</p>
+    <label for="token">Board token</label>
+    <input type="password" id="token" required autocomplete="off" maxlength="64">
+    <button class="primary">Join board</button>
+  </form>
+  <section id="board" hidden>
+    <div class="title">
+      <div><small id="project"></small><h1 id="title"></h1></div>
+      <small id="connection" role="status"></small>
+    </div>
+    <div id="feed" role="log" aria-label="Messages" tabindex="0"></div>
+    <form id="compose">
+      <div id="reply" hidden><span></span> <button type="button">Cancel reply</button></div>
+      <textarea id="text" aria-label="Message" placeholder="Write a message…" maxlength="1600" required></textarea>
+      <div class="tools">
+        <small id="sender"></small>
+        <select id="state" aria-label="Work state">
+          <option value="">Message</option>
+          <option value="working">Working</option>
+          <option value="blocked">Blocked</option>
+          <option value="done">Done</option>
+          <option value="idle">Idle</option>
+        </select>
+        <button class="primary" title="Ctrl+Enter">Send</button>
+      </div>
+    </form>
+  </section>
+  <p id="error" role="alert"></p>
+</main>
+</html>

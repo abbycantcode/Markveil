@@ -1,6 +1,6 @@
 # Maintainer: Abhinav Jha <98319206+abbycantcode@users.noreply.github.com>
 pkgname=markveil
-pkgver=2.4.1
+pkgver=2.5.0
 pkgrel=1
 pkgdesc="Native GTK3 + WebKit2 Markdown studio for Linux and local coding-agent workflows"
 arch=('any')
@@ -12,9 +12,11 @@ depends=(
   'webkit2gtk-4.1'
   'gtksourceview3'
   'python-gobject'
+  'python-cairo'
   'python-pygments'
   'python-markdown'
   'python-yaml'
+  'python-aiohttp'
 )
 optdepends=(
   'wl-clipboard: Wayland clipboard fallback support'
@@ -68,7 +70,7 @@ EOF
   # License & docs
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
   install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
-  for doc_file in docs/clipboard-history-verification.md docs/release-media.json docs/screenshots/*.png docs/demo/*.gif docs/demo/*.mp4; do
+  for doc_file in docs/message-boards.md docs/clipboard-history-verification.md docs/release-media.json docs/screenshots/*.png docs/demo/*.gif docs/demo/*.mp4; do
     install -Dm644 "${doc_file}" "${pkgdir}/usr/share/doc/${pkgname}/${doc_file}"
   done
   install -Dm644 SECURITY.md "${pkgdir}/usr/share/doc/${pkgname}/SECURITY.md"

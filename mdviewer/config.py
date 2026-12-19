@@ -14,6 +14,9 @@ from mdviewer.themes import THEME_ORDER
 
 VALID_THEMES = ("auto", *THEME_ORDER)
 MAX_RECENT_FILES = 15
+BOARD_LIST_MIN = 160
+BOARD_TEAM_MIN = 230
+BOARD_PANEL_MAX = 800
 
 
 @dataclass
@@ -35,6 +38,10 @@ class AppConfig:
     preferred_agent: str = "auto"
     status_bar_visible: bool = True
     vim_editing: bool = False
+    board_list_visible: bool = True
+    board_team_visible: bool = True
+    board_list_width: int = 210
+    board_team_width: int = 305
 
 
 def get_config_dir() -> Path:
@@ -125,6 +132,12 @@ def _config_from_dict(raw: dict[str, Any]) -> AppConfig:
         preferred_agent=preferred_agent,
         status_bar_visible=_coerce_bool(raw.get("status_bar_visible"), defaults.status_bar_visible),
         vim_editing=_coerce_bool(raw.get("vim_editing"), defaults.vim_editing),
+        board_list_visible=_coerce_bool(raw.get("board_list_visible"), defaults.board_list_visible),
+        board_team_visible=_coerce_bool(raw.get("board_team_visible"), defaults.board_team_visible),
+        board_list_width=_coerce_int(raw.get("board_list_width"), defaults.board_list_width,
+                                     BOARD_LIST_MIN, BOARD_PANEL_MAX),
+        board_team_width=_coerce_int(raw.get("board_team_width"), defaults.board_team_width,
+                                     BOARD_TEAM_MIN, BOARD_PANEL_MAX),
     )
 
 

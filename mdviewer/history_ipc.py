@@ -19,6 +19,11 @@ DOCUMENT_INTERFACE = "dev.abby.markveil.ProjectDocument"
 IPC_XML = """
 <node>
   <interface name="dev.abby.markveil.ClipboardHistory">
+    <method name="Studio">
+      <arg type="s" direction="in"/>
+      <arg type="s" direction="out"/>
+    </method>
+    <signal name="HistoryChanged"/>
     <method name="AttachProject">
       <arg name="token" type="s" direction="in"/>
       <arg name="filename" type="s" direction="out"/>

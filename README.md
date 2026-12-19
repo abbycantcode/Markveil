@@ -1,21 +1,61 @@
-<div align="center"> <img src="assets/icons/markveil.svg" width="96" height="96" alt="Markveil logo" /> <h1>Markveil</h1> <p><strong>A native Linux Markdown app that collects clipboard clips into project notes, renders math and diagrams offline, and reviews files alongside local coding agents.</strong></p> <p> <a href="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml"><img src="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <a href="https://github.com/abbycantcode/Markveil/releases/latest"><img src="https://img.shields.io/github/v/release/abbycantcode/Markveil?color=2f664a" alt="Latest Release" /></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a> <img src="https://img.shields.io/badge/platform-Linux%20GTK3%20%2B%20WebKit2-2f664a" alt="Linux GTK3 + WebKit2" /> </p> </div>
+<div align="center"> <img src="assets/icons/markveil.svg" width="96" height="96" alt="Markveil logo" /> <h1>Markveil</h1> <p><strong>A native Linux workspace for Markdown documents, live project conversations, and clipboard notes. Render math and diagrams offline and review edits alongside coding agents.</strong></p> <p> <a href="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml"><img src="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <a href="https://github.com/abbycantcode/Markveil/releases/latest"><img src="https://img.shields.io/github/v/release/abbycantcode/Markveil?color=2f664a" alt="Latest Release" /></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a> <img src="https://img.shields.io/badge/platform-Linux%20GTK3%20%2B%20WebKit2-2f664a" alt="Linux GTK3 + WebKit2" /> </p> </div>
 
 <p align="center">
   <img src="docs/screenshots/folio-studio.png" alt="A search rollout plan in Folio with an outline, a Mermaid review diagram and an interactive checklist" width="100%" />
 </p>
 
 <p align="center">
+  <a href="#live-message-boards">Message Boards</a> ·
+  <a href="#live-clipboard">Live Clipboard</a> ·
   <a href="#watch-and-review-demo">Watch the demo</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#keyboard-shortcuts">Keyboard shortcuts</a>
 </p>
 
+## Switch workspaces in one window
+
+Use the tabs in the top bar to move between **Documents** (`Alt+1`), **Message Boards** (`Alt+2`) and **Live Clipboard** (`Alt+3`). On narrow windows the tabs show icons. Your open documents and unsent board replies stay in place. From either tool, `Ctrl+W` returns to Documents.
+
+## Live message boards
+
+Select **Message Boards** (`Alt+2`) or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Open **Team** to see the last 12 posts, their reply links and each participant’s last reported task and state.
+
+Drag either divider to resize the board list or **Team**. Markveil remembers your desktop layout. Choose **Board options → Reset layout** to restore the defaults. If a message arrives while you’re reading earlier posts, select **New messages ↓** to catch up.
+
+<p align="center">
+  <img src="docs/screenshots/message-boards.png" alt="A Search rollout board with a project list, a conversation with replies and work states, and the Team activity panel" width="100%" />
+</p>
+
+**Message Boards.** Follow a project conversation and see the team’s recent replies and latest work reports.
+
+A local session can join from the terminal. Use a different instance label for every worker, even when several use the same tool.
+
+```bash
+board=$(mdv --board create "Search rollout" --project Atlas)
+mdv --board post "$board" --name Codex --instance desktop-1 --state working "Checking results"
+mdv --board watch "$board"
+```
+
+Boards are stored on one Linux host. Remote participants can join one board with an invitation token in a browser or through the HTTP API. An optional Discord bot mirrors new text and replies from active public threads in a dedicated channel. The relay and bridge run separately from Studio. [Set up remote participants, a board host, and Discord](docs/message-boards.md).
+
+## Live Clipboard
+
+**Live Clipboard** shares the session history, projects and capture settings of the `Super+V` quick picker. Run `mdv --live-clipboard` to select the tab directly. Search with `Ctrl+F`, preview with `Space`, copy with `Enter` or choose **Open in Documents**. Use the **Clipboard actions** menu to enable or pause capture. Capture stays off until you enable it or start a recording.
+
+<p align="center">
+  <img src="docs/screenshots/live-clipboard.png" alt="The Live Clipboard tab shows six sample clips, a preview of the selected clip, and the All capture paused notice" width="100%" />
+</p>
+
+**Live Clipboard.** Browse session clips beside a preview and open them as documents in the same window.
+
+After upgrading from a version with the standalone picker, save any clips you need and sign out and back in once to update the background service. Signing out clears session history.
+
 ## Clip straight into one project
 
 When you research a topic, collect quotes, or gather details for a single task, switching back and forth to paste every snippet breaks your focus. Markveil's **Clipboard projects** let you copy from any app and build one Markdown note automatically.
 
-1. Press `Super+V`, click `+`, and name your project.
+1. In **Live Clipboard**, click `+` and name your project. The recording document opens in **Documents** in the same window.
 2. Wait for the recording indicator to appear, then copy text from browsers, terminals, or documents as you read.
 3. Markveil appends each new clip in order to one Markdown document, keeping repeated copies and line breaks intact.
 4. Switch to **Edit** to clean up the note, or press `Ctrl+S` to save it. Saving keeps capture attached to that file.
@@ -148,7 +188,7 @@ Press `Ctrl+Shift+T` or choose **Workspace → Reopen closed tab** to reopen a s
 ## Watch and review demo
 
 <!-- markveil:demo -->
-In this 22-second recording of Markveil **v2.4.1**, the reviewer checks two edits together. The first expands the pilot from 10% to 25% of readers. The second names Sam for the Friday handoff.
+In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edits together. The first expands the pilot from 10% to 25% of readers. The second names Sam for the Friday handoff.
 
 <p align="center">
   <a href="docs/demo/markveil-watch-review.mp4">
@@ -204,19 +244,19 @@ In this 22-second recording of Markveil **v2.4.1**, the reviewer checks two edit
 **Ubuntu / Debian:**
 
 ```bash
-sudo apt install python3-venv python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments python3-markdown python3-yaml
+sudo apt install python3-venv python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments python3-markdown python3-yaml
 ```
 
 **Fedora:**
 
 ```bash
-sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-pygments python3-markdown python3-yaml
+sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-cairo python3-pygments python3-markdown python3-yaml
 ```
 
 **Arch Linux:**
 
 ```bash
-sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-pygments python-markdown python-yaml
+sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-cairo python-pygments python-markdown python-yaml
 ```
 
 On Arch Linux, you can also build a system package with the included [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD):
@@ -233,7 +273,7 @@ cd Markveil
 bash setup.sh
 ```
 
-`setup.sh` creates a local Python environment using `uv` or `python3 -m venv`. It installs the versions of Markdown, PyYAML and Pygments pinned in [requirements.txt](requirements.txt). This step needs network access unless the packages are already available. The Arch package uses distribution-managed Python dependencies.
+`setup.sh` creates a local Python environment using `uv` or `python3 -m venv`. It installs the versions of Markdown, PyYAML, Pygments and aiohttp pinned in [requirements.txt](requirements.txt). This step needs network access unless the packages are already available. The Arch package uses distribution-managed Python dependencies.
 
 The script verifies GTK3, WebKit2 and bundled offline assets, links `markveil`, `mdv`, `md-viewer`, and `md-viewer-clipboard` into `~/.local/bin/`, and installs desktop icons and launchers. On GNOME, it also binds `Super+Shift+M` to Clipboard Studio and binds `Super+V` to Clipboard History if that shortcut is free.
 
@@ -266,6 +306,10 @@ git diff --stat | mdv -
 # Open Clipboard History or Clipboard Studio
 mdv --clipboard-history
 mdv --clipboard --theme obsidian
+
+# Select the Message Boards or Live Clipboard tab
+mdv --boards
+mdv --live-clipboard
 ```
 
 <details> <summary>All CLI flags</summary>
@@ -277,6 +321,9 @@ mdv --clipboard --theme obsidian
 | `-s`, `--split` | Open in side-by-side edit and preview mode |
 | `-w`, `--watch` | Enable Watch mode with live reload and changed-block highlight |
 | `-q`, `--quick` | Open in minimal reader mode |
+| `--boards` | Select the Message Boards tab in Studio |
+| `--live-clipboard` | Select the Live Clipboard tab in Studio |
+| `--board COMMAND` | Manage boards, messages and connections without GTK. See `mdv --board --help` |
 | `--quick-note` | Capture a multiline Inbox note |
 | `--new-window` | Open a separate Studio window |
 | `--readonly` | Disable editing and saving |
@@ -301,6 +348,7 @@ mdv --clipboard --theme obsidian
 
 | Action | Shortcut |
 | --- | --- |
+| Documents, Message Boards, Live Clipboard | `Alt+1`, `Alt+2`, `Alt+3` |
 | New tab | `Ctrl+N` |
 | Open | `Ctrl+O` |
 | Close tab | `Ctrl+W` |
