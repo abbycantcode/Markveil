@@ -20,7 +20,7 @@ def _pump(until=lambda: True):
     assert until()
 
 
-@pytest.mark.parametrize("theme", ["folio", "obsidian"])
+@pytest.mark.parametrize("theme", ["folio", "tokyo-night"])
 def test_interactive_boards(theme, tmp_path):
     if not Gtk.init_check()[0]:
         pytest.skip("GTK display required")
@@ -448,3 +448,46 @@ def test_discord_delivery_keeps_message_focus_and_selection(workspace):
     assert page.feed.get_children()[:-1] == original
     assert page.get_toplevel().get_focus() is body
     assert body.get_selection_bounds() == (True, 0, 6)
+
+
+def test_activity_selection_survives_posts_and_jumps_from_compact_panel(workspace):
+    page = workspace
+    board = page.active
+    first = page.rows[-5]
+    reply = page.store.post(board, Sender("Reviewer", "synthetic", team="Quality"),
+                            "Verified the synthetic sample.", state="done", reply_to=first["id"])
+    page._tick()
+    graph = page.panel.graph
+    assert any(row["reply_to"] == first["id"] for row in graph.posts)
+    assert graph.selection == reply["id"]
+    _arrow(graph.area, Gdk.KEY_End)
+    assert graph.selection == reply["id"]
+    assert page.panel.post_reply.get_visible()
+    assert page.panel.post_text.get_text() == reply["text"]
+
+    page.store.post(board, Sender("Writer", "synthetic"), "The next update")
+    page._tick()
+    assert graph.selection == reply["id"]
+    assert page.panel.counts["done"].get_text() == "1"
+
+    window = page.get_toplevel()
+    window.resize(400, 650)
+    _pump(lambda: page.chat.get_allocated_width() == 400 and not page.team.get_mapped())
+    page.team_button.clicked()
+    _pump(lambda: page.team.get_mapped() and not page.chat.get_mapped())
+    _arrow(page.panes, Gdk.KEY_Escape)
+    _pump(lambda: page.chat.get_mapped() and not page.team.get_mapped())
+    assert window.get_focus() is page.team_button
+    page.team_button.clicked()
+    _pump(lambda: page.team.get_mapped() and not page.chat.get_mapped())
+    graph.area.grab_focus()
+    _arrow(graph.area, Gdk.KEY_Return)
+    _pump(lambda: page._highlighted is not None and page.chat.get_mapped())
+    assert page.rows[page.feed.get_children().index(page._highlighted)]["id"] == reply["id"]
+    assert not page.team.get_mapped()
+    assert page._highlighted.get_style_context().has_class("board-highlighted")
+
+    quote = page._highlighted.get_children()[1].get_children()[1]
+    quote.clicked()
+    _pump(lambda: page._jump_target is None)
+    assert page.rows[page.feed.get_children().index(page._highlighted)]["id"] == first["id"]

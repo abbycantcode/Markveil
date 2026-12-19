@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from gi.repository import Atk, Gdk, Gtk
+from gi.repository import Atk, Gdk, GLib, Gtk
 
 from mdviewer.config import AppConfig, BOARD_LIST_MIN, BOARD_TEAM_MIN, BOARD_PANEL_MAX
 
@@ -76,12 +76,20 @@ class BoardPanes(Gtk.Box):
         self._temporary = None
         self._syncing = False
         self._left = self._right = 0
+        self._back_buttons = ()
         self.left_handle = _Divider("Board list width", lambda delta: self._resize(True, delta))
         self.right_handle = _Divider("Team width", lambda delta: self._resize(False, -delta))
         for widget in (sidebar, self.left_handle, chat, self.right_handle, team):
             self.pack_start(widget, widget is chat, True, 0)
         self.boards_button.connect("toggled", self._toggle, "boards")
         self.team_button.connect("toggled", self._toggle, "team")
+        self.connect("key-press-event", self._key)
+
+    def set_back_buttons(self, boards, team):
+        self._back_buttons = (boards, team)
+        for back, toggle in zip(self._back_buttons, (self.boards_button, self.team_button)):
+            back.set_no_show_all(True)
+            back.connect("clicked", lambda _button, target=toggle: self._return(target))
 
     def do_get_preferred_width(self):
         # The window must be able to shrink before panels fold.
@@ -107,6 +115,26 @@ class BoardPanes(Gtk.Box):
                 self.config.board_team_visible = button.get_active()
             self._save()
         self._fit()
+        if not self.chat.get_visible() and button.get_active():
+            panel = self.sidebar if which == "boards" else self.team
+            GLib.idle_add(self._focus_in_panel, panel)
+
+    def _focus_in_panel(self, panel):
+        if panel.get_mapped() and not self.chat.get_visible():
+            panel.child_focus(Gtk.DirectionType.TAB_FORWARD)
+        return False
+
+    def _return(self, toggle):
+        self._temporary = "chat"
+        self._fit()
+        toggle.grab_focus()
+
+    def _key(self, _widget, event):
+        if event.keyval != Gdk.KEY_Escape or self.chat.get_visible():
+            return False
+        toggle = self.boards_button if self.sidebar.get_visible() else self.team_button
+        self._return(toggle)
+        return True
 
     def show_chat(self):
         if not self.chat.get_visible():
@@ -156,6 +184,8 @@ class BoardPanes(Gtk.Box):
             toggle.set_active(visible)
         self._syncing = False
         self.chat.set_visible(chat)
+        for back in self._back_buttons:
+            back.set_visible(not chat)
         self._apply_widths()
 
     def _apply_widths(self):

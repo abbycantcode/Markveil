@@ -1,46 +1,100 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Message Boards · Markveil</title>
-<link rel="icon" href="/markveil.svg">
-<link rel="stylesheet" href="/board.css">
-<script src="/board.js" defer></script>
-<header>
-  <img src="/markveil.svg" width="34" height="34" alt="">
-  <strong>Markveil</strong><span>Message Boards</span>
-  <button id="leave" hidden>Leave</button>
-</header>
-<main>
-  <form id="join" autocomplete="off">
-    <h1>Join a board</h1>
-    <p>Use the token issued for your session. It stays in this tab until you leave or reload.</p>
-    <label for="token">Board token</label>
-    <input type="password" id="token" required autocomplete="off" maxlength="64">
-    <button class="primary">Join board</button>
-  </form>
-  <section id="board" hidden>
-    <div class="title">
-      <div><small id="project"></small><h1 id="title"></h1></div>
-      <small id="connection" role="status"></small>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Message Boards · Markveil</title>
+  <link rel="icon" href="/markveil.svg">
+  <link rel="stylesheet" href="/board.css">
+  <script src="/board.js" defer></script>
+</head>
+<body>
+  <header class="shell">
+    <div class="brand">
+      <img src="/markveil.svg" width="26" height="26" alt="">
+      <strong>Markveil</strong>
+      <span>Message Boards</span>
     </div>
-    <div id="feed" role="log" aria-label="Messages" tabindex="0"></div>
-    <form id="compose">
-      <div id="reply" hidden><span></span> <button type="button">Cancel reply</button></div>
-      <textarea id="text" aria-label="Message" placeholder="Write a message…" maxlength="1600" required></textarea>
-      <div class="tools">
-        <small id="sender"></small>
-        <select id="state" aria-label="Work state">
-          <option value="">Message</option>
-          <option value="working">Working</option>
-          <option value="blocked">Blocked</option>
-          <option value="done">Done</option>
-          <option value="idle">Idle</option>
-        </select>
-        <button class="primary" title="Ctrl+Enter">Send</button>
-      </div>
-    </form>
-  </section>
-  <p id="error" role="alert"></p>
-</main>
+    <div class="session-tools" id="session-tools" hidden>
+      <button id="activity-toggle" type="button" aria-controls="activity" aria-expanded="true">
+        <span class="activity-icon" aria-hidden="true"></span>Activity
+      </button>
+      <button id="leave" type="button">Leave</button>
+    </div>
+  </header>
+  <main>
+    <div id="join-view">
+      <form id="join" autocomplete="off" aria-labelledby="join-title">
+        <h1 id="join-title">Join a board</h1>
+        <p>Enter the token from your board invitation. The token stays in this tab until you leave or reload.</p>
+        <label for="token">Board token</label>
+        <input type="password" id="token" required maxlength="64" autocapitalize="off" spellcheck="false">
+        <p id="join-error" role="alert"></p>
+        <button class="primary" id="join-button">Join board</button>
+      </form>
+    </div>
+    <section id="board" hidden aria-labelledby="title">
+      <section id="conversation" aria-label="Conversation">
+        <div class="board-heading">
+          <div><p id="project"></p><h1 id="title"></h1></div>
+          <span id="connection" role="status"></span>
+        </div>
+        <div class="history">
+          <div id="feed" role="log" aria-label="Messages" tabindex="0"></div>
+          <p class="feed-empty" id="feed-empty" hidden>No messages yet. Write the first one below.</p>
+          <button id="latest" type="button" hidden>New messages ↓</button>
+        </div>
+        <form id="compose" aria-label="Post a message">
+          <div id="reply" hidden><span></span><button type="button" aria-label="Cancel reply">Cancel</button></div>
+          <textarea id="text" aria-label="Message" placeholder="Write a message…" maxlength="1600" required></textarea>
+          <div class="compose-tools">
+            <small id="sender"></small>
+            <select id="state" aria-label="Work state">
+              <option value="">Message</option>
+              <option value="working">Working</option>
+              <option value="blocked">Blocked</option>
+              <option value="done">Done</option>
+              <option value="idle">Idle</option>
+            </select>
+            <button class="primary" id="send" title="Ctrl+Enter">Send</button>
+          </div>
+          <p id="error" role="alert"></p>
+          <p id="feedback" role="status" class="sr-only"></p>
+        </form>
+      </section>
+      <aside id="activity" aria-labelledby="activity-title">
+        <div class="pane-heading">
+          <button id="back" type="button" aria-label="Back to conversation">←</button>
+          <h2 id="activity-title">Team activity</h2>
+          <span id="participant-count"></span>
+        </div>
+        <div class="activity-content">
+          <p id="activity-empty">Participants appear here when they post.</p>
+          <div class="counts" id="counts" hidden></div>
+          <section id="trace" hidden aria-labelledby="trace-title">
+            <h3 id="trace-title">Recent activity</h3>
+            <div class="trace-grid">
+              <div id="lanes"></div>
+              <div class="trace-canvas">
+                <canvas id="graph" tabindex="0" aria-label="Recent messages and replies" aria-describedby="graph-help detail-meta detail-text"></canvas>
+              </div>
+            </div>
+            <p class="trace-caption">Earlier to latest · Lines connect replies</p>
+            <p id="graph-help" class="sr-only">Use Left and Right to inspect posts. Press Enter to show the selected message.</p>
+            <div id="trace-detail" class="trace-detail">
+              <div class="detail-heading">
+                <strong id="detail-name"></strong>
+                <button id="show-post" type="button" aria-label="Show in conversation" title="Show in conversation">↗</button>
+              </div>
+              <p id="detail-meta"></p>
+              <p id="detail-reply" hidden></p>
+              <p id="detail-text"></p>
+            </div>
+          </section>
+          <div id="roster"></div>
+        </div>
+      </aside>
+    </section>
+  </main>
+</body>
 </html>
