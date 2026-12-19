@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import html
 import json
@@ -1822,7 +1822,7 @@ def _get_markdown_converter(
     hard_breaks: bool,
     literal_domain_wildcards: bool = False,
 ) -> tuple[markdown.Markdown, TaskListExtension]:
-    cache: dict[tuple[str, bool, bool], tuple[markdown.Markdown, TaskListExtension]] | None = getattr(
+    cache: dict[tuple[type[Style], bool, bool], tuple[markdown.Markdown, TaskListExtension]] | None = getattr(
         _MD_THREAD_LOCAL, "converters", None
     )
     if cache is None:
@@ -1966,6 +1966,81 @@ def render_paragraph_slice(text: str, *, theme: str, hard_breaks: bool) -> str |
     return None if blocked or _vendor_assets(markup) else markup
 
 
+@lru_cache(maxsize=8)
+def preview_stylesheet(theme: str) -> str:
+    """Only built-in styles change when switching palettes in an open page."""
+    return get_document_css(theme) + "\n" + _get_pygments_css(get_pygments_style(theme))
+
+
+def _page_shell(
+    resolved_theme: str, nonce: str, assets: tuple[Path, ...], *,
+    allow_remote_images: bool, custom_css: str, vim_enabled: bool,
+    initial_scroll_ratio: float, initial_section: str | None = None,
+    follow_changed: bool = False, dark: bool | None = None,
+) -> tuple[str, str]:
+    resolved_dark = is_dark_theme(resolved_theme) if dark is None else dark
+    bg_hex = get_bg_hex(resolved_theme)
+    client_js = get_client_js(
+        theme_id=resolved_theme,
+        custom_layout=bool(custom_css),
+        vim_enabled=vim_enabled,
+        initial_scroll_ratio=initial_scroll_ratio,
+        initial_section=initial_section,
+        follow_changed=follow_changed,
+    )
+
+    safe_custom_css = (
+        _CLOSING_STYLE_RE.sub(r"<\/style", custom_css) if custom_css else ""
+    )
+    custom_style = f"<style>\n{safe_custom_css}\n</style>\n" if safe_custom_css else ""
+    safe_client_js = _CLOSING_SCRIPT_RE.sub(r"<\/script", client_js)
+
+    csp = _build_csp(nonce, allow_remote_images=allow_remote_images)
+    assets_html = _build_vendor_asset_tags(nonce, assets)
+    theme_class = "dark" if resolved_dark else ""
+    scheme = "dark" if resolved_dark else "light"
+    safe_theme_attr = html.escape(resolved_theme, quote=True)
+
+    page_start = (
+        "<!DOCTYPE html>\n"
+        f'<html data-theme="{safe_theme_attr}" style="background-color: {bg_hex}; color-scheme: {scheme};">'
+        "<head>"
+        '<meta charset="utf-8">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{csp}">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+        f"{assets_html}\n"
+        f'<style id="markveil-theme">\n{preview_stylesheet(resolved_theme)}\n</style>\n'
+        f"{custom_style}"
+        "</head>"
+        f'<body class="{theme_class}">\n'
+        '<div class="markdown-container">\n'
+    )
+    page_end = (
+        "\n</div>\n"
+        f'<script nonce="{nonce}">\n{safe_client_js}\n</script>\n'
+        "</body></html>"
+    )
+    return page_start, page_end
+
+
+def restyle_preview(
+    result: RenderResult, theme: str, *, allow_remote_images: bool,
+    custom_css: str, vim_enabled: bool, initial_scroll_ratio: float,
+) -> RenderResult:
+    """Keep the standalone HTML in sync with an in-place WebKit palette change.
+
+    The sanitized body and the revision token still describe the same page.
+    Later edits reuse this header and footer when replacing a single paragraph.
+    """
+    start, end = _page_shell(
+        resolve_theme_id(theme), result.nonce, result.vendor_assets,
+        allow_remote_images=allow_remote_images, custom_css=custom_css,
+        vim_enabled=vim_enabled, initial_scroll_ratio=initial_scroll_ratio,
+    )
+    body = result.body_markup
+    return replace(result, html=start + body + end, body_start=len(start), body_end=len(start) + len(body))
+
+
 def render_document(
     text: str,
     file_path: str | None = None,
@@ -1987,20 +2062,7 @@ def render_document(
 ) -> RenderResult:
     """Render Markdown or technical file content into a CSP-hardened HTML5 document."""
     resolved_theme = resolve_theme_id(theme, system_dark=bool(dark))
-    resolved_dark = is_dark_theme(resolved_theme) if dark is None else dark
     pygments_style = get_pygments_style(resolved_theme)
-    bg_hex = get_bg_hex(resolved_theme)
-    doc_css = get_document_css(resolved_theme)
-    client_js = get_client_js(
-        theme_id=resolved_theme,
-        custom_layout=bool(custom_css),
-        vim_enabled=vim_enabled,
-        initial_scroll_ratio=initial_scroll_ratio,
-        initial_section=initial_section,
-        follow_changed=follow_changed,
-    )
-    pygments_css = _get_pygments_css(pygments_style)
-
     kind = file_kind or detect_file_kind(file_path)
     nonce = secrets.token_urlsafe(16)
     headings: list[HeadingItem] = []
@@ -2073,37 +2135,12 @@ def render_document(
         if strip_html:
             body_markup = f"{strip_html}{body_markup}"
 
-    safe_custom_css = (
-        _CLOSING_STYLE_RE.sub(r"<\/style", custom_css) if custom_css else ""
-    )
-    safe_client_js = _CLOSING_SCRIPT_RE.sub(r"<\/script", client_js)
-
-    csp = _build_csp(nonce, allow_remote_images=allow_remote_images)
     assets = _vendor_assets(body_markup)
-    assets_html = _build_vendor_asset_tags(nonce, assets)
-    theme_class = "dark" if resolved_dark else ""
-    scheme = "dark" if resolved_dark else "light"
-    safe_theme_attr = html.escape(resolved_theme, quote=True)
-
-    page_start = (
-        "<!DOCTYPE html>\n"
-        f'<html data-theme="{safe_theme_attr}" style="background-color: {bg_hex}; color-scheme: {scheme};">'
-        "<head>"
-        '<meta charset="utf-8">\n'
-        f'<meta http-equiv="Content-Security-Policy" content="{csp}">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
-        f"{assets_html}\n"
-        f"<style>\n{doc_css}\n{pygments_css}\n{safe_custom_css}\n</style>\n"
-        "</head>"
-        f'<body class="{theme_class}">\n'
-        '<div class="markdown-container">\n'
+    page_start, page_end = _page_shell(
+        resolved_theme, nonce, assets, allow_remote_images=allow_remote_images,
+        custom_css=custom_css, vim_enabled=vim_enabled, initial_scroll_ratio=initial_scroll_ratio,
+        initial_section=initial_section, follow_changed=follow_changed, dark=dark,
     )
-    page_end = (
-        "\n</div>\n"
-        f'<script nonce="{nonce}">\n{safe_client_js}\n</script>\n'
-        "</body></html>"
-    )
-
     return RenderResult(
         html=page_start + body_markup + page_end,
         headings=headings,

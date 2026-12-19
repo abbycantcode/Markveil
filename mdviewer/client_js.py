@@ -985,6 +985,18 @@ def get_client_js(
     }}
 
     window.__mdv = {{
+        setTheme: function(token, id, dark, background, css) {{
+            const sheet = document.head.querySelector("style#markveil-theme");
+            if (!sheet || token !== previewToken) return false;
+            // Leave the reader's selection, expanded sections and scroll anchors in place.
+            const root = document.documentElement;
+            root.style.backgroundColor = background;
+            root.style.colorScheme = dark ? "dark" : "light";
+            root.dataset.theme = id;
+            document.body.classList.toggle("dark", dark);
+            sheet.textContent = css;
+            return true;
+        }},
         replaceBody: function(previous, next, markup, ratio) {{
             if (previous !== previewToken) return false;
             var root = document.querySelector(".markdown-container");

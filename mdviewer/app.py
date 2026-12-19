@@ -2650,7 +2650,6 @@ class MarkdownViewerApp(Gtk.Application):
             self._sync_chrome_visibility()
 
             for tab in self.get_all_tabs():
-                tab.apply_theme(self.resolved_theme, rerender=False)
                 prefs_changed = tab.apply_preferences(
                     vim_enabled=self.config.vim_navigation,
                     vim_editing=self.config.vim_editing,
@@ -2658,7 +2657,8 @@ class MarkdownViewerApp(Gtk.Application):
                     custom_css=self.custom_css,
                     rerender=False,
                 )
-                if theme_changed or prefs_changed:
+                tab.apply_theme(self.resolved_theme, rerender=theme_changed and not prefs_changed)
+                if prefs_changed:
                     tab.rerender_active_view()
 
             self._schedule_config_save()

@@ -337,6 +337,86 @@ def test_mode_switch_reuses_only_a_current_preview(tmp_path, monkeypatch):
     _run_app_scenario(app, verify)
 
 
+def test_changing_palette_preserves_reading_state_and_diff_snapshot(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.diff_engine import diff_texts
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    path = tmp_path / "guide.md"
+    path.write_text("---\nowner: Mira\n---\n# Pilot\n\nRead this first.\n\n"
+                    "![blocked](https://example.org/img)\n\n" + "Next paragraph.\n\n" * 90)
+
+    def verify(a):
+        tab = a.get_active_tab()
+
+        def evaluate(script):
+            result = []
+            tab._eval_js(script, result.append)
+            _wait_for(lambda: bool(result), "No response from WebKit")
+            return result[0]
+
+        def wait_for_page(selector):
+            _wait_for(lambda: not tab.webview.is_loading()
+                      and evaluate(f"!!document.querySelector('{selector}')") == "true", selector)
+
+        wait_for_page("details.front-matter-card")
+        original = tab.last_render_result
+        count = tab.render_count
+        assert evaluate("""(() => {
+            document.querySelector('details').open = true;
+            window.saved = document.querySelector('p');
+            const range = document.createRange();
+            range.selectNodeContents(window.saved);
+            window.getSelection().removeAllRanges();
+            window.getSelection().addRange(range);
+            window.scrollTo(0, 450);
+            return window.getSelection().toString();
+        })()""") == "Read this first."
+        _pump_events()
+        for theme in ("tokyo-night", "rose-pine", "folio"):
+            a.set_theme(theme)
+            _wait_for(lambda: evaluate("document.documentElement.dataset.theme") == theme, theme)
+            assert evaluate("document.querySelector('details').open") == "true"
+            assert evaluate("window.saved === document.querySelector('p')") == "true"
+            assert evaluate("window.getSelection().toString()") == "Read this first."
+            assert evaluate("window.scrollY") == "450"
+            assert tab.render_count == count
+            result = tab.last_render_result
+            assert f'data-theme="{theme}"' in result.html
+            assert result.body_markup == original.body_markup
+            assert result.blocked_remote_images == 1 and result.nonce == original.nonce
+            assert f"'nonce-{result.nonce}'" in result.html
+
+        tab.set_view_mode("edit")
+        tab.source_buffer.insert_at_cursor("Draft edit.\n\n")
+        a.set_theme("kanagawa")
+        _pump_events(.25)
+        assert tab.render_count == count and tab.dirty
+        tab.set_view_mode("split")
+        _wait_for(lambda: evaluate("document.body.innerText.includes('Draft edit.')") == "true",
+                  "The edited buffer did not reach the preview")
+        assert evaluate("document.documentElement.dataset.theme") == "kanagawa"
+
+        calls = []
+
+        def compare(mode):
+            calls.append(mode)
+            return diff_texts("First", "Second", mode=mode)
+
+        tab.show_diff_report(compare("split"), mode="split", regenerate_fn=compare)
+        wait_for_page(".diff-split ins.diff-word")
+        a.set_theme("nord")
+        _wait_for(lambda: evaluate("document.documentElement.dataset.theme") == "nord", "Nord diff")
+        assert evaluate("document.querySelector('.diff-split ins.diff-word')?.textContent === 'Second'") == "true"
+        assert calls == ["split"] and tab.diff_active and tab._diff_mode == "split"
+        tab.hide_diff_overlay()
+        wait_for_page("#pilot")
+        assert evaluate("document.documentElement.dataset.theme") == "nord"
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(path)], theme="folio")), verify)
+
+
 def test_live_paragraph_edit_and_structural_fallback(tmp_path, monkeypatch):
     from mdviewer.app import MarkdownViewerApp
     from mdviewer.cli import LaunchOptions
@@ -360,8 +440,11 @@ def test_live_paragraph_edit_and_structural_fallback(tmp_path, monkeypatch):
         tab.set_view_mode("split")
         tab.source_buffer.insert(tab.source_buffer.get_iter_at_line(2), "Edited **twice**. ")
         tab.source_buffer.insert(tab.source_buffer.get_iter_at_line(2), "Again. ")
+        # A palette change during a pending edit must preserve both operations.
+        a.set_theme("tokyo-night")
         _wait_for(lambda: evaluate("document.querySelector('p strong')?.textContent") == "twice",
                   "Formatted paragraph edit did not reach the DOM")
+        assert evaluate("document.documentElement.dataset.theme") == "tokyo-night"
         assert evaluate("window.savedHeading === document.querySelector('#guide')") == "true"
         assert evaluate("document.querySelector('p').textContent") == "Again. Edited twice. Initial paragraph."
         assert tab.context_report.words == len(tab.get_text().split())

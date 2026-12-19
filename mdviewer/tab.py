@@ -63,7 +63,9 @@ from mdviewer.markdown_engine import (  # noqa: E402
     detect_file_kind,
     extract_headings,
     is_supported_local_file,
+    preview_stylesheet,
     render_document,
+    restyle_preview,
     toggle_task_checkbox_in_text,
 )
 from mdviewer.review_comments import (  # noqa: E402
@@ -74,6 +76,7 @@ from mdviewer.review_comments import (  # noqa: E402
 )
 from mdviewer.vim_editor import VimEditor  # noqa: E402
 from mdviewer.preview_edits import ParagraphPreview  # noqa: E402
+from mdviewer.themes import THEMES, resolve_theme_id  # noqa: E402
 
 _MAX_REVISIONS = 25
 _WATCH_DEBOUNCE_MS = 150
@@ -374,6 +377,7 @@ class DocumentTab(Gtk.Box):
 
         # Diff overlay state
         self.diff_active: bool = False
+        self._diff_nonce: str | None = None
         self._diff_source_kind: str = ""
         self._diff_mode: str = "unified"
         self._diff_regen_fn: Callable[[str], DiffReport] | None = None
@@ -1459,8 +1463,8 @@ class DocumentTab(Gtk.Box):
             and not self.webview.is_loading()
         )
         # Watch markers last until the next ordinary preview.
-        self._loaded_preview_settings = None if changed_lines else self._preview_settings()
-        self._page_settings = self._loaded_preview_settings
+        self._page_settings = self._preview_settings()
+        self._loaded_preview_settings = None if changed_lines else self._page_settings
         self._paragraph_preview = None
         if not changed_lines and not self._agentic_meta:
             self._paragraph_preview = ParagraphPreview.from_render(text, result)
@@ -1499,21 +1503,29 @@ class DocumentTab(Gtk.Box):
             self._notify_state_changed()
         return True
 
+    def _page_token(self) -> str | None:
+        if self.diff_active:
+            return self._diff_nonce
+        return self.last_render_result.nonce if self.last_render_result else None
+
     def _apply_preview_edit(self, method: str, args: list) -> None:
-        nonce = self.last_render_result.nonce
+        nonce = self._page_token()
 
         def applied(value: str | None) -> None:
-            if self._cleaned_up or self.diff_active or self.last_render_result.nonce != nonce:
+            if self._cleaned_up or self._page_token() != nonce:
                 return
             if value != "true":
                 # A navigation or failed edit invalidates every dependent edit.
-                self.render_preview(initial_scroll_ratio=self.scroll_ratio)
-            elif self.is_search_open() and self.view_mode == "preview":
+                self.rerender_active_view()
+            elif method != "setTheme" and self.is_search_open() and self.view_mode == "preview":
                 self._run_search_query()
 
         self._eval_js(f"window.__mdv?.{method}(...{json.dumps(args)})", applied)
 
     def apply_theme(self, theme_id: str, *, rerender: bool = True) -> None:
+        theme_id = resolve_theme_id(theme_id)
+        changed = self.theme_id != theme_id
+        current = self._page_settings == self._preview_settings()
         self.theme_id = theme_id
         rgba = Gdk.RGBA(*get_webview_bg_rgba(theme_id))
         self.webview.set_background_color(rgba)
@@ -1528,8 +1540,31 @@ class DocumentTab(Gtk.Box):
                 self.source_buffer.set_style_scheme(scheme)
                 break
 
-        if rerender:
+        if not rerender or not changed or (self.view_mode == "edit" and not self.diff_active):
+            return
+
+        # Most documents use classes for all syntax colors. Mermaid embeds
+        # the palette in its SVG, so its diagrams must be regenerated.
+        token = self._page_token()
+        result = self.last_render_result
+        if not token or self.webview.is_loading() or (not self.diff_active and (
+                not current or not result or MERMAID_JS_PATH in result.vendor_assets)):
             self.rerender_active_view()
+            return
+        if not self.diff_active:
+            self.last_render_result = restyle_preview(
+                result, theme_id, allow_remote_images=self.allow_remote_images,
+                custom_css=self.custom_css, vim_enabled=self.vim_enabled,
+                initial_scroll_ratio=self.scroll_ratio,
+            )
+            self._page_settings = self._preview_settings()
+            if self._loaded_preview_settings is not None:
+                self._loaded_preview_settings = self._page_settings
+
+        palette = THEMES[theme_id]
+        self._apply_preview_edit("setTheme", [
+            token, theme_id, palette.is_dark, palette.bg, preview_stylesheet(theme_id),
+        ])
 
     def rerender_active_view(self) -> None:
         """Re-render either the active diff overlay or the document preview once."""
@@ -2692,6 +2727,7 @@ class DocumentTab(Gtk.Box):
             body_html_override=report.html,
             vim_enabled=self.vim_enabled,
         )
+        self._diff_nonce = result.nonce
         base = self._base_uri()
         self._expected_base_uri = base
         self.webview.load_html(result.html, base)
@@ -2723,6 +2759,7 @@ class DocumentTab(Gtk.Box):
         if not self.diff_active:
             return
         self.diff_active = False
+        self._diff_nonce = None
         self._diff_regen_fn = None
         self._review_target = None
         self._update_review_controls()
