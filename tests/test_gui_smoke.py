@@ -656,6 +656,41 @@ def test_folio_document_navigation(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     _run_app_scenario(app, verify)
 
 
+def test_sidebar_moves_tabs_without_opening_the_dragged_draft(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mdviewer.app import MarkdownViewerApp
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+    def verify(a):
+        for name in ("First", "Second", "Third"):
+            a.open_text_tab(text=name, display_name=f"{name}.md", mode="edit")
+        _pump_events(.2)
+        first, second, third = a.get_all_tabs()
+        first.source_buffer.insert_at_cursor("Change ")
+        rail = a.sidebar.documents
+        source, target = rail.get_row_at_index(0), rail.get_row_at_index(2)
+        finishes = []
+        monkeypatch.setattr(Gtk, "drag_get_source_widget", lambda ctx: source.get_child() if ctx else None)
+        monkeypatch.setattr(Gtk, "drag_finish", lambda *args: finishes.append(args))
+        assert not target._drop(target, None, 0, 0, 42)  # Keep external file drops on the window.
+        assert target._drop(target, "move", 0, target.get_allocated_height() - 1, 43)
+        assert finishes == [("move", True, False, 43)]
+        assert a.get_all_tabs() == [second, third, first]
+        assert rail.get_row_at_index(2) is source
+        source.grab_focus()
+        up = SimpleNamespace(state=Gdk.ModifierType.MOD1_MASK, keyval=Gdk.KEY_Up)
+        assert source._key(source, up)
+        assert a.get_all_tabs() == [second, first, third]
+        assert a.get_active_tab() is third and rail.get_selected_row().document is third
+        assert source._key(source, up) and source._key(source, up)
+        assert a.get_all_tabs() == [first, second, third]
+        assert first.dirty and "Change " in first.get_text()
+
+    _run_app_scenario(MarkdownViewerApp(), verify)
+
+
 def test_home_keeps_open_tabs_focus_and_drafts(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -3217,6 +3252,22 @@ def test_document_split_remembers_drag_across_compact_navigation(tmp_path, monke
         tab = a.get_active_tab()
         assert tab.source_buffer.props.cursor_position == 0
         assert tab._paned.get_orientation() == Gtk.Orientation.HORIZONTAL
+        tab._paned.set_position(0)
+        _pump_events()
+        assert tab._source_scrolled.get_allocated_width() >= 165
+        tab._paned.set_position(2000)
+        _pump_events()
+        assert tab._preview_scrolled.get_allocated_width() >= 165
+        near_edge = a.config.split_ratio
+        a.window.resize(400, 510)
+        _pump_events(.2)
+        assert tab._preview_scrolled.get_allocated_height() >= 105
+        assert a.config.split_ratio == pytest.approx(near_edge)
+        tab._paned.set_position(0)
+        _pump_events()
+        assert tab._source_scrolled.get_allocated_height() >= 105
+        a.window.resize(1250, 740)
+        _pump_events(.2)
         tab._paned.set_position(328)
         _pump_events()
         saved = a.config.split_ratio
@@ -3242,6 +3293,16 @@ def test_document_split_remembers_drag_across_compact_navigation(tmp_path, monke
         title, _ = a._tab_labels[tab][0]
         assert title.get_mapped() and title.get_text() == "plan.md"
         assert_ratio(Gtk.Widget.get_allocated_height)
+        # A visible notebook strip can expose the desktop theme through an
+        # unpainted split. Sample the space beside the grip on both desktops.
+        from mdviewer.themes import THEMES
+        for theme in ("nord", "folio"):
+            a.set_theme(theme)
+            _pump_events(.25)
+            source = tab._source_scrolled
+            x, y = source.translate_coordinates(a.window, 40, source.get_allocated_height() + 2)
+            sample = Gdk.pixbuf_get_from_window(a.window.get_window(), x, y, 1, 1)
+            assert sample.get_pixels()[:3] == bytes.fromhex(THEMES[theme].editor_bg[1:])
         a.action_toggle_sidebar()
         _pump_events()
         assert a.sidebar.get_mapped()

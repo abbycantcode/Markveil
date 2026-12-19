@@ -1013,6 +1013,7 @@ class ShortcutsDialog(Gtk.Dialog):
                 ("Ctrl+Shift+C", "Copy current file path"),
                 ("Ctrl+Tab", "Next tab"),
                 ("Ctrl+Shift+Tab", "Previous tab"),
+                ("Alt+Up / Alt+Down", "Move the focused document in the sidebar"),
                 ("Ctrl+Q", "Quit"),
             ],
         ),

@@ -206,28 +206,45 @@ class _DocumentSplit(Gtk.Paned):
         split = self.tab.view_mode == "split" and not self.tab.diff_active
         vertical = split and allocation.width < 680
         direction = Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL
-        extent = (allocation.height if vertical else allocation.width) - 7
         self._allocating = True
         try:
             if self.get_orientation() != direction:
                 self.set_orientation(direction)
-            size = (direction, extent) if split and extent > 0 else None
-            # GtkPaned scales the old handle position as it allocates. After
-            # changing axis that old extent belonged to the other dimension.
             Gtk.Paned.do_size_allocate(self, allocation)
-            if size and self._extent != size:
-                self.set_position(round(extent * self.tab.split_ratio))
-            self._extent = size
+            if not split:
+                self._extent = None
+                return
+            # Measure the panes after GTK has sized the grip. Changing axis
+            # or desktop theme must not change the user's preferred ratio.
+            dimension = Gtk.Widget.get_allocated_height if vertical else Gtk.Widget.get_allocated_width
+            extent = dimension(self.get_child1()) + dimension(self.get_child2())
+            self._extent = extent
+            target = self._fit(round(extent * self.tab.split_ratio))
+            if self.get_position() != target:
+                self.set_position(target)
+                # A resize queued from inside size_allocate can be discarded.
+                # Finish the correction before painting the two scroll views.
+                Gtk.Paned.do_size_allocate(self, allocation)
         finally:
             self._allocating = False
+
+    def _fit(self, position):
+        vertical = self.get_orientation() == Gtk.Orientation.VERTICAL
+        # Keep both views usable at either end of the drag. A temporary
+        # reduction in window size must not overwrite the preferred split.
+        minimum = min(self._extent // 2, max(105 if vertical else 165, round(self._extent * .15)))
+        return max(minimum, min(position, self._extent - minimum))
 
     def _remember_position(self, *_args):
         if self._allocating or not self._extent or not self.get_mapped():
             return
-        extent = self._extent[1]
-        if self.get_position() == round(extent * self.tab.split_ratio):
+        extent = self._extent
+        position = self._fit(self.get_position())
+        if self.get_position() != position:
+            self.set_position(position)
+        if position == self._fit(round(extent * self.tab.split_ratio)):
             return
-        ratio = max(0.15, min(0.85, self.get_position() / extent))
+        ratio = max(0.15, min(0.85, position / extent))
         self.tab.split_ratio = ratio
         if self.tab._on_split_resized:
             self.tab._on_split_resized(ratio)

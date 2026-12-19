@@ -11,8 +11,9 @@ from typing import Callable
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 
-from gi.repository import GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer.clipboard import write_clipboard_text  # noqa: E402
 from mdviewer.context_inspector import DocumentContextReport, SectionStats  # noqa: E402
@@ -28,6 +29,105 @@ from mdviewer.review_comments import (  # noqa: E402
 
 
 _backlinks = ThreadPoolExecutor(max_workers=1, thread_name_prefix="note-backlinks")
+
+
+class DocumentRow(Gtk.ListBoxRow):
+    """Move an open document within this notebook without exporting file data."""
+
+    def __init__(self, document, label, move):
+        super().__init__()
+        self.document = document
+        self._move = move
+        # ListBoxRow shares its parent's event window. Give the label a
+        # pointer target while leaving the close button's own window on top.
+        drag = Gtk.EventBox(visible_window=False)
+        drag.add(label)
+        self.add(drag)
+        target = [Gtk.TargetEntry.new("application/x-markveil-tab", Gtk.TargetFlags.SAME_APP, 0)]
+        drag.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, target, Gdk.DragAction.MOVE)
+        # A drag takes the release event away from GtkListBox. Don't leave
+        # its click gesture waiting for a release on the next document.
+        self._pending_click = False
+        drag.connect("button-press-event", self._press)
+        drag.connect("drag-begin", self._begin_drag)
+        drag.connect("drag-end", self._end_drag)
+        drag.connect("button-release-event", self._clicked)
+        self.drag_dest_set(Gtk.DestDefaults.MOTION, target, Gdk.DragAction.MOVE)
+        self.connect("drag-motion", self._motion)
+        self.connect("drag-leave", self._clear_drop)
+        self.connect("drag-drop", self._drop)
+        self.connect("key-press-event", self._key)
+
+    def _press(self, _widget, event):
+        self._pending_click = event.button == 1
+        return self._pending_click
+
+    def _begin_drag(self, _widget, context):
+        self._pending_click = False
+        title = self.get_accessible().get_name()
+        self._ghost = Gtk.Label(label=title, width_chars=min(26, len(title) + 2),
+                                ellipsize=Pango.EllipsizeMode.MIDDLE)
+        self._ghost.get_style_context().add_class("markveil-tab-drag")
+        self._ghost.show()
+        Gtk.drag_set_icon_widget(context, self._ghost, -12, -12)
+
+    def _end_drag(self, _widget, _context):
+        self._ghost.destroy()
+        self._ghost = None
+
+    def _clicked(self, widget, event):
+        if event.button != 1:
+            return False
+        pending, self._pending_click = self._pending_click, False
+        if (pending and 0 <= event.x < widget.get_allocated_width()
+                and 0 <= event.y < widget.get_allocated_height()):
+            self.activate()
+        return True
+
+    def _key(self, _row, event):
+        if event.state & Gtk.accelerator_get_default_mod_mask() != Gdk.ModifierType.MOD1_MASK:
+            return False
+        if event.keyval not in (Gdk.KEY_Up, Gdk.KEY_Down):
+            return False
+        index = self.get_index() + (1 if event.keyval == Gdk.KEY_Down else -1)
+        if index >= 0 and self.get_parent().get_row_at_index(index):
+            self._move(self.document, index)
+        return True
+
+    def _destination(self, context, y):
+        widget = Gtk.drag_get_source_widget(context)
+        source = widget.get_parent() if widget else None
+        if not isinstance(source, DocumentRow) or source.get_parent() is not self.get_parent():
+            return None
+        after = y >= self.get_allocated_height() / 2
+        index = self.get_index() + int(after)
+        if source.get_index() < index:
+            index -= 1
+        return source, index, after
+
+    def _motion(self, _row, context, _x, y, _time):
+        self._clear_drop()
+        destination = self._destination(context, y)
+        if destination:
+            source, index, after = destination
+            if source.get_index() != index:
+                self.get_style_context().add_class("drop-after" if after else "drop-before")
+        return False  # GTK negotiates MOVE, and still accepts external file drops on the window.
+
+    def _clear_drop(self, *_args):
+        self.get_style_context().remove_class("drop-before")
+        self.get_style_context().remove_class("drop-after")
+
+    def _drop(self, _row, context, _x, y, timestamp):
+        self._clear_drop()
+        destination = self._destination(context, y)
+        if not destination:
+            return False
+        source, index, _ = destination
+        if source.get_index() != index:
+            self._move(source.document, index)
+        Gtk.drag_finish(context, True, False, timestamp)
+        return True
 
 
 def _empty_inspector(icon: str, title: str, hint: str) -> Gtk.Box:
@@ -720,10 +820,15 @@ class DocumentSidebar(Gtk.Box):
 
         count = len(comments)
         open_count = sum(not item.resolved for item in comments)
-        summary = "Review"
-        if count:
+        if not count:
+            summary = "Review"
+        elif not open_count:
+            summary = "All resolved"
+        elif open_count < count:
+            summary = f"{open_count} open"
+        else:
             summary = "1 comment" if count == 1 else f"{count} comments"
-        self._comments_count_label.set_text(summary if open_count == count else f"{open_count} open")
+        self._comments_count_label.set_text(summary)
         self._copy_open_btn.set_visible(0 < open_count < count)
         self._copy_open_btn.set_sensitive(open_count > 0)
         self._review_menu.set_visible(count > 0)

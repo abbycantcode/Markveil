@@ -52,7 +52,7 @@ from mdviewer.markdown_engine import HeadingItem  # noqa: E402
 from mdviewer.parked_work import Claim, Group, ParkedWork  # noqa: E402
 from mdviewer.project_document import ProjectDocument  # noqa: E402
 from mdviewer.review_comments import ReviewComment, ReviewSession  # noqa: E402
-from mdviewer.sidebar import DocumentSidebar  # noqa: E402
+from mdviewer.sidebar import DocumentRow, DocumentSidebar  # noqa: E402
 from mdviewer.tab import DocumentTab, _parse_line_anchor  # noqa: E402
 from mdviewer.themes import (  # noqa: E402
     THEMES,
@@ -1295,7 +1295,7 @@ class MarkdownViewerApp(Gtk.Application):
         icon.get_style_context().add_class("open-document-icon")
         box.pack_start(icon, False, False, 0)
         title = Gtk.Label(xalign=0)
-        title.set_ellipsize(Pango.EllipsizeMode.END)
+        title.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         title.set_max_width_chars(26)
         if not self._tab_labels.get(tab):
             title.set_width_chars(10)
@@ -1323,9 +1323,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._return_to_document()
         label_box = self._document_label(tab)
         page_idx = self.notebook.append_page(tab, label_box)
-        row = Gtk.ListBoxRow()
-        row.document = tab
-        row.add(self._document_label(tab))
+        row = DocumentRow(tab, self._document_label(tab), self.notebook.reorder_child)
         self._document_rows[tab] = row
         self.sidebar.documents.add(row)
         row.show_all()
@@ -1346,6 +1344,12 @@ class MarkdownViewerApp(Gtk.Application):
             self.sidebar.set_document_count(self.notebook.get_n_pages())
             use_strip = self.quick_mode or not self.sidebar.get_visible()
             pages = self.notebook.get_n_pages()
+            if pages in (1, 2):
+                # Use the available row for a single title, then let GTK
+                # distribute space across tabs when the next one opens.
+                first = self.notebook.get_nth_page(0)
+                if self.notebook.child_get_property(first, "tab-expand") != (pages == 1):
+                    self.notebook.child_set_property(first, "tab-expand", pages == 1)
             # At compact sizes even one file needs a visible name and dirty dot.
             self.notebook.set_show_tabs(use_strip and (
                 pages > 1 or (pages == 1 and not self._location.get_visible())
@@ -1377,6 +1381,7 @@ class MarkdownViewerApp(Gtk.Application):
             description = [tab.current_file] if tab.current_file else []
             if tab.dirty:
                 description.append("Unsaved changes")
+            description.append("Drag or press Alt+Up or Alt+Down to move this tab.")
             row.get_accessible().set_description("\n".join(description))
 
     def open_file(
