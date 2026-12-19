@@ -15,16 +15,26 @@
 
 ## Switch workspaces in one window
 
-Use the tabs in the top bar to move between **Documents** (`Alt+1`), **Message Boards** (`Alt+2`) and **Live Clipboard** (`Alt+3`). On narrow windows the tabs show icons. Your open documents and unsent board replies stay in place. From either tool, `Ctrl+W` returns to Documents.
+Use the icons along the left edge to switch between **Documents** (`Alt+1`), **Message Boards** (`Alt+2`) and **Live Clipboard** (`Alt+3`). In a narrow window, select the Markveil logo to open the workspace menu. Your open documents and unsent board replies stay in place. From either tool, `Ctrl+W` returns to Documents.
+
+Press `Alt+Home` to revisit recent files, agent environments and note shortcuts without closing your tabs. Press `Esc` to return to your active document.
+
+## Appearance and layout
+
+Open the half-circle button at the bottom left or choose **Preferences → Theme**. The seven palettes are **Folio**, **Tokyo Night**, **Catppuccin**, **Monokai**, **Nord**, **Kanagawa** and **Rosé Pine**. Each sample uses the editor’s actual text and syntax colors. Press `Ctrl+T` to cycle. **Follow system** switches between Folio and Tokyo Night. See [Appearance and layout](docs/appearance.md) for the palette values, font setup and older theme names.
+
+Drag an open file in **Documents** to reorder tabs. You can also focus the file and press `Alt+Up` or `Alt+Down`. When the navigator is hidden, use the tab strip above the document.
+
+Drag the divider beside the navigator to give the document more room. In Split, drag the grip between the source and preview. They stack when side-by-side reading would be cramped. Drag the line below the open files to set the inspector height. On a narrow screen, `Ctrl+B` opens the navigator over the document. Select a file or heading, or press `Esc`, to return. Enlarge the window to restore your desktop layout.
 
 ## Live message boards
 
-Select **Message Boards** (`Alt+2`) or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Open **Team** to see the last 12 posts, their reply links and each participant’s last reported task and state.
+Select **Message Boards** (`Alt+2`) or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Open **Activity** to see the last 12 posts, their reply links and each participant’s last reported task and state.
 
-Drag either divider to resize the board list or **Team**. Markveil remembers your desktop layout. Choose **Board options → Reset layout** to restore the defaults. If a message arrives while you’re reading earlier posts, select **New messages ↓** to catch up.
+Drag either divider to resize the board list or **Activity**. Double-click a divider to reset that panel. Markveil remembers your desktop layout. Choose **Board options → Reset layout** to restore the defaults. If a message arrives while you’re reading earlier posts, select **New messages ↓** to catch up.
 
 <p align="center">
-  <img src="docs/screenshots/message-boards.png" alt="A Search rollout board with a project list, a conversation with replies and work states, and the Team activity panel" width="100%" />
+  <img src="docs/screenshots/message-boards.png" alt="A Search rollout board with a project list, a conversation with replies and work states, and a four-person activity graph in Nord" width="100%" />
 </p>
 
 **Message Boards.** Follow a project conversation and see the team’s recent replies and latest work reports.
@@ -41,10 +51,12 @@ Boards are stored on one Linux host. Remote participants can join one board with
 
 ## Live Clipboard
 
-**Live Clipboard** shares the session history, projects and capture settings of the `Super+V` quick picker. Run `mdv --live-clipboard` to select the tab directly. Search with `Ctrl+F`, preview with `Space`, copy with `Enter` or choose **Open in Documents**. Use the **Clipboard actions** menu to enable or pause capture. Capture stays off until you enable it or start a recording.
+**Live Clipboard** shares the session history, projects and capture settings of the `Super+V` quick picker. Run `mdv --live-clipboard` to open this workspace directly. Search with `Ctrl+F`, preview with `Space`, copy with `Enter` or choose **Open in Documents**. Use the **Clipboard actions** menu to enable or pause capture. Capture stays off until you enable it or start a recording.
+
+Drag the grip between the results and preview to change the list width. Markveil remembers it when the preview folds away. Icons distinguish notes, links, lists, tables, Markdown, code and other text. These hints leave the copied text untouched.
 
 <p align="center">
-  <img src="docs/screenshots/live-clipboard.png" alt="The Live Clipboard tab shows six sample clips, a preview of the selected clip, and the All capture paused notice" width="100%" />
+  <img src="docs/screenshots/live-clipboard.png" alt="Live Clipboard in Catppuccin shows six types of clip, the Friday handoff and a paused-capture notice" width="100%" />
 </p>
 
 **Live Clipboard.** Browse session clips beside a preview and open them as documents in the same window.
@@ -104,7 +116,7 @@ Undo removes the link and keeps the PNG. Include the image when sharing the file
 ### Capture and find notes
 
 1. Run `mdv --quick-note` from another app’s launcher, or choose **Quick Note** from Markveil’s desktop actions. Type a thought. Enter starts a new line. **Ctrl+Enter** or **Esc** saves the note to the Inbox and closes the window. The first nonblank line supplies the title.
-2. In Studio, choose **Notes → Find Notes** (**Ctrl+Shift+F**), then **Add folder…**. Select a directory containing existing Markdown or plain-text notes. Markveil searches its `.md` and `.txt` files in place. Removing the folder from search leaves the files on disk.
+2. In Studio, choose **Notes → Find Notes** (**Ctrl+Shift+F**), then **Folders → Add folder…**. Select a directory containing existing Markdown or plain-text notes. Markveil searches its `.md` and `.txt` files in place. Removing the folder from search leaves the files on disk.
 3. Type a phrase from the middle of a note and press **Enter** on the result to open the matching passage. **Inbox** and **Selected folders** work across launches. **This window** includes ordinary drafts open in the current Studio window. If a file in a selected folder is open here, search uses the text in its tab, including unsaved edits. **Ctrl+F** searches the current document.
 
 For capture from a desktop shortcut, open GNOME **Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts**, add the command `mdv --quick-note`, and choose an available key combination. On other desktops, use the keyboard settings for a custom command. If the desktop cannot find `mdv`, enter its full path from `command -v mdv`.
@@ -161,7 +173,7 @@ Choose **Resume work…** on the welcome screen or **Workspace → Resume work�
 
 ### Import unsaved Sublime Text buffers
 
-In the Studio menu, choose **Workspace → Import Sublime workspace…** and open a named project's `.sublime-workspace` file. Preview the buffer names, snippets and sizes, select the drafts or unsaved file edits you want to keep, then choose **Import selected**. Each selected version becomes an Inbox note with its exact text. Opening it shows its Sublime source. A **File reference** has only a path and size in the workspace. Use **Add folder to Find Notes…** to search its original folder in place.
+In the Studio menu, choose **Workspace → Import Sublime workspace…** and open a named project's `.sublime-workspace` file. Preview the buffer names, snippets and sizes, select the drafts or unsaved file edits you want to keep, then choose **Import selected**. Each selected version becomes an Inbox note with its exact text. Opening it shows its Sublime source. A **File reference** has only a path and size in the workspace. Choose **Add folder…** to search its original folder in Find Notes.
 
 Markveil supports the text-buffer workspace format verified with Sublime Text build **4215**, up to **16 MiB** and **2,048 buffers**. This format stores unsaved text in `buffers[].contents` and maps open text sheets to buffers by index. A `.sublime-project` file contains the project definition. For another workspace format, open the buffers in Sublime, save the ones you need as `.txt` or `.md`, and add their folder in **Find Notes**.
 
@@ -171,14 +183,14 @@ Reopening the same workspace shows previously imported versions. Selecting one a
 
 Markveil is a native Linux desktop app built with GTK3 and WebKit2. It uses no Electron or Node runtime, starts from the terminal in about 170 ms, and bundles KaTeX math and Mermaid diagrams for offline rendering. It targets Linux desktops and does not include cloud sync, a vault graph, or a plugin marketplace.
 
-- **Read, edit, and pick up where you left off.** Existing files open in Preview, new drafts open in Edit, and Split view edits beside a live preview with synced scrolling. Quitting saves a local session snapshot so your tabs, unsaved drafts, and unexported comments reopen next time. Five themes are built in: Folio, Paper, Obsidian, Sepia, and Nordic.
+- **Read, edit, and pick up where you left off.** Existing files open in Preview, new drafts open in Edit, and Split view edits beside a live preview with synced scrolling. Quitting saves a local session snapshot so your tabs, unsaved drafts, and unexported comments reopen next time. Drag the divider to resize the panes. Split view stacks them when the available width falls below 680 pixels.
 - **Watch files as agents edit them.** Run `mdv -w PLAN.md` or press `Ctrl+Shift+W`. When an external tool or coding agent writes to the file on disk, Markveil reloads it and highlights the changed blocks. Use the pause icon to hold updates. The Watch menu includes **Follow changes** and **Last revision**.
 - **Compare a whole round of edits.** Choose **Mark reviewed** in Watch or the **Review & Agent** menu. After several saves, choose **Since reviewed** in the Watch bar. You can also press `Ctrl+D` and select **Since reviewed** in the comparison dialog. Follow the section links to see changes, including deleted sections. If a new version arrives, choose **Refresh diff** when you’re ready. The checkpoint stays in memory until you mark another version, close the tab or change files.
 - **Keep both versions when a file changes.** If you have unsaved edits, `Ctrl+R` offers **Compare**, **Cancel** or **Discard & reload**. Saving and ticking a task in Preview check for changes on disk even with Watch off. If another editor changed the file, use `Ctrl+Shift+S` to save a separate copy. To replace the external version deliberately, choose **Allow overwrite** and press `Ctrl+S`.
 - **Add portable review comments.** Select text in Preview or Edit and press `Ctrl+Shift+M` to attach a comment tied to that section. Open a comment’s menu to **Resolve**, **Reopen**, edit or delete it. Clicking a quote jumps to its unique exact match. For missing or repeated quotes, select a distinct passage in Edit or Split and choose **Reattach**. Use the Comments menu to export a `<name>.review.md` file, copy all feedback or copy just the open comments. Opening the document loads the sidecar automatically. New exports use hidden Markdown comments to preserve each comment’s ID, creation time and source line when available. Keep these markers when editing feedback by hand so headings inside a comment stay together. Older sidecars still open, and clipboard copies omit the markers.
 - **Compare revisions visually.** Press `Ctrl+D`, or run `mdv --git-diff FILE` or `mdv --diff FILE_A FILE_B`, to compare against a previous watched revision, `git HEAD`, or another file. Diffs show hunk counts, the nearest heading, and word-level changes in Unified or Side-by-Side view.
 - **Browse coding-agent files.** Open the **Agents** sidebar to find and inspect global and project skills, rules, prompts, and configs for Claude, Codex, Gemini, Cursor, OpenCode, and Grok.
-- **Ask a local coding agent.** Press `Ctrl+Shift+A` to run a locally installed CLI against the active document with built-in prompts or a custom question. Supported CLIs are `claude`, `codex`, `agy`, `cursor-agent`, `opencode`, `kimi`, `gemini`, `cline`, and `devin`.
+- **Ask a local coding agent.** Press `Ctrl+Shift+A` to run a locally installed CLI against the active document with built-in prompts or a custom question. Use **Presets** for a one-click query. In the question field, `Enter` sends and `Shift+Enter` inserts a line break. Drag the divider to give a long question or answer more space. Supported CLIs are `claude`, `codex`, `agy`, `cursor-agent`, `opencode`, `kimi`, `gemini`, `cline`, and `devin`.
 - **Inspect document size and source files.** Open the **Context** sidebar to check word count, reading time, per-section token estimates, and broken local links. Markveil also opens JSON, JSONC, YAML, TOML, diffs, CSV, TSV, Mermaid diagrams, and common source code files with syntax highlighting and clickable `#L42` line links.
 
 Opening a file from the file manager adds it to the running Studio. Reopening a file focuses its tab and preserves unsaved edits. Files with the same name show enough of their paths to tell them apart.
@@ -188,7 +200,7 @@ Press `Ctrl+Shift+T` or choose **Workspace → Reopen closed tab** to reopen a s
 ## Watch and review demo
 
 <!-- markveil:demo -->
-In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edits together. The first expands the pilot from 10% to 25% of readers. The second names Sam for the Friday handoff.
+In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edits side by side, marks the revision reviewed and resolves a comment. The pilot expands from 10% to 25% of readers and Sam takes the Friday handoff.
 
 <p align="center">
   <a href="docs/demo/markveil-watch-review.mp4">
@@ -207,7 +219,7 @@ In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edit
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/documents.png" alt="The welcome screen lists five recent files below Find Notes, Resume work and Inbox" width="100%" />
+      <img src="docs/screenshots/documents.png" alt="The Documents workspace lists five recent files beside the commands to open, create, resume and find notes" width="100%" />
       <p><strong>Workspace.</strong> Reopen a recent file, search your notes or resume a group of parked documents.</p>
     </td>
     <td width="50%" valign="top">
@@ -217,21 +229,21 @@ In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edit
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/sepia-review-comments.png" alt="Two open comments and one resolved comment beside the search rollout plan in Sepia" width="100%" />
+      <img src="docs/screenshots/rose-pine-review-comments.png" alt="Two open comments and one resolved comment beside the search rollout plan in Rosé Pine" width="100%" />
       <p><strong>Comments.</strong> Resolve feedback from each comment’s menu or export the review as a <code>*.review.md</code> file.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/split-paper-editor.png" alt="The Paper theme shows a Markdown table and checklist beside their rendered preview and heading outline" width="100%" />
+      <img src="docs/screenshots/split-tokyo-night-editor.png" alt="Tokyo Night shows the Markdown source beside a live table and checklist, with the current line highlighted" width="100%" />
       <p><strong>Split view.</strong> Edit Markdown beside the live preview. Both panes scroll together.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/visual-diff-review.png" alt="A side-by-side comparison highlights the changed pilot size, Friday handoff and deleted rollback section" width="100%" />
+      <img src="docs/screenshots/visual-diff-review.png" alt="Monokai highlights the changed pilot size, Friday handoff and deleted rollback section in a side-by-side comparison" width="100%" />
       <p><strong>Visual diffs.</strong> Compare the current file with a reviewed revision to catch changes across several saves.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/hero-obsidian-studio.png" alt="Watch shows revision 3 and reviewed revision 1. Context flags the changed quote in Pilot feedback." width="100%" />
+      <img src="docs/screenshots/kanagawa-context.png" alt="In Kanagawa, Watch shows the current and reviewed revisions and Context flags the changed quote in Pilot feedback." width="100%" />
       <p><strong>Watch and Context.</strong> See which notes quote the document and notice when a passage changes.</p>
     </td>
   </tr>
@@ -305,9 +317,9 @@ git diff --stat | mdv -
 
 # Open Clipboard History or Clipboard Studio
 mdv --clipboard-history
-mdv --clipboard --theme obsidian
+mdv --clipboard --theme tokyo-night
 
-# Select the Message Boards or Live Clipboard tab
+# Select the Message Boards or Live Clipboard workspace
 mdv --boards
 mdv --live-clipboard
 ```
@@ -318,11 +330,11 @@ mdv --live-clipboard
 | --- | --- |
 | `files` | Files to open, or `-` to read Markdown from `stdin` |
 | `-e`, `--edit` | Open in source editor view |
-| `-s`, `--split` | Open in side-by-side edit and preview mode |
+| `-s`, `--split` | Open the editor and live preview together |
 | `-w`, `--watch` | Enable Watch mode with live reload and changed-block highlight |
 | `-q`, `--quick` | Open in minimal reader mode |
-| `--boards` | Select the Message Boards tab in Studio |
-| `--live-clipboard` | Select the Live Clipboard tab in Studio |
+| `--boards` | Select the Message Boards workspace in Studio |
+| `--live-clipboard` | Select the Live Clipboard workspace in Studio |
 | `--board COMMAND` | Manage boards, messages and connections without GTK. See `mdv --board --help` |
 | `--quick-note` | Capture a multiline Inbox note |
 | `--new-window` | Open a separate Studio window |
@@ -336,7 +348,7 @@ mdv --live-clipboard
 | `--git-diff FILE` | Compare a working-tree file against `git HEAD` |
 | `--line N` | Jump to 1-based line `N` on open |
 | `--section NAME` | Jump to heading `NAME` on open |
-| `--theme NAME` | Override theme: `auto`, `folio`, `paper`, `obsidian`, `sepia`, or `nordic` |
+| `--theme NAME` | Use `auto`, `folio`, `tokyo-night`, `catppuccin`, `monokai`, `nord`, `kanagawa` or `rose-pine` |
 | `--version` | Print Markveil version and exit |
 
 </details>
@@ -348,6 +360,7 @@ mdv --live-clipboard
 
 | Action | Shortcut |
 | --- | --- |
+| Home and back to the current document | `Alt+Home`, then `Esc` |
 | Documents, Message Boards, Live Clipboard | `Alt+1`, `Alt+2`, `Alt+3` |
 | New tab | `Ctrl+N` |
 | Open | `Ctrl+O` |
@@ -372,6 +385,7 @@ mdv --live-clipboard
 | Zoom in, out, reset | `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
 | Link history | `Alt+Left`, `Alt+Right` |
 | Switch tabs | `Ctrl+Tab`, `Ctrl+Shift+Tab` |
+| Reorder a focused file in Documents | `Alt+Up`, `Alt+Down` |
 | Copy file path | `Ctrl+Shift+C` |
 | Shortcuts | `Ctrl+?` or `F1` |
 | Quit | `Ctrl+Q` |
@@ -411,4 +425,4 @@ Contributions such as distro packaging, bug fixes, and accessibility improvement
 
 ## License
 
-Markveil is released under the [MIT License](LICENSE).
+Markveil is released under the [MIT License](LICENSE). The bundled [Geist and Geist Mono](https://vercel.com/font) typefaces use the [SIL Open Font License](assets/vendor/geist/OFL.txt).

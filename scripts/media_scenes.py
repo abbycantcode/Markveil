@@ -14,7 +14,7 @@ from mdviewer.note_excerpts import Excerpt
 
 HERO = """# Search rollout
 
-Roll out the new search index in stages. Keep the previous index online until the release checks pass.
+Roll out the search index in stages. Keep the previous index online until sign-off.
 
 ## Review flow
 
@@ -110,12 +110,20 @@ Quote the exact line that needs attention. Ask one question per comment so the a
 """
 
 CLIPS = (
-    "Search latency by region",
-    "Compare the top ten results for each query.",
+    "https://example.org/search/preview",
+    "SELECT p95 FROM search_latency",
     "## Launch checklist",
-    "Restore the previous index after five minutes.",
-    "Confirm the Friday handoff with Sam.",
-    "Preview group: 25% of readers",
+    "Region\tPilot p95\tTarget\nWest\t87 ms\t100 ms\nEast\t81 ms\t100 ms",
+    "- Confirm the Friday handoff\n- Compare the top ten results",
+    """Search pilot · Friday handoff
+
+Open the preview to 25% of readers after support signs off.
+
+- Confirm the fallback is online.
+- Check the first hour of search results.
+- Leave a handoff note for Sam.
+
+If errors exceed 1% for five minutes, restore the previous index.""",
 )
 
 
@@ -148,7 +156,9 @@ def visible_preview(tab, expression):
         if tab.webview.is_loading():
             return False
         result = []
-        tab._eval_js(expression, result.append)
+        tab._eval_js(f"({expression}) && document.fonts.status === 'loaded' && "
+                     "Array.from(document.fonts).some(f => f.family.includes('Geist') && "
+                     "f.status === 'loaded')", result.append)
         _wait_for(lambda: bool(result), "WebKit did not respond")
         return result[0] == "true"
 
@@ -179,6 +189,10 @@ def picker(directory):
     app = clipboard_fixture()
     app.activate()
     assert len(app.picker.rows) == 6 and app.picker.notice.get_text() == "All capture paused."
+    assert len({row[3] for row in app.picker.rows}) == len(CLIPS)
+    _wait_for(lambda: app.picker.results.get_allocated_height() > 1, "clipboard results")
+    adjustment = app.picker.results.get_vadjustment()
+    assert adjustment.get_upper() <= adjustment.get_page_size(), "All six sample clips must fit"
     snapshot(app.picker, directory, "clipboard-history")
     app.picker.destroy()
     app.hold()
@@ -223,6 +237,10 @@ def live_clipboard(studio, directory):
         _wait_for(lambda: len(page.rows) == len(CLIPS) and page.detail.get_mapped(), "clipboard clips and preview")
         assert page.notice.get_text() == "All capture paused."
         assert page._selected().text == CLIPS[-1]
+        assert page.detail_text.get_buffer().props.text == CLIPS[-1]
+        assert page.detail.title.get_text() == "Note"
+        assert len({row[3] for row in page.rows}) == len(CLIPS)
+        assert page.history_panes.get_position() > 200
         snapshot(studio.window, directory, "live-clipboard")
     finally:
         service.terminate()
@@ -239,10 +257,14 @@ def board_fixture():
     lead = Sender("Sam", "studio", kind="human", team="Release")
     reviewer = Sender("Reviewer", "qa-1", team="Release")
     tester = Sender("Tester", "lab-1", team="Quality")
+    writer = Sender("Writer", "docs-1", team="Release")
     pilot = store.post(board, lead, "Compare the pilot results before opening the preview group.")
-    store.post(board, reviewer, "Reviewing the latency report.", state="working", reply_to=pilot["id"])
+    report = store.post(board, reviewer, "Reviewing the latency report.", state="working", reply_to=pilot["id"])
     checks = store.post(board, tester, "Replayed the sample queries. The fallback passed.", state="done")
-    store.post(board, lead, "Share the release checklist when the review is ready.", reply_to=checks["id"])
+    store.post(board, writer, "Waiting for the pilot size before I update the guide.", state="blocked")
+    store.post(board, reviewer, "The second run brought p95 down to 87 ms. Writing up the comparison.",
+               state="working", reply_to=report["id"])
+    store.post(board, lead, "Keep the previous index online through Friday.", reply_to=checks["id"])
     return board, checks["id"]
 
 
@@ -252,9 +274,14 @@ def message_boards(studio, directory, fixture):
     board, reply_to = fixture
     studio._workspace_tabs._buttons["boards"].clicked()
     page = studio._tools["boards"]
-    _wait_for(lambda: page.active == board and len(page.rows) == 4 and page.team.get_mapped(), "board conversation")
+    _wait_for(lambda: page.active == board and len(page.rows) == 6 and page.team.get_mapped(), "board conversation")
     assert page.rows[-1]["reply_to"] == reply_to
-    assert any(isinstance(child, Activity) and len(child.lanes) == 3 for child in page.panel.get_children())
+    assert page.panes.left_handle.get_mapped() and page.panes.right_handle.get_mapped()
+    assert any(isinstance(child, Activity) and len(child.lanes) == 4 for child in page.panel.get_children())
+    assert page.panel.graph.selection == page.rows[-1]["id"]
+    assert {key: label.get_text() for key, label in page.panel.counts.items()} == {
+        "working": "1", "blocked": "1", "done": "1",
+    }
     snapshot(studio.window, directory, "message-boards")
 
 
@@ -280,9 +307,9 @@ def review(studio, plan, directory):
     _wait_for(lambda: tab.revision_count == 2, "first file change")
     visible_preview(tab, "document.body.innerText.includes('Friday handoff with Sam')")
     assert studio.sidebar._comments_count_label.get_text() == "2 open"
-    snapshot(studio.window, directory, "sepia-review-comments")
+    snapshot(studio.window, directory, "rose-pine-review-comments")
 
-    studio.set_theme("obsidian")
+    studio.set_theme("kanagawa")
     pilot = studio.note_store.create("pilot", "# Pilot feedback")
     studio.note_store.append_excerpt(
         "pilot-audience", pilot.id, pilot.revision,
@@ -299,13 +326,15 @@ def review(studio, plan, directory):
         ),
         "backlink to the earlier pilot size",
     )
-    snapshot(studio.window, directory, "hero-obsidian-studio")
+    snapshot(studio.window, directory, "kanagawa-context")
 
     studio.sidebar.set_active_tab("comments")
+    studio.set_theme("monokai")
     tab.show_since_reviewed("split")
     visible_preview(
         tab, "!!document.querySelector('.diff-word') && document.body.innerText.includes('Rollback')"
     )
+    assert tab._diff_mode == "split" and tab.theme_id == "monokai"
     snapshot(studio.window, directory, "visual-diff-review")
 
 
@@ -336,8 +365,11 @@ def main(scene, directory):
         plan.write_text(REVIEW)
     elif scene == "agentic-env-folio":
         files = [str(skill)]
-    split = scene == "split-paper-editor"
-    theme = {"review": "sepia", "split-paper-editor": "paper"}.get(scene, "folio")
+    split = scene == "split-tokyo-night-editor"
+    theme = {
+        "review": "rose-pine", "split-tokyo-night-editor": "tokyo-night",
+        "message-boards": "nord", "live-clipboard": "catppuccin",
+    }.get(scene, "folio")
     app = MarkdownViewerApp(
         LaunchOptions(
             files=files, theme=theme, watch=scene == "review", mode="split" if split else "preview"
@@ -348,9 +380,11 @@ def main(scene, directory):
 
     def capture(studio):
         studio.window.move(12, 12)
+        assert studio.resolved_theme == theme and studio._rail.get_visible()
         if not files:
             studio.window.resize(960, 672)
             assert studio.welcome_view.get_visible()
+            assert len(studio.welcome_view._recent_list.get_children()) == len(SAMPLES)
         else:
             studio.window.resize(1290, 758)
             if scene == "live-clipboard":
@@ -371,7 +405,12 @@ def main(scene, directory):
                 studio.sidebar.set_active_tab("outline")
                 if split:
                     assert tab.view_mode == "split"
-                    visible_preview(tab, "!!document.querySelector('table')")
+                    tab.source_view.grab_focus()
+                    tab.source_buffer.place_cursor(tab.source_buffer.get_iter_at_line(11))
+                    visible_preview(tab, "!!document.querySelector('table') && document.documentElement.dataset.theme === 'tokyo-night'")
+                    assert tab.source_buffer.get_style_scheme().get_id() == "markveil-tokyo-night"
+                    assert min(tab._source_scrolled.get_allocated_width(),
+                               tab._preview_scrolled.get_allocated_width()) > 410
                 else:
                     visible_preview(tab, "!!document.querySelector('.mermaid.rendered svg')")
         snapshot(studio.window, directory, scene)

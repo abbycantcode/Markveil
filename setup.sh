@@ -69,10 +69,16 @@ import mdviewer
 import mdviewer.markdown_engine
 import mdviewer.sanitizer
 import mdviewer.cli
+from mdviewer.themes import THEME_ORDER
 
 root = '$SCRIPT_DIR'
 py_compile.compile(os.path.join(root, 'md_viewer.py'), doraise=True)
 
+for name in ('studio.css', 'document.css', *(theme + '.xml' for theme in THEME_ORDER)):
+    assert os.path.isfile(os.path.join(root, 'assets', 'styles', name)), f'Missing theme asset {name}'
+assert os.path.isfile(os.path.join(root, 'assets', 'artwork', 'horizon.svg')), 'Missing dashboard artwork'
+for name in ('Geist.ttf', 'GeistMono.ttf', 'Geist.woff2', 'GeistMono.woff2', 'OFL.txt'):
+    assert os.path.isfile(os.path.join(root, 'assets', 'vendor', 'geist', name)), f'Missing type asset {name}'
 for name in ('index.html', 'board.css', 'board.js'):
     assert os.path.isfile(os.path.join(root, 'assets', 'boards', name)), f'Missing board asset {name}'
 assets_dir = os.path.join(root, 'assets', 'vendor')

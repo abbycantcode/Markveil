@@ -36,7 +36,8 @@ Restore the previous index if the error rate exceeds 1% for five minutes.
 
 def record(directory):
     subprocess.run(["xsetroot", "-cursor_name", "left_ptr"], check=True)
-    p = Path.home() / "Release plan.md"
+    p = Path.home() / "Library" / "Release plan.md"
+    p.parent.mkdir()
     before = PLAN
     second = before.replace("10%", "25%")
     third = second.replace("Friday handoff", "Friday handoff with Sam")
@@ -61,6 +62,8 @@ def record(directory):
         _wait_for(lambda: not tab.webview.is_loading(), "waiting for preview")
         _pump_events(1.1)
         assert tab.watch_enabled and tab.revision_count == 1
+        assert studio._rail.get_mapped() and studio.sidebar.get_active_tab() == "comments"
+        assert tab._watch_mark_btn.get_accessible().get_name() == "Mark reviewed"
         assert len(tab.review_session.list()) == 1
         w = studio.window.get_window()
         if (w.get_width(), w.get_height()) != (1280, 800):
@@ -182,7 +185,7 @@ def record(directory):
             (resolve,) = [item for item in buttons(menu.items) if item.get_label() == "Resolve"]
             click(resolve, pause=0.85)
             assert tab.review_session.list()[0].resolved
-            assert studio.sidebar._comments_count_label.get_text() == "0 open"
+            assert studio.sidebar._comments_count_label.get_text() == "All resolved"
             glide((501, 620))
             check_window(studio.window)
             assert time.monotonic() - start < SECONDS - 1, "Missing resolved state"

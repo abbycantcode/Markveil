@@ -2,7 +2,7 @@
 
 Thanks for your interest in contributing to Markveil. Bug fixes, packaging contributions (AUR, Flatpak, Nix, RPM), accessibility improvements, and focused feature PRs are welcome.
 
-For interface changes, follow the [Markveil design guidelines](DESIGN.md). Keep secondary actions in menus and check both narrow and desktop layouts before submitting a PR.
+For interface changes, see [Appearance and layout](docs/appearance.md) for theme sources, generation commands and the desktop test matrix. Check real GTK windows at narrow and desktop sizes.
 
 See [Releasing Markveil](docs/releases.md) for automatic captures, previewing a release and recovering from a failed check. Merging a version increase to `main` starts publication.
 
@@ -35,7 +35,7 @@ Run the full test suite (unit tests plus real GTK3 + WebKit2 GUI smoke tests):
 In a headless terminal or CI environment without a desktop session, run the GUI tests under Xvfb and D-Bus:
 
 ```bash
-WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 \
+MARKVEIL_TEST_X11=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 \
   xvfb-run -a -s "-screen 0 1440x900x24" \
   dbus-run-session -- .venv/bin/python -m pytest -v
 ```
@@ -43,8 +43,10 @@ WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 \
 Run lint and shell syntax checks before opening a PR:
 
 ```bash
-ruff check --select E4,E7,E9,F mdviewer/ tests/ md_viewer.py
-bash -n setup.sh markveil mdv md-viewer md-viewer-clipboard
+ruff check --select E4,E7,E9,F mdviewer/ tests/ scripts/ md_viewer.py
+for file in setup.sh markveil mdv md-viewer md-viewer-clipboard scripts/*.sh packaging/aur/*.sh packaging/aur/PKGBUILD; do
+    bash -n "$file" || exit 1
+done
 ```
 
 ## Architecture overview
@@ -63,8 +65,10 @@ bash -n setup.sh markveil mdv md-viewer md-viewer-clipboard
 | `mdviewer/review_comments.py` | `*.review.md` sidecar creation, parsing, and round-trip export |
 | `mdviewer/clipboard.py` | HTML-to-Markdown conversion, Wayland/X11 backends, bounded history |
 | `mdviewer/agent_cli.py` | Async local coding-agent CLI runner (`shell=False`, desktop-safe `PATH`) |
-| `mdviewer/themes.py` / `gtk_styles.py` | Folio, Paper, Obsidian, Sepia, and Nordic themes + scoped GTK3 CSS |
-| `assets/vendor/` | Bundled offline KaTeX and Mermaid assets |
+| `mdviewer/themes.py` / `gtk_styles.py` | Seven shared palettes, document colors and scoped GTK3 CSS |
+| `mdviewer/board_layout.py` / `board_team.py` | Responsive board panes, participant details and the reply timeline |
+| `mdviewer/clip_views.py` | Shared picker and Live Clipboard rows, text preview and divider sizing |
+| `assets/vendor/` | Bundled offline Geist fonts, KaTeX and Mermaid assets |
 | `packaging/` | Distro packaging definitions (e.g. `packaging/aur/PKGBUILD`) |
 
 ## Security invariants to preserve

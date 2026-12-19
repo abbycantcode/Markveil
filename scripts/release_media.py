@@ -17,10 +17,10 @@ DEMO = "docs/demo/markveil-watch-review"
 GALLERY = (
     "documents",
     "agentic-env-folio",
-    "sepia-review-comments",
-    "split-paper-editor",
+    "rose-pine-review-comments",
+    "split-tokyo-night-editor",
     "visual-diff-review",
-    "hero-obsidian-studio",
+    "kanagawa-context",
 )
 IMAGES = tuple(
     f"docs/screenshots/{name}.png"
@@ -39,7 +39,7 @@ def capture(stage):
         "folio-studio",
         "documents",
         "agentic-env-folio",
-        "split-paper-editor",
+        "split-tokyo-night-editor",
         "clipboard-history",
         "message-boards",
         "live-clipboard",
@@ -154,14 +154,14 @@ def documents(current):
         (ROOT / README).read_text(),
         "demo",
         f"In this {SECONDS}-second recording of Markveil **v{current}**, the reviewer checks two edits "
-        "together. The first expands the pilot from 10% to 25% of readers. The second names Sam for "
-        "the Friday handoff.",
+        "side by side, marks the revision reviewed and resolves a comment. The pilot expands from "
+        "10% to 25% of readers and Sam takes the Friday handoff.",
     )
     clipboard = caption(
         (ROOT / CLIPBOARD).read_text(),
         "picker",
         f"The [v{current} picker screenshot](screenshots/clipboard-history.png) shows "
-        "**All capture paused** with six sample clips still available. In the picker menu, "
+        "a note, list, table, Markdown, code and link with **All capture paused**. In the picker menu, "
         "**Resume all capture** restores the previous history and project settings.",
     )
     for name in (*IMAGES, f"{DEMO}.gif"):
@@ -200,7 +200,8 @@ def verify_media(path):
         if (w, h) != (1280, 800) or abs(float(stream["duration"]) - SECONDS) > 0.1:
             raise ValueError(f"Wrong recording dimensions or duration: {path}")
     elif path.stem == "clipboard-history":
-        if not (420 <= w <= 520 and 380 <= h <= 480):
+        # The two-line results use a 508 × 524 client area, plus GTK chrome.
+        if abs(w - 518) > 16 or abs(h - 582) > 20:
             raise ValueError("Unexpected clipboard picker dimensions")
     elif (
         abs(w - (970 if path.stem == "documents" else 1300)) > 16
