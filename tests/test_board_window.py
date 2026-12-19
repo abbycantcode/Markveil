@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from mdviewer.board_window import BoardWindow, BoardStore, Sender, Gtk, Gdk, GLib
+from mdviewer.board_window import BoardPage, BoardStore, Sender, Gtk, Gdk, GLib
 
 
 def _pump(until=lambda: True):
@@ -34,11 +34,22 @@ def test_interactive_boards(theme, tmp_path):
         except BaseException as exc:
             errors.append(exc)
         finally:
-            win.destroy()
+            win.get_toplevel().destroy()
             app.quit()
         return False
 
-    app.connect("activate", lambda a: GLib.idle_add(exercise, BoardWindow(a, store, theme)))
+    def activate(a):
+        window = Gtk.ApplicationWindow(application=a)
+        window.set_default_size(1110, 710)
+        page = BoardPage(store, theme)
+        header = Gtk.HeaderBar()
+        header.pack_end(page.actions)
+        window.set_titlebar(header)
+        window.add(page)
+        window.show()
+        GLib.idle_add(exercise, page)
+
+    app.connect("activate", activate)
     app.run(["boards-test"])
     if errors:
         raise errors[0]
@@ -81,7 +92,7 @@ def _interact(win, store):
     assert store.read(first)[-1]["state"] == "working"
     assert not win.state and not store.read(second)
 
-    win.resize(540, 670)
+    win.get_toplevel().resize(540, 670)
     _pump(lambda: win.chat.get_allocated_width() == 540 and not win.team.get_mapped())
     win.team_button.clicked()
     _pump(lambda: win.team.get_allocated_width() == 540)
@@ -103,3 +114,47 @@ def _interact(win, store):
     assert win.send.is_sensitive()
     win.send.clicked()
     assert store.read(first)[-1]["text"] == "keep this draft"
+
+
+def test_remote_loading_does_not_block_studio(tmp_path):
+    from threading import Event
+
+    from mdviewer.board_host import OwnerClient
+
+    if not Gtk.init_check()[0]:
+        pytest.skip("GTK display required")
+    store = BoardStore(tmp_path / "boards.sqlite3")
+    first = store.create("Studio", "Documentation")
+    second = store.create("Studio", "Release review")
+    store.post(second, Sender("Writer", "studio"), "Latest message")
+    release = Event()
+
+    class Remote(OwnerClient):
+        def boards(self):
+            assert release.wait(4)
+            return store.boards()
+
+        def read(self, board):
+            return store.read(board)
+
+        def team(self, board):
+            return store.team(board)
+
+    window = Gtk.Window()
+    page = BoardPage(Remote(tmp_path), "folio")
+    window.add(page)
+    try:
+        window.show()
+        assert page._loading and not page.rows
+        release.set()
+        _pump(lambda: not page._loading)
+        assert page.active == second and page.rows == store.read(second)
+        page.select(first)
+        page.select(second)
+        _pump(lambda: not page._loading)
+        assert page.active == second and page.rows == store.read(second)
+        window.hide()
+        assert not page.timer
+    finally:
+        release.set()
+        window.destroy()

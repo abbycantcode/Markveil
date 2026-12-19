@@ -25,6 +25,7 @@ from mdviewer.history_ipc import (  # noqa: E402
 from mdviewer.history_picker import Picker  # noqa: E402
 from mdviewer.history_projects import ProjectSession  # noqa: E402
 from mdviewer.history_shortcut import is_gnome  # noqa: E402
+from mdviewer.history_studio import StudioSessions  # noqa: E402
 from mdviewer.history_x11 import X11Capture  # noqa: E402
 
 _RESTORE_TARGETS = ("UTF8_STRING", "text/plain;charset=utf-8", "text/plain")
@@ -86,6 +87,7 @@ class HistoryApplication(Gtk.Application):
         )
         self._mirroring_project = False
         self._published_projects = ()
+        self.studios = StudioSessions(self)
 
     def do_startup(self) -> None:
         Gtk.Application.do_startup(self)
@@ -132,6 +134,8 @@ class HistoryApplication(Gtk.Application):
         self._update_hold()
 
     def do_shutdown(self) -> None:
+        for viewer in tuple(self.studios.viewers):
+            self.studios.disconnect(viewer)
         self.project_session.shutdown()
         if self._ipc_registration:
             self.get_dbus_connection().unregister_object(self._ipc_registration)
@@ -238,7 +242,7 @@ class HistoryApplication(Gtk.Application):
     def _update_hold(self) -> None:
         hold = bool(
             (self.preferences.enabled and self.capture is not None)
-            or self.history.entries or self.projects or self._owned_text or self.disable_pending
+            or self.history.entries or self.projects or self.studios.viewers or self._owned_text or self.disable_pending
         )
         if hold != self._held:
             self._held = hold
@@ -248,6 +252,7 @@ class HistoryApplication(Gtk.Application):
                 self.release()
 
     def _notify(self) -> None:
+        self.studios.changed()
         if self.picker:
             self.picker.schedule_refresh()
 
@@ -281,6 +286,9 @@ class HistoryApplication(Gtk.Application):
         self._update_hold()
 
     def _ipc_call(self, _bus, sender, _path, _interface, method, value, invocation) -> None:
+        if method == "Studio":
+            self.studios.handle(_bus, sender, value, invocation)
+            return
         if method == "BridgeOffer":
             if (isinstance(self.capture, GnomeCapture) and not self.locked and not self.all_paused
                     and (self.active_project or self.preferences.enabled)):
@@ -399,14 +407,14 @@ class HistoryApplication(Gtk.Application):
     def active_project(self):
         return self.project_session.active
 
-    def create_project(self, title: str) -> bool:
+    def create_project(self, title: str, *, embedded: bool = False) -> bool:
         if self.locked or self.all_paused:
             return False
         if not self.capture_available and not native_x11():
             self.report(BRIDGE_UNAVAILABLE if gnome_wayland() else "Background capture is unavailable on this desktop.")
             return False
         self.status = ""
-        return self.project_session.create(title)
+        return self.project_session.create(title, embedded=embedded)
 
     def project_action(self, token: str, action: str, *, timestamp: int = 0) -> None:
         if self.locked or token not in self.projects:
@@ -531,8 +539,8 @@ class HistoryApplication(Gtk.Application):
         if self.picker is not None:
             self.picker.destroy()
 
-    def restore(self, entry: HistoryEntry) -> None:
-        if self.locked or self.picker is None:
+    def restore(self, entry: HistoryEntry, *, studio: bool = False) -> str | None:
+        if self.locked or (not studio and self.picker is None):
             return
         entry = self.history.find(entry.text)
         if entry is None:
@@ -540,16 +548,19 @@ class HistoryApplication(Gtk.Application):
             return
         if (self.preferences.enabled or self.active_project) and isinstance(self.capture, GnomeCapture) and self.capture.available:
             if self.capture.restore(entry.text):
-                self._complete_restore(entry)
+                self._complete_restore(entry, studio=studio)
             else:
                 self.report("GNOME Shell could not restore this clipboard entry.")
             return
-        display = self.picker.get_display()
+        display = Gdk.Display.get_default() if studio else self.picker.get_display()
+        if studio and display.__gtype__.name != "GdkX11Display":
+            # On Wayland only the focused Studio can own a manual clipboard write.
+            return "focused"
         if display.__gtype__.name != "GdkX11Display" and not self.picker.is_active():
             self.report("The picker must have focus to copy on this desktop.")
             return
         if self._owner is None:
-            self._owner = Gtk.Invisible.new_for_screen(self.picker.get_screen())
+            self._owner = Gtk.Invisible.new_for_screen(display.get_default_screen())
             self._owner.realize()
             self._set_restore_targets(_RESTORE_TARGETS)
             self._owner.connect("selection-get", self._selection_get)
@@ -567,13 +578,15 @@ class HistoryApplication(Gtk.Application):
             if all(ord(char) <= 255 for char in entry.text):
                 targets = (*targets, "STRING")
             self._set_restore_targets(targets)
-        self._complete_restore(entry)
+        self._complete_restore(entry, studio=studio)
 
-    def _complete_restore(self, entry: HistoryEntry) -> None:
+    def _complete_restore(self, entry: HistoryEntry, *, studio: bool = False) -> None:
         self.current = self.history.add(entry.text, entry.source)
         self._update_hold()
-        self.status = ""
-        self.picker.destroy()
+        self.status = "Copied to clipboard." if studio else ""
+        if not studio:
+            self.picker.destroy()
+        self._notify()
 
     def _set_restore_targets(self, names: tuple[str, ...]) -> None:
         Gtk.selection_clear_targets(self._owner, Gdk.SELECTION_CLIPBOARD)
@@ -612,7 +625,7 @@ def _admit_pipe(app: HistoryApplication) -> None:
         app.admit(text, was_html, explicit)
 
 
-def run_picker(*, service: bool = False, record: bool = False) -> int:
+def run_picker(*, service: bool = False, record: bool = False, attach: bool = False) -> int:
     if service and not load_preferences().enabled:
         return 0
     ok, _ = Gtk.init_check([])
@@ -633,7 +646,11 @@ def run_picker(*, service: bool = False, record: bool = False) -> int:
         if not service:
             print("Markveil History needs the graphical session bus.", file=sys.stderr)
         return int(not service)
+    if attach and not app.get_is_remote():
+        # Leave time for the viewer to subscribe even with capture disabled.
+        app.hold()
+        GLib.timeout_add_seconds(5, app.release)
     if record:
         _admit_pipe(app)
-    arguments = [sys.argv[0], "--service"] if service or record else [sys.argv[0]]
+    arguments = [sys.argv[0], "--service"] if service or record or attach else [sys.argv[0]]
     return int(app.run(arguments))

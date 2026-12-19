@@ -101,27 +101,39 @@ def _file_labels(paths: set[str]) -> dict[str, str]:
     return labels
 
 
+class _StudioHeader(Gtk.HeaderBar):
+    def do_get_preferred_width(self):
+        # Let a resize cross the breakpoint at which labels collapse to icons.
+        minimum, natural = Gtk.HeaderBar.do_get_preferred_width(self)
+        return min(minimum, 520 if self.get_custom_title().get_visible() else 360), natural
+
+
 class _ViewModeSelector(Gtk.Box):
     """Keyboard-navigable view modes with a compact icon-only presentation."""
 
-    def __init__(self, on_change: Callable[[str], None]) -> None:
+    def __init__(self, on_change: Callable[[str], None], *, workspace=False) -> None:
         super().__init__(spacing=1, valign=Gtk.Align.CENTER)
-        self.get_style_context().add_class("mode-selector")
-        self.get_accessible().set_name("View mode")
+        self.get_style_context().add_class("workspace-tabs" if workspace else "mode-selector")
+        self.get_accessible().set_name("Workspace tabs" if workspace else "View mode")
         self._buttons: dict[str, Gtk.RadioButton] = {}
         self._labels: list[Gtk.Label] = []
         group = None
-        for mode, name, icon in (
+        choices = (
+            ("documents", "Documents", "text-x-generic-symbolic"),
+            ("boards", "Message Boards", "markveil-comments-symbolic"),
+            ("clipboard", "Live Clipboard", "edit-paste-symbolic"),
+        ) if workspace else (
             ("preview", "Preview", "view-reveal-symbolic"),
             ("split", "Split", "markveil-split-symbolic"),
             ("edit", "Edit", "document-edit-symbolic"),
-        ):
+        )
+        for index, (mode, name, icon) in enumerate(choices, 1):
             button = Gtk.RadioButton.new_from_widget(group)
             group = button
             button.set_mode(False)
             button.set_focus_on_click(False)
-            button.set_tooltip_text(f"{name} view (Ctrl+E to cycle)")
-            button.get_accessible().set_name(f"{name} view")
+            button.set_tooltip_text(f"{name} (Alt+{index})" if workspace else f"{name} view (Ctrl+E to cycle)")
+            button.get_accessible().set_name(name if workspace else f"{name} view")
             content = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
             content.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU), False, False, 0)
             label = Gtk.Label(label=name)
@@ -199,7 +211,10 @@ class MarkdownViewerApp(Gtk.Application):
         self._file_titles: dict[str, str] = {}
         self._closed_tabs: deque[_ClosedTab] = deque(maxlen=20)
         self._document_rows: dict[DocumentTab, Gtk.ListBoxRow] = {}
-        self._project_document: ProjectDocument | None = None
+        self._project_documents: set[ProjectDocument] = set()
+        self._workspace = "documents"
+        self._tools = {}
+        self._document_focus = None
 
     # ------------------------------------------------------------------
     # Gtk.Application Lifecycle
@@ -224,6 +239,7 @@ class MarkdownViewerApp(Gtk.Application):
             cwd = Path(command_line.get_cwd() or ".")
             paths = [str(cwd / Path(name).expanduser()) for name in options.files]
             self._open_launch_files(replace(options, files=paths))
+            self._show_workspace(options.workspace)
         self.window.present()
         return 0
 
@@ -259,6 +275,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._process_launch_options()
         if self.get_active_tab() is None:
             self._show_welcome()
+        self._show_workspace(self.launch_options.workspace)
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
 
@@ -353,7 +370,9 @@ class MarkdownViewerApp(Gtk.Application):
 
         self._main_paned.pack1(self.sidebar, False, False)
         self._main_paned.pack2(self._content_stack, True, False)
-        root.pack_start(self._main_paned, True, True, 0)
+        self._workspaces = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self._workspaces.add_named(self._main_paned, "documents")
+        root.pack_start(self._workspaces, True, True, 0)
 
         # Bottom StatusBar
         self._build_statusbar(root)
@@ -381,7 +400,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._content_stack.set_visible_child_name("welcome")
 
     def _build_headerbar(self, win: Gtk.ApplicationWindow) -> None:
-        hb = Gtk.HeaderBar(spacing=4)
+        hb = _StudioHeader(spacing=4)
         hb.set_show_close_button(True)
         hb.get_style_context().add_class("main-headerbar")
 
@@ -391,6 +410,8 @@ class MarkdownViewerApp(Gtk.Application):
         self._location.set_max_width_chars(24)
         self._location.get_style_context().add_class("location")
 
+        self._workspace_tabs = _ViewModeSelector(self._show_workspace, workspace=True)
+        hb.pack_start(self._workspace_tabs)
         self._sidebar_btn = Gtk.ToggleButton()
         self._sidebar_btn.set_image(
             Gtk.Image.new_from_icon_name("sidebar-show-symbolic", Gtk.IconSize.BUTTON)
@@ -435,6 +456,10 @@ class MarkdownViewerApp(Gtk.Application):
             lambda button: button.set_tooltip_text(None if button.get_active() else menu_label),
         )
         hb.pack_end(self._menu_btn)
+        self._tool_actions = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self._tool_actions.get_style_context().add_class("tool-actions")
+        self._tool_actions.set_no_show_all(True)
+        hb.pack_end(self._tool_actions)
 
         self._search_btn = Gtk.Button.new_from_icon_name(
             "edit-find-symbolic", Gtk.IconSize.BUTTON
@@ -783,7 +808,7 @@ class MarkdownViewerApp(Gtk.Application):
             if tab and opts.mode != "preview" and tab.view_mode != opts.mode:
                 tab.set_view_mode(opts.mode)
 
-    def _open_clipboard_project(self, token: str) -> None:
+    def _open_clipboard_project(self, token: str, *, embedded: bool = False) -> None:
         def unavailable() -> None:
             self.show_status_toast("Could not connect to the clipboard project.")
 
@@ -791,25 +816,26 @@ class MarkdownViewerApp(Gtk.Application):
         if connection is None:
             unavailable()
             return
-        self._project_document = ProjectDocument(
+        self._project_documents.add(ProjectDocument(
             connection, token,
             lambda filename: self._add_tab(self._create_document_tab(
                 display_name=filename, clipboard_project=True,
             )),
             self._present_project_document,
-            unavailable,
-        )
+            unavailable, embedded=embedded, detached=self._project_documents.discard,
+        ))
 
     def _present_project_document(self, tab: DocumentTab) -> None:
         if self.window is not None and self.notebook is not None:
             page = self.notebook.page_num(tab)
             if page >= 0:
+                self._show_workspace("documents")
                 self.notebook.set_current_page(page)
                 self.window.present()
 
     def _release_project_document(self, tab: DocumentTab | None = None) -> None:
-        if self._project_document is not None:
-            self._project_document.release(tab)
+        for document in tuple(self._project_documents):
+            document.release(tab)
 
     def _restore_session(self) -> None:
         assert self.notebook is not None
@@ -1151,6 +1177,7 @@ class MarkdownViewerApp(Gtk.Application):
 
     def _add_tab(self, tab: DocumentTab) -> DocumentTab:
         assert self.notebook is not None and self.sidebar is not None
+        self._show_workspace("documents")
         label_box = self._document_label(tab)
         page_idx = self.notebook.append_page(tab, label_box)
         row = Gtk.ListBoxRow()
@@ -1223,6 +1250,7 @@ class MarkdownViewerApp(Gtk.Application):
         if self.notebook is not None:
             for idx, existing in enumerate(self.get_all_tabs()):
                 if existing.current_file == resolved:
+                    self._show_workspace("documents")
                     self.notebook.set_current_page(idx)
                     if section:
                         anchor = _parse_line_anchor(section)
@@ -1287,6 +1315,7 @@ class MarkdownViewerApp(Gtk.Application):
     ) -> DocumentTab | None:
         existing = self._find_note_tab(note_id)
         if existing is not None:
+            self._show_workspace("documents")
             if existing is self.get_active_tab():
                 existing.refresh_note()
             else:
@@ -1523,6 +1552,8 @@ class MarkdownViewerApp(Gtk.Application):
                 )
         try:
             self._css_provider.load_from_data(css.encode("utf-8"))
+            if "boards" in self._tools:
+                self._tools["boards"].apply_theme(self.resolved_theme)
         except Exception as exc:
             print(f"[markveil] Failed to load GTK CSS: {exc}", file=sys.stderr)
 
@@ -1558,8 +1589,54 @@ class MarkdownViewerApp(Gtk.Application):
     # ------------------------------------------------------------------
     # Chrome & State Synchronization
     # ------------------------------------------------------------------
+    def _show_workspace(self, name: str) -> None:
+        if name == self._workspace:
+            return
+        if name != "documents" and name not in self._tools:
+            if name == "boards":
+                from mdviewer.board_host import open_store
+                from mdviewer.board_window import BoardPage
+
+                page = BoardPage(open_store(), self.resolved_theme)
+            else:
+                from mdviewer.live_clipboard import ClipboardPage
+
+                page = ClipboardPage(self)
+            self._tools[name] = page
+            self._workspaces.add_named(page, name)
+            self._tool_actions.add_named(page.actions, name)
+        if self._workspace == "documents":
+            self._document_focus = self.window.get_focus()
+        self._workspace = name
+        self._workspaces.set_visible_child_name(name)
+        self._workspace_tabs.set_active_id(name)
+        if name != "documents":
+            self._tool_actions.set_visible_child_name(name)
+        self._sync_chrome_visibility()
+        self._sync_ui_for_active_tab()
+        if name == "clipboard":
+            self._tools[name].focus_search()
+        elif name == "documents":
+            focus = self._document_focus
+            if focus and focus.get_mapped() and focus.get_toplevel() == self.window:
+                focus.grab_focus()
+            self._document_focus = None
+
+    def _fit_header(self, width: int) -> None:
+        document = self._workspace == "documents" and self.get_active_tab() is not None
+        style = self.window.get_titlebar().get_style_context()
+        if width < 700:
+            style.add_class("compact")
+        else:
+            style.remove_class("compact")
+        self._workspace_tabs.set_compact(width < (1030 if document else 800))
+        self._location.set_visible(document and width >= 760 and
+                                   (not self.config.sidebar_visible or width >= 1240))
+
     def _sync_chrome_visibility(self) -> None:
-        tab = self.get_active_tab()
+        document = self._workspace == "documents"
+        self._tool_actions.set_visible(not document)
+        tab = self.get_active_tab() if document else None
         has_tab = tab is not None
         editing_controls = has_tab and not self.quick_mode and not tab.readonly
         show_sidebar = has_tab and not self.quick_mode and self.config.sidebar_visible
@@ -1567,7 +1644,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._open_btn.set_visible(has_tab)
         self._search_btn.set_visible(has_tab)
         self._sidebar_btn.set_visible(has_tab and not self.quick_mode)
-        self._location.set_visible(not show_sidebar or not self._narrow_window)
+        self._fit_header(self.window.get_allocated_width() if self.window.get_mapped() else self.config.window_width)
         self._save_btn.set_visible(editing_controls)
         self._mode_selector.set_visible(editing_controls and not tab.diff_active)
         self._watch_btn.set_visible(has_tab and not self.quick_mode and bool(tab.current_file))
@@ -1597,7 +1674,7 @@ class MarkdownViewerApp(Gtk.Application):
     def _sync_statusbar_visibility(self) -> None:
         show_controls = (
             not self.quick_mode and self.config.status_bar_visible
-            and self.get_active_tab() is not None
+            and self.get_active_tab() is not None and self._workspace == "documents"
         )
         self._reading_stats.set_visible(
             show_controls and bool(self._reading_stats.get_text()) and not self._toast_lbl.get_text()
@@ -1616,6 +1693,10 @@ class MarkdownViewerApp(Gtk.Application):
         self._sync_statusbar_visibility()
 
     def _sync_ui_for_active_tab(self) -> None:
+        if self._workspace != "documents":
+            name = "Message Boards" if self._workspace == "boards" else "Live Clipboard"
+            self.window.set_title(f"{name} — Markveil")
+            return
         tab = self.get_active_tab()
         self._suppress_ui_signals = True
         try:
@@ -1764,11 +1845,10 @@ class MarkdownViewerApp(Gtk.Application):
         fc.destroy()
 
     def action_clipboard_history(self) -> None:
-        if not _clipboard_mod.show_clipboard_history():
-            self.show_status_toast("Could not open Clipboard History.")
+        self._show_workspace("clipboard")
 
     def _park_unavailable(self, tab: DocumentTab) -> str:
-        if self._project_document and self._project_document.is_bound(tab):
+        if any(doc.is_bound(tab) for doc in self._project_documents):
             return "This document is attached to a clipboard recording."
         if (tab.clipboard_mode or tab.clipboard_project) and not tab.current_file:
             return "This clipboard capture is temporary."
@@ -1825,12 +1905,7 @@ class MarkdownViewerApp(Gtk.Application):
             self.resume_work(group_id)
 
     def action_boards(self) -> None:
-        from mdviewer.history_ipc import launch
-
-        try:
-            launch(["--boards"])
-        except OSError as exc:
-            self.show_status_toast(f"Could not open Message Boards: {exc}")
+        self._show_workspace("boards")
 
     def action_quick_note(self) -> None:
         from mdviewer.history_ipc import launch
@@ -2503,6 +2578,7 @@ class MarkdownViewerApp(Gtk.Application):
         self, win: Gtk.Window, _event: Gdk.EventConfigure
     ) -> bool:
         w, h = win.get_size()
+        self._fit_header(w)
         compact = w < 860
         if compact != self._compact_header:
             self._compact_header = compact
@@ -2512,7 +2588,6 @@ class MarkdownViewerApp(Gtk.Application):
         narrow = w < _NARROW_WIDTH
         if narrow != self._narrow_window:
             self._narrow_window = narrow
-            self._location.set_visible(not self.sidebar.get_visible() or not narrow)
             if self.welcome_view is not None:
                 self.welcome_view.set_compact(narrow)
         if (
@@ -2549,6 +2624,8 @@ class MarkdownViewerApp(Gtk.Application):
     def _on_window_delete(self, _win: Gtk.Window, _event: Gdk.Event) -> bool:
         if self._session_saved_on_exit:
             return False
+        if "boards" in self._tools and self._tools["boards"].cancel_close():
+            return True
         assert self.notebook is not None
         tabs = self.get_all_tabs()
         active = self.get_active_tab()
@@ -2646,6 +2723,25 @@ class MarkdownViewerApp(Gtk.Application):
         alt = bool(state & Gdk.ModifierType.MOD1_MASK)
         keyval = event.keyval
         key_lower = Gdk.keyval_to_lower(keyval)
+
+        if state == Gdk.ModifierType.MOD1_MASK and keyval in (Gdk.KEY_1, Gdk.KEY_2, Gdk.KEY_3):
+            self._show_workspace(("documents", "boards", "clipboard")[keyval - Gdk.KEY_1])
+            return True
+        if self._workspace != "documents":
+            if ctrl and not alt and not shift:
+                if key_lower == Gdk.KEY_w:
+                    self._show_workspace("documents")
+                    return True
+                if key_lower == Gdk.KEY_f and self._workspace == "clipboard":
+                    self._tools["clipboard"].focus_search()
+                    return True
+                if key_lower in (Gdk.KEY_q, Gdk.KEY_n, Gdk.KEY_o, Gdk.KEY_t):
+                    {Gdk.KEY_q: self.window.close, Gdk.KEY_n: self.action_new_tab,
+                     Gdk.KEY_o: self.action_open_file, Gdk.KEY_t: self.cycle_theme}[key_lower]()
+                    return True
+            if self._workspace == "clipboard":
+                return self._tools["clipboard"]._window_key(_win, event)
+            return False
 
         # Studio handles shortcuts here before the focused source view sees them.
         if ctrl or alt or state & Gdk.ModifierType.SUPER_MASK:

@@ -41,7 +41,7 @@ def _selector(name, choices):
 
 class ClipBatchWindow(Gtk.Window):
     def __init__(self, picker):
-        super().__init__(title="Select clips", transient_for=picker, modal=True, destroy_with_parent=True)
+        super().__init__(title="Select clips", transient_for=picker.get_toplevel(), modal=True, destroy_with_parent=True)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         self.set_default_size(500, 544)
         self.get_style_context().add_class("markveil-window")

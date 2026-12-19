@@ -297,3 +297,28 @@ def test_first_manual_capture_starts_a_quiet_session_owner(tmp_path, monkeypatch
         text=True, capture_output=True, timeout=8,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_live_clipboard_denies_unrelated_session_clients(tmp_path, monkeypatch):
+    from gi.repository import Gio, GLib
+
+    from mdviewer.history import launch_command, picker_id
+    from mdviewer.history_ipc import INTERFACE, object_path, send_entry
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_SEAT", f"unrelated-{os.getpid()}")
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    service = subprocess.Popen([*launch_command(), "--clipboard-history-attach"])
+    try:
+        until(lambda: send_entry("Synthetic private clip", False, explicit=True))
+        name = picker_id()
+        with pytest.raises(GLib.Error) as denied:
+            bus.call_sync(
+                name, object_path(name), INTERFACE, "Studio",
+                GLib.Variant("(s)", ('["snapshot", []]',)), GLib.VariantType.new("(s)"),
+                Gio.DBusCallFlags.NO_AUTO_START, 1000, None,
+            )
+        assert Gio.DBusError.get_remote_error(denied.value) == INTERFACE + ".Denied"
+    finally:
+        service.terminate()
+        service.wait(timeout=5)

@@ -31,8 +31,10 @@ class LaunchOptions:
     line: int | None = None
     section: str | None = None
     theme: str | None = None
+    workspace: str = "documents"
     clipboard_history: bool = False
     clipboard_history_service: bool = False
+    clipboard_history_attach: bool = False
     clipboard_history_shortcut: bool = False
     clipboard_history_install_gnome: bool = False
     clipboard_history_record: bool = False
@@ -98,6 +100,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Open files in read-only mode (disable editing/saving).",
     )
     clipboard_group = parser.add_mutually_exclusive_group()
+    clipboard_group.add_argument("--boards", action="store_const", dest="workspace", const="boards",
+                                 help="Open Message Boards in Studio.")
+    clipboard_group.add_argument("--live-clipboard", action="store_const", dest="workspace", const="clipboard",
+                                 help="Open Live Clipboard in Studio.")
     clipboard_group.add_argument(
         "--clipboard",
         action="store_true",
@@ -124,7 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Install the Clipboard Projects dock on GNOME.",
     )
     clipboard_group.add_argument("--clipboard-project", metavar="TOKEN", help=argparse.SUPPRESS)
-    for flag in ("service", "record", "draft"):
+    for flag in ("service", "record", "draft", "attach"):
         clipboard_group.add_argument(
             f"--clipboard-history-{flag}", action="store_true", help=argparse.SUPPRESS,
         )
@@ -204,7 +210,7 @@ def parse_args(
     stdin_text: str | None = None
 
     history_command = any((
-        ns.clipboard_history, ns.clipboard_history_service, ns.clipboard_history_record,
+        ns.clipboard_history, ns.clipboard_history_service, ns.clipboard_history_attach, ns.clipboard_history_record,
         ns.clipboard_history_shortcut, ns.clipboard_history_install_gnome,
         ns.install_project_dock,
     ))
@@ -238,6 +244,7 @@ def parse_args(
     elif (
         not files
         and not ns.clipboard
+        and not ns.workspace
         and not history_command
         and not ns.diff
         and not ns.git_diff
@@ -270,8 +277,10 @@ def parse_args(
         line=ns.line,
         section=ns.section,
         theme=ns.theme,
+        workspace=ns.workspace or "documents",
         clipboard_history=ns.clipboard_history,
         clipboard_history_service=ns.clipboard_history_service,
+        clipboard_history_attach=ns.clipboard_history_attach,
         clipboard_history_shortcut=ns.clipboard_history_shortcut,
         clipboard_history_install_gnome=ns.clipboard_history_install_gnome,
         clipboard_history_record=ns.clipboard_history_record,
@@ -290,10 +299,6 @@ def main(argv: list[str] | None = None) -> int:
         from mdviewer.board_cli import main as boards_main
 
         return boards_main(full_argv[2:])
-    if full_argv[1:] == ["--boards"]:
-        from mdviewer.board_window import run_boards
-
-        return run_boards(prog)
     options = parse_args(full_argv[1:])
 
     if options.quick_note:
@@ -328,11 +333,12 @@ def main(argv: list[str] | None = None) -> int:
         print(result.message, file=sys.stdout if result.registered else sys.stderr)
         return int(not result.registered)
 
-    if options.clipboard_history or options.clipboard_history_service or options.clipboard_history_record:
+    if (options.clipboard_history or options.clipboard_history_service
+            or options.clipboard_history_record or options.clipboard_history_attach):
         from mdviewer.history_app import run_picker
 
         return run_picker(
-            service=options.clipboard_history_service,
+            service=options.clipboard_history_service, attach=options.clipboard_history_attach,
             record=options.clipboard_history_record,
         )
 

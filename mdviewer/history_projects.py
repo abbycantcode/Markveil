@@ -20,6 +20,7 @@ class Project:
     ready: bool = False
     timeout: int = 0
     watch: int = 0
+    path: str = DOCUMENT_PATH
 
 
 class ProjectSession:
@@ -34,7 +35,7 @@ class ProjectSession:
         # Studio processes can finish loading in a different order from launch.
         self._requested: str | None = None
 
-    def create(self, title: str) -> bool:
+    def create(self, title: str, *, embedded: bool = False) -> bool:
         if len(self.items) >= MAX_PROJECTS:
             self.report("Close a project to start another.")
             return False
@@ -48,7 +49,10 @@ class ProjectSession:
         project = Project(title)
         self.items[token] = project
         try:
-            launch(["--clipboard-project", token])
+            if embedded:
+                project.path = DOCUMENT_PATH + "/p" + token
+            else:
+                launch(["--clipboard-project", token])
         except OSError:
             del self.items[token]
             self.report("Could not open the project document.")
@@ -167,7 +171,7 @@ class ProjectSession:
                     self.presented(project.owner, timestamp)
 
         self.connection().call(
-            project.owner, DOCUMENT_PATH, DOCUMENT_INTERFACE,
+            project.owner, project.path, DOCUMENT_INTERFACE,
             method, GLib.Variant("(s)", (text,)) if text is not None else None,
             GLib.VariantType.new("()"), Gio.DBusCallFlags.NO_AUTO_START, -1, None, finished,
         )

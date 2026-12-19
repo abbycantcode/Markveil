@@ -1,9 +1,10 @@
-"""Standalone GTK conversation window. No network or agent process runs here."""
+"""Message Boards workspace embedded in Studio."""
 
 from __future__ import annotations
 
 from datetime import datetime
 from itertools import groupby
+from threading import Thread
 
 import gi
 
@@ -11,13 +12,11 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
-from mdviewer.board_host import OwnerClient, open_store  # noqa: E402
+from mdviewer.board_host import OwnerClient  # noqa: E402
 from mdviewer.boards import BoardStore, MAX_TEXT, PAGE, Sender, STATES  # noqa: E402
 from mdviewer.board_team import badge, caption, populate_team, styled, timestamp  # noqa: E402
-from mdviewer.config import load_config  # noqa: E402
 from mdviewer.controls import ActionMenu, icon_button  # noqa: E402
-from mdviewer.gtk_styles import build_gtk_css, detect_system_dark, install_note_header  # noqa: E402
-from mdviewer.themes import THEMES, resolve_theme_id  # noqa: E402
+from mdviewer.themes import THEMES  # noqa: E402
 
 
 def _scroll(child):
@@ -44,16 +43,12 @@ class _Panes(Gtk.Box):
         return 320, max(320, Gtk.Box.do_get_preferred_width(self)[1])
 
 
-class BoardWindow(Gtk.ApplicationWindow):
-    def __init__(self, application, store: BoardStore | OwnerClient, theme):
-        super().__init__(title="Message Boards", application=application)
-        styled(self, "markveil-window", "boards")
+class BoardPage(Gtk.Box):
+    def __init__(self, store: BoardStore | OwnerClient, theme):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        styled(self, "boards")
         self.store = store
         self.theme = THEMES[theme]
-        self.set_default_size(1110, 710)
-        self.css = Gtk.CssProvider()
-        self.css.load_from_data(build_gtk_css(theme).encode())
-        Gtk.StyleContext.add_provider_for_screen(self.get_screen(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
         self.active = None
         self.boards = []
         self.rows = []
@@ -65,30 +60,31 @@ class BoardWindow(Gtk.ApplicationWindow):
         self._narrow = False
         self._older = False
         self._retry = False
+        self._loading = self._reload = False
         self._follow = False
         self._destroyed = False
 
-        header = install_note_header(self)
+        self.actions = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
         self.switcher = Gtk.ToggleButton()
         self.switcher.set_image(Gtk.Image.new_from_icon_name("view-list-symbolic", Gtk.IconSize.MENU))
         self.switcher.set_tooltip_text("Switch boards")
         self.switcher.get_accessible().set_name("Switch boards")
-        header.pack_start(self.switcher)
+        self.actions.add(self.switcher)
         self.create = icon_button("list-add-symbolic", "New board")
         self.create.connect("clicked", self._create)
-        header.pack_start(self.create)
+        self.actions.add(self.create)
         self.menu = ActionMenu("Board options")
         self.connect_action = self.menu.action("Connect agents…", self._connect_help)
         self.menu.action("Display name…", self._set_name)
         self.archive_action = self.menu.action("Archive board", self._archive)
-        header.pack_end(self.menu)
         self.team_button = Gtk.ToggleButton(label="Team")
         self.team_button.set_tooltip_text("Show team activity")
         self.team_button.set_active(True)
-        header.pack_end(self.team_button)
+        self.actions.add(self.team_button)
+        self.actions.add(self.menu)
+        self.actions.show_all()
 
-        layout = _column()
-        self.add(layout)
+        layout = self
         body = _Panes()
         layout.pack_start(body, True, True, 0)
         self.navigation = styled(_column(8, margin=12), "board-nav")
@@ -155,18 +151,33 @@ class BoardWindow(Gtk.ApplicationWindow):
         self.error = caption("", "board-warning", wrap=True, margin=8)
         layout.add(self.error)
         self.connect("size-allocate", self._resize)
-        self.connect("delete-event", self._confirm_close)
         self.connect("destroy", self._destroy)
         self.show_all()
         self._layout()
+        self._update(None, True, [], [])
         self.error.hide()
+        self.timer = 0
+        self.connect("map", self._start)
+        self.connect("unmap", self._stop)
+
+    def _start(self, *_):
         self._refresh(force=True)
-        self.timer = GLib.timeout_add(950, self._tick)
+        if not self.timer:
+            self.timer = GLib.timeout_add(950, self._tick)
+
+    def _stop(self, *_):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+
+    def apply_theme(self, theme):
+        self.theme = THEMES[theme]
+        if self.get_mapped():
+            self._refresh(force=True)
 
     def _destroy(self, *_):
         self._destroyed = True
-        GLib.source_remove(self.timer)
-        Gtk.StyleContext.remove_provider_for_screen(self.get_screen(), self.css)
+        self._stop()
 
     def _resize(self, _widget, allocation):
         if self._narrow != (allocation.width < 900):
@@ -212,28 +223,67 @@ class BoardWindow(Gtk.ApplicationWindow):
         self.error.set_visible(bool(message))
 
     def _refresh(self, force=False):
-        try:
-            boards = self.store.boards()
-            if self._retry:
-                force = True
-                self._warn()
-            if not force and boards == self.boards:
-                return
-            if not self.active and boards:
-                self.active = boards[0]["id"]
-            current = next((b for b in boards if b["id"] == self.active), None)
-            previous = next((b for b in self.boards if b["id"] == self.active), None)
-            if force or current != previous:
-                self._update(current, force)
-            self.boards = boards
-            self._navigation()
-            self._retry = False
-        except (OSError, ValueError) as exc:
+        if self._loading:
+            self._reload |= force
+            return
+        active, previous, force = self.active, self.boards, force or self._retry
+        remote = isinstance(self.store, OwnerClient)
+
+        def fetch():
+            # SSH requests can take several seconds. Only the main loop touches GTK.
+            try:
+                boards = self.store.boards()
+                selected = active
+                if not selected and boards:
+                    selected = max(boards, key=lambda b: (not b["closed"], b["latest"]))["id"]
+                current = next((b for b in boards if b["id"] == selected), None)
+                prior = next((b for b in previous if b["id"] == selected), None)
+                update = force or current != prior
+                rows = self.store.read(selected) if update and current else []
+                members = self.store.team(selected) if update and current else []
+                result = (boards, selected, current, update, rows, members)
+            except (OSError, ValueError) as exc:
+                result = str(exc)
+            if remote:
+                GLib.idle_add(self._loaded, result, force)
+            else:
+                self._loaded(result, force)
+
+        if remote:
+            self._loading = True
+            Thread(target=fetch, daemon=True).start()
+        else:
+            fetch()
+
+    def _loaded(self, result, force):
+        self._loading = False
+        if self._destroyed or not self.get_mapped():
+            self._reload = False
+            return
+        if self._reload:
+            self._reload = False
+            self._refresh(force=True)
+            return
+        if isinstance(result, str):
             self._retry = True
             self.composer.set_sensitive(False)
             self.archive_action.set_sensitive(False)
             self.connect_action.set_sensitive(False)
-            self._warn(str(exc))
+            self._warn(result)
+            return
+        boards, selected, current, update, rows, members = result
+        entering = not self.composer.get_visible()
+        self.active = selected
+        if self._retry:
+            self._warn()
+            self._retry = False
+        if update:
+            self._update(current, force, rows, members)
+            if entering and current and not current["closed"] and self.chat.get_mapped():
+                self.editor.grab_focus()
+        if force or self.boards != boards:
+            self.boards = boards
+            self._navigation()
 
     def _navigation(self):
         for child in self.navigation.get_children():
@@ -273,10 +323,16 @@ class BoardWindow(Gtk.ApplicationWindow):
         self.buffer.set_text(text)
         self._set_state(state)
         self._reply(reply)
+        if isinstance(self.store, OwnerClient):
+            self._update(None, True, [], [])
+            self.title_label.set_text("Loading board…")
+            self.info.set_text("")
+            self._display([], True, True)
+            self.empty.hide()
         self._refresh(force=True)
         self._show_chat()
 
-    def _update(self, board, force):
+    def _update(self, board, force, rows, members):
         closed = not board or board["closed"]
         self.archive_action.set_sensitive(bool(board))
         self.connect_action.set_sensitive(bool(board))
@@ -311,8 +367,6 @@ class BoardWindow(Gtk.ApplicationWindow):
         details.append(board["id"])
         self.info.set_text("   ·   ".join(details))
         self.info.set_tooltip_text(self.info.get_text())
-        rows = self.store.read(self.active)
-        members = self.store.team(self.active)
         populate_team(self.panel, members, rows, self.theme)
         if not self._older:
             self.seen[self.active] = board["latest"]
@@ -450,7 +504,7 @@ class BoardWindow(Gtk.ApplicationWindow):
         self.editor.grab_focus()
 
     def _dialog(self, title, action):
-        dialog = Gtk.Dialog(title=title, transient_for=self, modal=True, destroy_with_parent=True)
+        dialog = Gtk.Dialog(title=title, transient_for=self.get_toplevel(), modal=True, destroy_with_parent=True)
         styled(dialog, "markveil-window")
         dialog.set_default_size(390, -1)
         dialog.get_content_area().set_border_width(14)
@@ -464,7 +518,7 @@ class BoardWindow(Gtk.ApplicationWindow):
             dialog.add_button("Close", Gtk.ResponseType.CLOSE)
         return dialog
 
-    def _confirm_close(self, *_):
+    def cancel_close(self):
         if not self._text().strip() and not any(text.strip() for text, _, _ in self.drafts.values()):
             return False
         dialog = self._dialog("Discard unsent messages?", "Discard drafts")
@@ -560,17 +614,3 @@ class BoardWindow(Gtk.ApplicationWindow):
         dialog.show_all()
         dialog.run()
         dialog.destroy()
-
-
-def run_boards(prog):
-    app = Gtk.Application(application_id="dev.abby.markveil.Boards")
-
-    def activate(application):
-        window = application.get_active_window()
-        if not window:
-            theme = resolve_theme_id(load_config().theme, system_dark=detect_system_dark())
-            window = BoardWindow(application, open_store(), theme)
-        window.present()
-
-    app.connect("activate", activate)
-    return int(app.run([prog]))

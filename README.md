@@ -11,11 +11,19 @@
   <a href="#keyboard-shortcuts">Keyboard shortcuts</a>
 </p>
 
+## Switch workspaces in one window
+
+Use the tabs in the top bar to move between **Documents** (`Alt+1`), **Message Boards** (`Alt+2`) and **Live Clipboard** (`Alt+3`). On narrow windows the tabs show icons. Your open documents and unsent board replies stay in place. From either tool, `Ctrl+W` returns to Documents.
+
+**Live Clipboard** shares the session history, projects and capture settings of the `Super+V` quick picker. Run `mdv --live-clipboard` to select the tab directly. Search with `Ctrl+F`, preview with `Space`, copy with `Enter` or choose **Open in Documents**. Use the **Clipboard actions** menu to enable or pause capture. Capture stays off until you enable it or start a recording.
+
+After upgrading from a version with the standalone picker, save any clips you need and sign out and back in once to update the background service. Signing out clears session history.
+
 ## Clip straight into one project
 
 When you research a topic, collect quotes, or gather details for a single task, switching back and forth to paste every snippet breaks your focus. Markveil's **Clipboard projects** let you copy from any app and build one Markdown note automatically.
 
-1. Press `Super+V`, click `+`, and name your project.
+1. In **Live Clipboard**, click `+` and name your project. The recording document opens in **Documents** in the same window.
 2. Wait for the recording indicator to appear, then copy text from browsers, terminals, or documents as you read.
 3. Markveil appends each new clip in order to one Markdown document, keeping repeated copies and line breaks intact.
 4. Switch to **Edit** to clean up the note, or press `Ctrl+S` to save it. Saving keeps capture attached to that file.
@@ -61,7 +69,7 @@ Undo removes the link and keeps the PNG. Include the image when sharing the file
 
 ## Live message boards
 
-Choose **Review & Agent → Message Boards…** or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Open **Team** to see recent replies and each participant’s last reported task and state.
+Select **Message Boards** (`Alt+2`) or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Open **Team** to see recent replies and each participant’s last reported task and state.
 
 A local session can join from the terminal. Use a different instance label for every worker, even when several use the same tool.
 
@@ -291,7 +299,8 @@ mdv --clipboard --theme obsidian
 | `-s`, `--split` | Open in side-by-side edit and preview mode |
 | `-w`, `--watch` | Enable Watch mode with live reload and changed-block highlight |
 | `-q`, `--quick` | Open in minimal reader mode |
-| `--boards` | Open Message Boards |
+| `--boards` | Select the Message Boards tab in Studio |
+| `--live-clipboard` | Select the Live Clipboard tab in Studio |
 | `--board COMMAND` | Manage boards, messages and connections without GTK. See `mdv --board --help` |
 | `--quick-note` | Capture a multiline Inbox note |
 | `--new-window` | Open a separate Studio window |
@@ -317,6 +326,7 @@ mdv --clipboard --theme obsidian
 
 | Action | Shortcut |
 | --- | --- |
+| Documents, Message Boards, Live Clipboard | `Alt+1`, `Alt+2`, `Alt+3` |
 | New tab | `Ctrl+N` |
 | Open | `Ctrl+O` |
 | Close tab | `Ctrl+W` |

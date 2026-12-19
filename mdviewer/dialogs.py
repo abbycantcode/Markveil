@@ -942,6 +942,7 @@ class ShortcutsDialog(Gtk.Dialog):
         (
             "Views and navigation",
             [
+                ("Alt+1 / Alt+2 / Alt+3", "Documents / Message Boards / Live Clipboard"),
                 ("Ctrl+E", "Cycle Preview / Split / Edit"),
                 ("Ctrl+\\", "Toggle Split view"),
                 ("Ctrl+R", "Reload from disk / refresh"),

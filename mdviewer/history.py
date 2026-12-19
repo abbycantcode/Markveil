@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import sys
 import tempfile
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from mdviewer.config import get_config_dir
@@ -73,6 +74,7 @@ class HistoryEntry:
     source: str
     size: int
     preview: str
+    key: str = field(default_factory=lambda: secrets.token_hex(12), repr=False)
 
 
 class History:
