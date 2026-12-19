@@ -1020,6 +1020,8 @@ class ShortcutsDialog(Gtk.Dialog):
         (
             "Views and navigation",
             [
+                ("Ctrl+K", "Search Markveil · # heading · : line"),
+                ("Ctrl+Shift+P", "Search commands"),
                 ("Alt+Home", "Home · Esc returns to the document"),
                 ("Alt+1", "Documents"),
                 ("Alt+2", "Message Boards"),

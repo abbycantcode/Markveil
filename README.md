@@ -360,6 +360,9 @@ mdv --live-clipboard
 
 | Action | Shortcut |
 | --- | --- |
+| Search files, boards, commands and themes | `Ctrl+K` |
+| Jump to a heading or line | `Ctrl+K`, then `#` or `:` |
+| Search available commands | `Ctrl+Shift+P` |
 | Home and back to the current document | `Alt+Home`, then `Esc` |
 | Documents, Message Boards, Live Clipboard | `Alt+1`, `Alt+2`, `Alt+3` |
 | New tab | `Ctrl+N` |

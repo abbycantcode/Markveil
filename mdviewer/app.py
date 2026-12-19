@@ -442,7 +442,10 @@ class MarkdownViewerApp(Gtk.Application):
         # Bottom StatusBar
         self._build_statusbar(root)
 
-        win.add(root)
+        self._navigator = None
+        self._overlay = Gtk.Overlay()
+        self._overlay.add(root)
+        win.add(self._overlay)
         watch_desktop_appearance(win, self._system_appearance_changed)
 
     def _show_welcome(self) -> None:
@@ -516,6 +519,7 @@ class MarkdownViewerApp(Gtk.Application):
             if key == "home":
                 self._menu_home = entry
         self._workspace_jump.items.add(Gtk.Separator(visible=True))
+        self._workspace_jump.action("Search Markveil    Ctrl+K", self.action_navigate)
         self._workspace_jump.action("Quick Note", self.action_quick_note)
         self._workspace_jump.action("Find Notes", self.action_find_notes)
         hb.pack_start(self._workspace_jump)
@@ -561,16 +565,37 @@ class MarkdownViewerApp(Gtk.Application):
         self._save_btn.set_tooltip_text("Save (Ctrl+S)")
         self._save_btn.connect("clicked", lambda _b: self.action_save())
         hb.pack_start(self._save_btn)
+        self._address = Gtk.Button(valign=Gtk.Align.CENTER, focus_on_click=False)
+        self._address.set_tooltip_text("Switch documents or search Markveil (Ctrl+K)")
+        self._address.get_accessible().set_name("Switch documents or search Markveil")
+        self._address.connect("clicked", lambda *_: self.action_navigate())
         address = Gtk.Box()
         address.add(self._directory)
         address.add(self._location)
-        hb.pack_start(address)
+        down = Gtk.Image.new_from_icon_name("pan-down-symbolic", Gtk.IconSize.MENU)
+        down.set_pixel_size(12)
+        address.add(down)
+        self._address.add(address)
+        hb.pack_start(self._address)
 
         self._mode_selector = _ViewModeSelector(self._on_mode_changed)
         self._compact_header = self.config.window_width < 860
         self._mode_selector.set_compact(self._compact_header)
         modes = Gtk.Box()
         modes.add(self._mode_selector)
+        self._navigate_btn = Gtk.Button(valign=Gtk.Align.CENTER, focus_on_click=False)
+        self._navigate_btn.get_style_context().add_class("navigator-trigger")
+        self._navigate_btn.get_accessible().set_name("Search Markveil")
+        self._navigate_btn.set_tooltip_text("Search documents, commands and themes (Ctrl+K)")
+        self._navigate_btn.connect("clicked", lambda *_: self.action_navigate())
+        search = Gtk.Box(spacing=8)
+        search.add(Gtk.Image.new_from_icon_name("markveil-search-symbolic", Gtk.IconSize.MENU))
+        search.pack_start(Gtk.Label(label="Search Markveil", xalign=0, width_chars=20), True, True, 0)
+        keys = Gtk.Label(label="Ctrl K", valign=Gtk.Align.CENTER)
+        keys.get_style_context().add_class("navigator-keys")
+        search.add(keys)
+        self._navigate_btn.add(search)
+        modes.add(self._navigate_btn)
         hb.set_custom_title(modes)
 
         # --- End controls (packed right-to-left) ---
@@ -581,6 +606,7 @@ class MarkdownViewerApp(Gtk.Application):
         menu_label = "Application menu"
         self._menu_btn.set_tooltip_text(menu_label)
         self._menu_btn.get_accessible().set_name(menu_label)
+        self._command_actions = []
         self._menu_popover = self._build_menu_popover(self._menu_btn)
         self._menu_btn.set_popover(self._menu_popover)
         self._menu_btn.connect(
@@ -776,6 +802,8 @@ class MarkdownViewerApp(Gtk.Application):
         labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         label = Gtk.Label(label=title, xalign=0)
         button.caption = label
+        if not subtitle:
+            self._command_actions.append((button, callback, shortcut))
         labels.pack_start(label, False, False, 0)
         if subtitle:
             label.set_ellipsize(Pango.EllipsizeMode.END)
@@ -826,11 +854,27 @@ class MarkdownViewerApp(Gtk.Application):
         bar.get_style_context().add_class("mdv-statusbar")
         bar.set_size_request(-1, 26)
         self._statusbar = bar
+        self._wide_status = False
 
         self._reading_stats = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         bar.pack_start(self._reading_stats, False, False, 0)
         self._cursor_lbl = Gtk.Label(label="", ellipsize=Pango.EllipsizeMode.END)
-        bar.pack_start(self._cursor_lbl, False, False, 0)
+        self._position_btn = Gtk.Button(focus_on_click=False)
+        self._position_btn.set_tooltip_text("Go to line (Ctrl+K then :)")
+        self._position_btn.get_accessible().set_name("Go to line")
+        self._position_btn.add(self._cursor_lbl)
+        self._position_btn.connect("clicked", lambda *_: self.action_navigate(":"))
+        bar.pack_start(self._position_btn, False, False, 0)
+        self._section_btn = Gtk.Button(focus_on_click=False)
+        self._section_btn.set_tooltip_text("Go to heading (Ctrl+K then #)")
+        self._section_btn.get_accessible().set_name("Go to heading")
+        heading = Gtk.Box(spacing=6)
+        heading.add(Gtk.Image.new_from_icon_name("markveil-board-hash-symbolic", Gtk.IconSize.MENU))
+        self._section_label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, max_width_chars=32)
+        heading.add(self._section_label)
+        self._section_btn.add(heading)
+        self._section_btn.connect("clicked", lambda *_: self.action_navigate("#"))
+        bar.pack_start(self._section_btn, False, False, 0)
 
         self._toast_lbl = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self._toast_lbl.get_style_context().add_class("status-message")
@@ -1770,6 +1814,8 @@ class MarkdownViewerApp(Gtk.Application):
             name = "documents"
         if name == self._workspace:
             return
+        if self._navigator:
+            self._navigator.close()
         if name not in ("home", "documents") and name not in self._tools:
             if name == "boards":
                 from mdviewer.board_host import open_store
@@ -1838,6 +1884,12 @@ class MarkdownViewerApp(Gtk.Application):
         self._directory.set_visible(active and width >= 1100 * text_scale(header)
                                     and bool(tab.current_file) and not self.quick_mode)
         self._location.set_visible(active and width >= 720)
+        self._address.set_visible(self._location.get_visible())
+        self._navigate_btn.set_visible(not active and width >= (690 if documents else 920) * text_scale(header))
+        self._mode_selector.get_parent().set_visible(
+            self._navigate_btn.get_visible() or self._mode_selector.get_visible())
+        self._wide_status = width >= 670 * text_scale(header)
+        self._sync_statusbar_visibility()
         can_save = active and not tab.readonly and not self.quick_mode
         can_watch = active and not self.quick_mode and bool(tab.current_file)
         self._save_btn.set_visible(can_save and (width >= 450 or (tab.dirty and width >= 330)))
@@ -1899,7 +1951,8 @@ class MarkdownViewerApp(Gtk.Application):
         self._sidebar_btn.set_visible(has_tab and not self.quick_mode)
         self._fit_header(self.window.get_size()[0] if self.window.get_mapped() else self.config.window_width)
         self._mode_selector.set_visible(editing_controls and not tab.diff_active)
-        self._mode_selector.get_parent().set_visible(self._mode_selector.get_visible())
+        self._mode_selector.get_parent().set_visible(
+            self._mode_selector.get_visible() or self._navigate_btn.get_visible())
         self._agent_btn.set_sensitive(has_tab and not self.quick_mode)
         self._menu_save_as.set_sensitive(has_tab and not tab.readonly)
         is_note = bool(tab and tab.note_binding)
@@ -1931,7 +1984,19 @@ class MarkdownViewerApp(Gtk.Application):
         )
         self._zoom_controls.set_visible(show_controls)
         self._cursor_lbl.set_visible(show_controls and bool(self._cursor_lbl.get_text()))
+        self._position_btn.set_visible(self._cursor_lbl.get_visible())
+        self._section_btn.set_visible(show_controls and self._wide_status
+                                      and bool(self._section_label.get_text()) and not self._toast_lbl.get_text())
         self._statusbar.set_visible(show_controls or bool(self._toast_lbl.get_text()))
+
+    def _sync_section(self, tab: DocumentTab | None) -> None:
+        title = ""
+        if tab and not tab.diff_active and tab.headings:
+            slug = tab.active_heading_slug
+            title = next((h.text for h in tab.headings if h.slug == slug), "Headings")
+        self._section_label.set_text(title)
+        self._section_btn.get_accessible().set_description(title)
+        self._sync_statusbar_visibility()
 
     def _sync_cursor_label(self, tab: DocumentTab | None) -> None:
         if tab is not None and tab.view_mode in ("edit", "split") and not tab.diff_active:
@@ -1957,6 +2022,7 @@ class MarkdownViewerApp(Gtk.Application):
                 self._reading_stats.set_text("")
                 self._location.set_tooltip_text(None)
                 self._location.get_accessible().set_description("")
+                self._sync_section(None)
                 self._sync_cursor_label(None)
                 self._save_btn.get_style_context().remove_class("suggested-action")
                 self._watch_btn.set_active(False)
@@ -2005,6 +2071,7 @@ class MarkdownViewerApp(Gtk.Application):
                 self._reading_stats.set_text(f"{words:,} {unit}  ·  {(words + 199) // 200} min read")
             else:
                 self._reading_stats.set_text("")
+            self._sync_section(tab)
             self._sync_cursor_label(tab)
 
             # Sidebar updates
@@ -2159,6 +2226,16 @@ class MarkdownViewerApp(Gtk.Application):
         group_id = choose_resume_work(self.window, groups)
         if group_id:
             self.resume_work(group_id)
+
+    def action_navigate(self, query: str = "") -> None:
+        from mdviewer.navigator import Navigator
+
+        if self._navigator is None:
+            tab = self.get_active_tab()
+            if tab and tab.source_view.has_focus():
+                tab.vim_editor.interrupt()
+            self._navigator = Navigator(self, _WORKSPACES)
+            self._navigator.present(query)
 
     def action_boards(self) -> None:
         self._show_workspace("boards")
@@ -2717,6 +2794,8 @@ class MarkdownViewerApp(Gtk.Application):
     def _on_notebook_switch_page(
         self, _nb: Gtk.Notebook, _page: Gtk.Widget, _page_num: int
     ) -> None:
+        if self._navigator:
+            self._navigator.close()
         self._refresh_active_note()
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
@@ -2734,12 +2813,13 @@ class MarkdownViewerApp(Gtk.Application):
     def _on_tab_split_edit(self, tab: DocumentTab) -> None:
         # Dirty state and cursor changes have their own notifications.
         if tab is self.get_active_tab():
+            self._sync_section(tab)
             self.sidebar.update_outline(tab.headings, tab.current_file)
             self.sidebar.update_context(tab.get_context_report, defer=True)
 
     def _on_tab_heading_changed(self, tab: DocumentTab) -> None:
-        # Scrolling only needs to move the outline highlight.
         if tab is self.get_active_tab():
+            self._sync_section(tab)
             self.sidebar.set_active_heading(tab.active_heading_slug)
 
     def _on_tab_file_navigated(self, resolved_path: str) -> None:
@@ -2888,6 +2968,8 @@ class MarkdownViewerApp(Gtk.Application):
     def _on_window_delete(self, _win: Gtk.Window, _event: Gdk.Event) -> bool:
         if self._session_saved_on_exit:
             return False
+        if self._navigator:
+            self._navigator.close()
         if "boards" in self._tools and self._tools["boards"].cancel_close():
             return True
         assert self.notebook is not None
@@ -2992,6 +3074,14 @@ class MarkdownViewerApp(Gtk.Application):
         keyval = event.keyval
         key_lower = Gdk.keyval_to_lower(keyval)
 
+        if self._navigator:
+            return self._navigator.key_press(key_lower, state)
+        if state == Gdk.ModifierType.CONTROL_MASK and key_lower == Gdk.KEY_k:
+            self.action_navigate()
+            return True
+        if state == (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK) and key_lower == Gdk.KEY_p:
+            self.action_navigate(">")
+            return True
         if state == Gdk.ModifierType.MOD1_MASK and keyval == Gdk.KEY_Home:
             self._show_workspace("home")
             return True

@@ -22,6 +22,14 @@ Changing the palette keeps your selection, expanded sections and scroll position
 
 [Geist and Geist Mono](https://vercel.com/font) ship in the application under the [SIL Open Font License](../assets/vendor/geist/OFL.txt). GTK registers the faces for the running process. WebKit loads them offline. The browser board serves its own copy of Geist from the relay. No desktop font installation is needed.
 
+## Jump to a file, section or command
+
+Press `Ctrl+K` anywhere in the main window, or click the path above your document. Type a file name, workspace, loaded board or theme. Use the arrow keys and `Enter` to choose a result. `Esc` restores focus and keeps your selection. Searches run locally using titles, paths, the current outline and available actions. They leave clipboard history, message bodies and unsent drafts out of the results.
+
+- Type `#setup` to find the Setup heading or `:42` to go to line 42. The section name and cursor position in the status bar open these searches directly.
+- Type `>` or use `Ctrl+Shift+P` to see available commands. For example, type `>show context` to open the Context inspector.
+- Type `theme` to compare color samples. Typing `rose pine` also finds Rosé Pine.
+
 ## Working across panels
 
 - **Home** opens recent files, agent environments and note shortcuts. Use `Alt+Home` while working and `Esc` to return. The first button in the header opens the same workspace choices on small screens.
@@ -31,6 +39,8 @@ Changing the palette keeps your selection, expanded sections and scroll position
 - **Live Clipboard** remembers the list width. Press `Space` to read a full clip even when the preview pane is folded, then `Esc` to return. The icons describe the contents. Copy always returns the stored text.
 
 ## Implementation notes
+
+Search combines the cross-workspace navigation of [Linear search](https://linear.app/docs/search) with the action list in [Zed’s command palette](https://zed.dev/docs/command-palette). The line and section shortcuts take inspiration from [VS Code navigation](https://code.visualstudio.com/docs/editing/editingevolved).
 
 The workspace uses a persistent rail and adapts its reading area to the available width. The [Linear interface redesign](https://linear.app/now/how-we-redesigned-the-linear-ui), [Apple split views](https://developer.apple.com/design/human-interface-guidelines/split-views) and [GNOME adaptive layouts](https://developer.gnome.org/hig/guidelines/adaptive.html) informed the navigation and folding behavior. Board replies keep their source in view, with work reports shown separately. See [Slack threads](https://slack.com/help/articles/115000769927-Use-threads-to-organize-discussions) and [Linear’s guidance on agent activity](https://linear.app/developers/agent-best-practices). The clipboard pairs immediate search with an optional reading pane, informed by [Raycast Clipboard History](https://manual.raycast.com/clipboard-history).
 

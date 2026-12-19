@@ -14,7 +14,7 @@ from mdviewer.gtk_styles import _hex_to_rgb_floats  # noqa: E402
 from mdviewer.themes import THEMES, ThemeSpec, theme_preference  # noqa: E402
 
 
-class _Sample(Gtk.DrawingArea):
+class ThemeSample(Gtk.DrawingArea):
     """A tiny document drawn with the actual editor inks, including its current line."""
 
     def __init__(self, theme: ThemeSpec):
@@ -59,7 +59,7 @@ class ThemeMenu(Gtk.MenuButton):
             self.set_image(Gtk.Image.new_from_icon_name("markveil-theme-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
         else:
             content = Gtk.Box(spacing=8)
-            self._swatch = _Sample(THEMES["folio"])
+            self._swatch = ThemeSample(THEMES["folio"])
             self._swatch.set_no_show_all(True)
             content.add(self._swatch)
             self._label = Gtk.Label(xalign=0, width_chars=12)
@@ -77,7 +77,7 @@ class ThemeMenu(Gtk.MenuButton):
         scroll.set_max_content_height(410)
         options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4, width_request=222)
         for key, theme in THEMES.items():
-            self._option(options, key, theme.name, _Sample(theme))
+            self._option(options, key, theme.name, ThemeSample(theme))
         options.add(Gtk.Separator(margin_top=4, margin_bottom=4))
         self._option(options, "auto", "Follow system",
                      Gtk.Image.new_from_icon_name("video-display-symbolic", Gtk.IconSize.MENU))
