@@ -268,3 +268,104 @@ def test_editor_renders_under_hostile_user_css(tmp_path, monkeypatch) -> None:
     app.run(["md-viewer"])
     if failures:
         raise failures[0]
+
+
+def test_board_native_label_contrast_all_themes(tmp_path, monkeypatch) -> None:
+    """Measure enabled, visible board labels against their GTK surfaces."""
+    import time
+    import warnings
+
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "3.0")
+    for version in ("300", "3.0", "4"):
+        try:
+            gi.require_version("GtkSource", version)
+            break
+        except ValueError:
+            continue
+    else:
+        pytest.skip("GtkSource unavailable")
+    from gi.repository import GLib, Gtk
+
+    if not Gtk.init_check([])[0]:
+        pytest.skip("GTK display unavailable")
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.boards import Sender
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    doc = tmp_path / "board-audit.md"
+    doc.write_text("# Synthetic\n", encoding="utf-8")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(doc)]))
+    errors = []
+
+    def pump():
+        context = GLib.MainContext.default()
+        until = time.monotonic() + 0.2
+        while time.monotonic() < until:
+            while context.pending():
+                context.iteration(False)
+            time.sleep(0.01)
+
+    def descendants(widget):
+        if isinstance(widget, Gtk.Label) and widget.get_mapped() and widget.is_sensitive() and widget.get_text().strip():
+            yield widget
+        if isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                yield from descendants(child)
+
+    def mix(rgba, bg):
+        return tuple(value * rgba.alpha + base * (1 - rgba.alpha)
+                     for value, base in zip((rgba.red, rgba.green, rgba.blue), bg))
+
+    def hex_color(rgb):
+        return "#" + "".join(f"{round(c * 255):02x}" for c in rgb)
+
+    def scenario():
+        try:
+            pump()
+            app._show_workspace("boards")
+            pump()
+            page = app._tools["boards"]
+            board = page.store.create("Audit project", "Synthetic board")
+            page.store.post(board, Sender("Test", "Synthetic"), "Synthetic message")
+            page.select(board)
+            pump()
+            for theme in themes.THEME_ORDER:
+                app.set_theme(theme)
+                pump()
+                labels = list(descendants(page))
+                assert any("Synthetic message" in label.get_text() for label in labels)
+                for label in labels:
+                    chain = []
+                    widget = label
+                    while widget:
+                        chain.append(widget)
+                        widget = widget.get_parent()
+                    bg = (1.0, 1.0, 1.0)
+                    # Board text uses solid CSS backgrounds. Composite the visible
+                    # ancestor colors so labels on selected/raised surfaces are checked.
+                    for widget in reversed(chain):
+                        context = widget.get_style_context()
+                        # Board surfaces are solid colors (not gradients/images).
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("ignore", DeprecationWarning)
+                            background = context.get_background_color(widget.get_state_flags())
+                        bg = mix(background, bg)
+                    fg = label.get_style_context().get_color(label.get_state_flags())
+                    ratio = _contrast(hex_color(mix(fg, bg)), hex_color(bg))
+                    assert ratio >= 4.5, f"{theme}: {label.get_text()!r}: {ratio:.2f}:1"
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            for tab in list(app.get_all_tabs()):
+                tab.cleanup()
+            app.window.destroy()
+            app.quit()
+        return False
+
+    app.connect_after("activate", lambda _: GLib.idle_add(scenario))
+    app.run(["md-viewer"])
+    if errors:
+        raise errors[0]
