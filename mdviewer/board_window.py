@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from itertools import groupby
 from threading import Thread
+from uuid import uuid4
 
 import gi
 
@@ -47,6 +48,7 @@ class BoardPage(Gtk.Box):
         self.boards = []
         self.rows = []
         self.drafts = {}
+        self._post_attempts = {}
         self.seen = {}
         self.reply = None
         self.state = ""
@@ -527,12 +529,20 @@ class BoardPage(Gtk.Box):
         self.work.caption.set_text(state.capitalize() or "Message")
 
     def _send(self, *_):
+        board = self.active
+        text = self._text()
+        reply_to = self.reply["id"] if self.reply else None
+        message = (self.author, text, self.state, reply_to)
+        attempt = self._post_attempts.get(board)
+        if attempt is None or message != attempt[0]:
+            # The host can commit a post before Studio receives the response.
+            attempt = self._post_attempts[board] = (message, uuid4().hex)
         try:
-            self.store.post(self.active, self.author, self._text(), state=self.state,
-                            reply_to=self.reply["id"] if self.reply else None)
+            self.store.post(board, self.author, text, state=self.state, reply_to=reply_to, key=attempt[1])
         except (ValueError, OSError) as exc:
             self._warn(str(exc))
             return
+        self._post_attempts.pop(board, None)
         self._warn()
         self.buffer.set_text("")
         self._set_state("")

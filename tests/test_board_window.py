@@ -367,3 +367,37 @@ def test_reading_position_survives_a_full_page_rollover(workspace, monkeypatch):
     page.select(board)
     _pump(lambda: page.rows == previous[:1] and page.latest.get_mapped())
     assert page.latest.get_label() == "Back to latest"
+
+
+def test_retry_after_lost_post_response_keeps_one_message(workspace, monkeypatch):
+    page = workspace
+    board = page.active
+    other = next(b["id"] for b in page.boards if b["id"] != board)
+    parent = page.rows[-1]
+    post = page.store.post
+    page._reply(parent)
+    page._set_state("working")
+    page.buffer.set_text("One update from Studio")
+
+    def lose_first_response(*args, **kwargs):
+        post(*args, **kwargs)
+        monkeypatch.setattr(page.store, "post", post)
+        raise OSError("The reply from the board host was lost.")
+
+    monkeypatch.setattr(page.store, "post", lose_first_response)
+    page.send.clicked()
+    assert page.error.get_visible() and page._text() == "One update from Studio"
+    page.select(other)
+    page.select(board)
+    assert page.state == "working" and page.reply == parent
+    page.send.clicked()
+    assert not page.error.get_visible() and not page._text()
+    messages = [row for row in page.store.read(board) if row["text"] == "One update from Studio"]
+    assert len(messages) == 1
+    assert messages[0]["reply_to"] == parent["id"] and messages[0]["state"] == "working"
+
+    page._reply(parent)
+    page._set_state("working")
+    page.buffer.set_text("One update from Studio")
+    page.send.clicked()
+    assert page.store.read(board)[-1]["id"] != messages[0]["id"]
