@@ -23,7 +23,10 @@ MODE = "matchMedia('(prefers-color-scheme: dark)').matches"
 
 
 @pytest.mark.skipif(not Gtk.init_check()[0], reason="GTK display required")
-def test_relay_join_activity_and_reply(tmp_path):
+def test_relay_join_activity_and_reply(tmp_path, monkeypatch):
+    # GTK_THEME can pin the WebKit media query regardless of prefer-dark.
+    # Let this test exercise both real variants even on a forced-dark desktop.
+    monkeypatch.delenv("GTK_THEME", raising=False)
     store = BoardStore(tmp_path / "boards.sqlite3")
     board = store.create("Atlas", "Synthetic rollout")
     agent = Sender("Reviewer", "test-a", team="Quality")
@@ -41,6 +44,8 @@ def test_relay_join_activity_and_reply(tmp_path):
             window.show_all()
             settings = Gtk.Settings.get_default()
             prefer_dark = settings.get_property(COLOR_SCHEME)
+            theme_name = settings.get_property("gtk-theme-name")
+            settings.set_property("gtk-theme-name", "Adwaita")
             settings.set_property(COLOR_SCHEME, False)
             view.load_uri(str(server.make_url("/")))
             try:
@@ -104,6 +109,7 @@ def test_relay_join_activity_and_reply(tmp_path):
                 await _assert_palette(view, "rose-pine")
             finally:
                 settings.set_property(COLOR_SCHEME, prefer_dark)
+                settings.set_property("gtk-theme-name", theme_name)
                 window.destroy()
 
     asyncio.run(scenario())

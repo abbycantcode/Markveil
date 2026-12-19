@@ -46,6 +46,7 @@ from mdviewer.dialogs import (  # noqa: E402
 )
 from mdviewer.diff_engine import diff_files, diff_git_head  # noqa: E402
 from mdviewer.excerpt_dialog import ExcerptDialog  # noqa: E402
+from mdviewer.typography import register_fonts  # noqa: E402
 from mdviewer.gtk_styles import watch_desktop_appearance, build_gtk_css, detect_system_dark  # noqa: E402
 from mdviewer.markdown_engine import HeadingItem  # noqa: E402
 from mdviewer.parked_work import Claim, Group, ParkedWork  # noqa: E402
@@ -311,6 +312,7 @@ class MarkdownViewerApp(Gtk.Application):
             self.config.theme, system_dark=self.system_dark
         )
 
+        register_fonts()
         self._build_window()
         self._apply_theme_css()
 
@@ -1303,7 +1305,11 @@ class MarkdownViewerApp(Gtk.Application):
     def _update_notebook_tab_bar(self) -> None:
         if self.notebook is not None:
             use_strip = self.quick_mode or not self.sidebar.get_visible()
-            self.notebook.set_show_tabs(use_strip and self.notebook.get_n_pages() > 1)
+            pages = self.notebook.get_n_pages()
+            # At compact sizes even one file needs a visible name and dirty dot.
+            self.notebook.set_show_tabs(use_strip and (
+                pages > 1 or (pages == 1 and not self._location.get_visible())
+            ))
 
     def _refresh_tab_titles(self) -> None:
         self._tab_paths = {tab: tab.current_file for tab in self._tab_labels}
@@ -1767,7 +1773,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._location.set_visible(active and width >= 720)
         can_save = active and not tab.readonly and not self.quick_mode
         can_watch = active and not self.quick_mode and bool(tab.current_file)
-        self._save_btn.set_visible(can_save and (width >= 450 or tab.dirty))
+        self._save_btn.set_visible(can_save and (width >= 450 or (tab.dirty and width >= 330)))
         self._search_btn.set_visible(active and width >= 370)
         self._watch_btn.set_visible(can_watch and width >= 400)
         # Preserve the commands when the window buttons and three view modes

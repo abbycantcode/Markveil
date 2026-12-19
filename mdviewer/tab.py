@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import time
+from bisect import bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
@@ -50,6 +51,7 @@ from mdviewer.dialogs import (  # noqa: E402
     prompt_discard_changes,
 )
 from mdviewer.diff_engine import DiffReport, compute_changed_lines, diff_texts  # noqa: E402
+from mdviewer.typography import preview_fonts  # noqa: E402
 from mdviewer.gtk_styles import (  # noqa: E402
     get_gtksource_scheme_candidates,
     get_webview_bg_rgba,
@@ -59,6 +61,7 @@ from mdviewer.markdown_engine import (  # noqa: E402
     MERMAID_JS_PATH,
     RenderResult,
     detect_file_kind,
+    extract_headings,
     is_supported_local_file,
     render_document,
     toggle_task_checkbox_in_text,
@@ -326,7 +329,7 @@ class DocumentTab(Gtk.Box):
         self._context_source: str | None = None
         self._reading_words: int | None = None
         self.review_session: ReviewSession = ReviewSession()
-        self.active_heading_slug: str = ""
+        self._preview_heading_slug = ""
         self.scroll_ratio: float = 0.0
         self.cursor_line: int = 1
         self.cursor_col: int = 1
@@ -801,6 +804,7 @@ class DocumentTab(Gtk.Box):
 
         # WebKit2 Preview with JS Bridge
         self._ucm = WebKit2.UserContentManager()
+        self._ucm.add_style_sheet(preview_fonts())
         self._ucm.register_script_message_handler("mdv")
         self._ucm.connect("script-message-received::mdv", self._on_js_message)
 
@@ -1162,6 +1166,10 @@ class DocumentTab(Gtk.Box):
                 self.source_buffer.set_modified(False)
         finally:
             self._suppress_buffer_changed = False
+        if self.clipboard_mode and self.view_mode == "edit":
+            # Private drafts skip the initial preview entirely.
+            self._set_editor_metadata(text)
+        self._sync_cursor_position()
 
     def _read_disk_file(self, path: str, *, navigating: bool = False) -> _DiskVersion | None:
         try:
@@ -1273,6 +1281,8 @@ class DocumentTab(Gtk.Box):
         if old_file != self.current_file:
             self._reset_revision_history()
             self.hide_diff_overlay()
+            if self.view_mode == "edit" and not self._preview_update_id:
+                self._set_editor_metadata(text)
         self._record_revision(text)
         self._configure_source_language()
         self._refresh_agentic_meta()
@@ -1356,6 +1366,10 @@ class DocumentTab(Gtk.Box):
         self._context_source = text
         self._context_report = None
         self._reading_words = None
+
+    def _set_editor_metadata(self, text: str) -> None:
+        self._set_context_source(text)
+        self.headings = extract_headings(text) if detect_file_kind(self.current_file) == "markdown" else []
 
     def render_preview(
         self,
@@ -1613,6 +1627,8 @@ class DocumentTab(Gtk.Box):
         self._loaded_preview_settings = None
         if self._suppress_buffer_changed:
             return
+        # Typing and backspacing move the insert mark without emitting mark-set.
+        self._sync_cursor_position()
         if not self.dirty:
             self.dirty = True
             self._notify_state_changed()
@@ -1622,10 +1638,13 @@ class DocumentTab(Gtk.Box):
         if self.diff_active:
             self._update_review_controls()
             return
-        if self.view_mode == "split":
+        if self.view_mode in ("edit", "split"):
             if self._preview_update_id:
                 GLib.source_remove(self._preview_update_id)
-            if self._paragraph_preview is not None:
+            if self.view_mode == "edit":
+                # Read the buffer once after typing settles. Keep WebKit idle.
+                self._preview_update_id = GLib.timeout_add(_SPLIT_DEBOUNCE_MS, self._flush_preview_update)
+            elif self._paragraph_preview is not None:
                 # Coalesce the current input burst, then dispatch the small
                 # WebKit patch before GTK lays out and paints the source view.
                 self._preview_update_id = GLib.idle_add(
@@ -1637,18 +1656,26 @@ class DocumentTab(Gtk.Box):
             self._preview_update_id = GLib.idle_add(self._flush_preview_update)
 
     def _flush_paragraph_edit(self) -> bool:
+        if self.view_mode == "edit":
+            return self._flush_preview_update()
         self._preview_update_id = 0
-        if not self._cleaned_up and self.view_mode == "split" and not self.diff_active:
-            if not self._update_paragraph_preview():
-                self._preview_update_id = GLib.timeout_add(self._full_preview_delay_ms, self._flush_preview_update)
+        if (not self._cleaned_up and self.view_mode == "split" and not self.diff_active
+                and not self._update_paragraph_preview()):
+            self._preview_update_id = GLib.timeout_add(self._full_preview_delay_ms, self._flush_preview_update)
         return False
 
     def _flush_preview_update(self) -> bool:
         self._preview_update_id = 0
-        visible_preview = self.view_mode == "split" or (
-            self.clipboard_project and self.view_mode == "preview"
-        )
-        if not self._cleaned_up and visible_preview and not self.diff_active:
+        if self._cleaned_up or self.diff_active:
+            return False
+        if self.view_mode == "edit":
+            previous = self.active_heading_slug
+            self._set_editor_metadata(self.get_text())
+            if self._on_split_edit:
+                self._on_split_edit(self)
+            if previous != self.active_heading_slug and self._on_heading_changed:
+                self._on_heading_changed(self)
+        elif self.view_mode == "split" or self.clipboard_project:
             self.render_preview(initial_scroll_ratio=self.scroll_ratio, local_edit=True)
         return False
 
@@ -1661,12 +1688,23 @@ class DocumentTab(Gtk.Box):
             and buf.get_has_selection()
         ):
             self._selection_pane = "source"
-        if mark != buf.get_insert():
+        if mark == buf.get_insert():
+            self._sync_cursor_position()
+
+    def _sync_cursor_position(self) -> None:
+        buf = self.source_buffer
+        it = buf.get_iter_at_mark(buf.get_insert())
+        line, column = it.get_line() + 1, it.get_line_offset() + 1
+        if (line, column) == (self.cursor_line, self.cursor_col):
             return
-        it = buf.get_iter_at_mark(mark)
-        self.cursor_line = it.get_line() + 1
-        self.cursor_col = it.get_line_offset() + 1
+        moved_section = (
+            self.view_mode == "edit" and line != self.cursor_line
+            and self._heading_at_line(line) is not self._heading_at_line(self.cursor_line)
+        )
+        self.cursor_line, self.cursor_col = line, column
         self._notify_cursor_changed()
+        if moved_section and self._on_heading_changed and not self._cleaned_up:
+            self._on_heading_changed(self)
 
     def _notify_cursor_changed(self) -> None:
         if not self._cleaned_up and self._on_cursor_changed:
@@ -1796,16 +1834,24 @@ class DocumentTab(Gtk.Box):
         self.source_buffer.place_cursor(it)
         self.source_view.scroll_to_iter(it, 0.15, True, 0.0, 0.2)
 
+    def _heading_at_line(self, line: int) -> HeadingItem | None:
+        end = bisect_right(self.headings, line, key=lambda h: h.line)
+        return self.headings[end - 1] if end else None
+
+    @property
+    def active_heading_slug(self) -> str:
+        if self.view_mode == "edit":
+            heading = self._heading_at_line(self.cursor_line)
+            return heading.slug if heading else ""
+        return self._preview_heading_slug
+
     def _current_heading_for_line(self, line_1based: int) -> str:
-        nearest = ""
-        for h in self.headings:
-            if h.line <= line_1based:
-                nearest = h.text
-            else:
-                break
-        if nearest:
-            return nearest
-        return self._current_heading_title()
+        # A comment can be requested before the pending outline refresh runs.
+        if self.view_mode == "edit" and self._preview_update_id:
+            GLib.source_remove(self._preview_update_id)
+            self._flush_preview_update()
+        heading = self._heading_at_line(line_1based)
+        return heading.text if heading else self._current_heading_title()
 
     def _current_heading_title(self) -> str:
         if self.active_heading_slug:
@@ -1845,9 +1891,9 @@ class DocumentTab(Gtk.Box):
             except (TypeError, ValueError):
                 pass
             slug = str(payload.get("activeSlug") or "")
-            if slug != self.active_heading_slug:
-                self.active_heading_slug = slug
-                if not self._cleaned_up and self._on_heading_changed:
+            if slug != self._preview_heading_slug:
+                self._preview_heading_slug = slug
+                if self.view_mode != "edit" and self._on_heading_changed:
                     self._on_heading_changed(self)
 
         elif msg_type == "copy-text":

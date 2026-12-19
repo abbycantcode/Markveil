@@ -30,6 +30,7 @@ from mdviewer.config import AppConfig  # noqa: E402
 from mdviewer.controls import ActionMenu, fit_dialog_width, icon_button, register_icons, text_scale  # noqa: E402
 from mdviewer.appearance import ThemeMenu  # noqa: E402
 from mdviewer.env_browser import AgenticEnvBrowser  # noqa: E402
+from mdviewer.typography import preview_fonts  # noqa: E402
 from mdviewer.gtk_styles import get_webview_bg_rgba, install_note_header  # noqa: E402
 from mdviewer.markdown_engine import render_document  # noqa: E402
 
@@ -496,6 +497,7 @@ class AskAgentDialog(Gtk.Dialog):
 
         # Hardened WebKit2 answer preview
         self._webview = WebKit2.WebView()
+        self._webview.get_user_content_manager().add_style_sheet(preview_fonts())
         settings = self._webview.get_settings()
         settings.set_enable_javascript(True)
         settings.set_allow_universal_access_from_file_urls(False)
@@ -1155,9 +1157,11 @@ class CommentEditorDialog(Gtk.Dialog):
         form.add(self._validation_lbl)
 
         self.connect("key-press-event", self._on_key_press)
+        # Keep the quoted source selected. A transient focus on the heading
+        # entry would claim the X11 primary selection before the dialog opens.
+        self.set_focus(self._textview)
         self.show_all()
         self._sync_validation()
-        self._textview.grab_focus()
 
     def _on_key_press(self, _widget: Gtk.Widget, event: Gdk.EventKey) -> bool:
         state = event.state & Gtk.accelerator_get_default_mod_mask()

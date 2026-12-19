@@ -10,6 +10,7 @@ from string import Template
 from mdviewer.board_styles import build_board_css
 from mdviewer.capture_styles import build_capture_css
 from mdviewer.library_styles import build_library_css
+from mdviewer.typography import register_fonts
 from mdviewer.themes import THEMES, resolve_theme_id
 
 
@@ -138,6 +139,7 @@ class CaptureAppearance:
     def __init__(self, window):
         from gi.repository import Gtk
 
+        register_fonts()
         self.theme_id = None
         self._pending = 0
         self._css = Gtk.CssProvider()

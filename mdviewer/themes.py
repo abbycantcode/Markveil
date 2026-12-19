@@ -229,8 +229,8 @@ _ALIASES = {
     "tokyonight": "tokyo-night", "rosepine": "rose-pine", "system": "auto",
 }
 
-_FONT_SANS = '"Inter", "Noto Sans", "Cantarell", "Segoe UI", sans-serif'
-_FONT_MONO = '"JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", monospace'
+_FONT_SANS = '"Geist", "Inter", "Noto Sans", "Cantarell", "Segoe UI", sans-serif'
+_FONT_MONO = '"Geist Mono", "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", monospace'
 
 
 def theme_preference(value: str) -> str:

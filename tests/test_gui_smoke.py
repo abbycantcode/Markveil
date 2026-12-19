@@ -721,8 +721,15 @@ def test_preview_scroll_only_updates_outline(tmp_path, monkeypatch, custom_css):
         _wait_for(lambda: tab.active_heading_slug == "bridge", "scroll did not reach Bridge")
         model, selected = a.sidebar._outline_list.get_selection().get_selected()
         assert model.get_value(selected, 0) == "Bridge"
+        tree = a.sidebar._outline_list
+        visible = tree.get_visible_range
+        _wait_for(lambda: visible() and visible()[1].compare(model.get_path(selected)) >= 0,
+                  "Active outline row stayed below the viewport")
         tab._eval_js("document.querySelector('#stop-4').scrollIntoView()")
         _wait_for(lambda: tab.active_heading_slug == "stop-4", "upward scroll missed Stop 4")
+        _, selected = tree.get_selection().get_selected()
+        _wait_for(lambda: visible() and visible()[0].compare(model.get_path(selected)) <= 0,
+                  "Active outline row stayed above the viewport")
         copied = []
         monkeypatch.setattr("mdviewer.tab.write_clipboard_text", lambda ref: copied.append(ref) or True)
         tab._eval_js("document.querySelector('#stop-4 .heading-anchor').click()")
@@ -3063,6 +3070,44 @@ def test_boards_restore_reading_position_and_keyboard_focus(tmp_path, monkeypatc
     _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[], workspace="boards")), verify)
 
 
+def test_document_switch_reveals_the_selected_row_without_taking_focus(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    app = MarkdownViewerApp()
+    app.config.sidebar_visible = True
+
+    def verify(a):
+        a.window.resize(900, 560)
+        for index in range(9):
+            a.open_text_tab(text=f"Notes {index}", display_name=f"Part {index}.md",
+                            clipboard_mode=True, mode="edit")
+        rail = a.sidebar.documents
+        page = a.sidebar._files_scroll
+
+        def in_view():
+            selected = rail.get_selected_row()
+            rect = selected.get_allocation()
+            return (selected.document is a.get_active_tab() and
+                    page.get_value() <= rect.y and
+                    rect.y + rect.height <= page.get_value() + page.get_page_size())
+
+        _pump_events()
+        assert page.get_upper() > page.get_page_size()
+        assert in_view()
+        a.notebook.set_current_page(0)
+        _wait_for(in_view, "First tab stayed offscreen")
+        a.action_toggle_sidebar()
+        a.notebook.set_current_page(-1)
+        editor = a.get_active_tab().source_view
+        editor.grab_focus()
+        a.action_toggle_sidebar()
+        _wait_for(in_view, "Last tab stayed offscreen after showing the sidebar")
+        assert a.window.get_focus() is editor
+
+    _run_app_scenario(app, verify)
+
+
 def test_document_split_remembers_drag_across_compact_navigation(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     from mdviewer.app import MarkdownViewerApp
@@ -3101,6 +3146,8 @@ def test_document_split_remembers_drag_across_compact_navigation(tmp_path, monke
         _pump_events(.2)
         assert a.window.get_size()[0] <= 400
         assert not a.sidebar.get_visible() and a.config.sidebar_visible
+        title, _ = a._tab_labels[tab][0]
+        assert title.get_mapped() and title.get_text() == "plan.md"
         assert_ratio(Gtk.Widget.get_allocated_height)
         a.action_toggle_sidebar()
         _pump_events()

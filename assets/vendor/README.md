@@ -12,3 +12,13 @@ the adjacent licenses and any whitespace in the generated bundles intact.
 Copy the contents of each `dist/` subtree into the corresponding package folder
 here. Run `tests/test_gui_smoke.py::test_offline_math_and_diagram_render_in_webkit`
 after updates to verify the local scripts load with Markveil's content security policy.
+
+## Application fonts
+
+[Geist and Geist Mono](https://github.com/vercel/geist-font/tree/d07fbc10040381664adb11ca590ba9402ee1914c/fonts)
+are distributed under the [SIL Open Font License 1.1](geist/OFL.txt). The
+upright variable TTF and WOFF2 files are unmodified except for the filename.
+Use each family's `variable/` and `webfonts/` files ending in `[wght]` at
+the linked revision. Remove the axis suffix from the filenames and copy
+`OFL.txt` from the repository root. GTK loads the TTFs for this process only.
+WebKit and the loopback board use the WOFF2 files offline.

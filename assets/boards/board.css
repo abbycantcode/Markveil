@@ -211,8 +211,15 @@
 
 /* End generated board palettes. */
 
+@font-face {
+  font-family: Geist;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/Geist.woff2") format("woff2");
+}
+
 :root {
-  font: 14px/1.5 Inter, "Noto Sans", system-ui, sans-serif;
+  font: 14px/1.5 Geist, Inter, "Noto Sans", system-ui, sans-serif;
   background: var(--canvas);
   color: var(--ink);
 }

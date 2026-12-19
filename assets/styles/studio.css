@@ -3,7 +3,7 @@
 .markveil-window .dialog-vbox, .markveil-window .dialog-action-area,
 .markveil-window .dialog-action-box,
 .markveil-popover, .markveil-menu {
-    font-family: "Inter", "Noto Sans", "Cantarell", sans-serif;
+    font-family: "Geist", "Inter", "Noto Sans", "Cantarell", sans-serif;
     font-size: 10pt;
     color: $text;
     background: $bg;
@@ -386,7 +386,7 @@
     color: $text;
     background: $editor_bg;
     caret-color: $accent;
-    font: ${editor_pt}pt "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", monospace;
+    font: ${editor_pt}pt "Geist Mono", "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", monospace;
 }
 .markveil-window .editor-source border { color: $muted; }
 .markveil-window textview.editor-source.view text selection {
@@ -587,7 +587,7 @@ menu.markveil-menu, .markveil-window menu {
 
 /* The document library has two columns on desktop and one on a narrow screen. */
 .markveil-window .dashboard .welcome-title {
-    font-family: "Inter", "Noto Sans", sans-serif;
+    font-family: "Geist", "Inter", "Noto Sans", sans-serif;
     font-size: 25pt;
     font-weight: 700;
     letter-spacing: -1.2px;

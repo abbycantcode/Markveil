@@ -120,6 +120,12 @@ class DocumentSidebar(Gtk.Box):
         files.set_max_content_height(186)
         files.set_propagate_natural_height(True)
         files.add(self.documents)
+        self._files_scroll = files.get_vadjustment()
+        self.documents.connect("row-selected", self._reveal_document)
+        self.documents.connect("map", self._reveal_document)
+        # A newly opened row may not have an allocation on row-selected.
+        # 'changed' is about the scroll range, separate from manual scrolling.
+        self._files_scroll.connect("changed", self._reveal_document)
         documents.pack_start(files, True, True, 0)
         self._auto_height = None
         self._sections.connect("size-allocate", self._fit_documents)
@@ -180,6 +186,12 @@ class DocumentSidebar(Gtk.Box):
         # queued from the switcher's own size-allocate callback.
         self._fit_captions(allocation.width)
         Gtk.Box.do_size_allocate(self, allocation)
+
+    def _reveal_document(self, *_args) -> None:
+        row = self.documents.get_selected_row()
+        if row is not None and self.documents.get_mapped():
+            rect = row.get_allocation()
+            self._files_scroll.clamp_page(rect.y, rect.y + rect.height)
 
     def _fit_documents(self, paned, allocation) -> None:
         # The default GtkPaned allocation uses the scroll view's minimum.
@@ -343,6 +355,8 @@ class DocumentSidebar(Gtk.Box):
         active = self._outline_rows.get(self._active_slug)
         if active is not None:
             selection.select_iter(active)
+            path = self._outline_list.get_model().get_path(active)
+            self._outline_list.scroll_to_cell(path, None, False, 0, 0)
         else:
             selection.unselect_all()
 
