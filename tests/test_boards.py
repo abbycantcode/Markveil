@@ -19,6 +19,13 @@ def store(tmp_path):
     return BoardStore(tmp_path / "boards.sqlite3")
 
 
+def test_relay_palette_asset_is_current():
+    from scripts.generate_board_themes import END_MARKER, STYLESHEET, render_palettes
+
+    generated, marker, _ = STYLESHEET.read_text().partition(END_MARKER)
+    assert marker and generated + marker == render_palettes()
+
+
 def test_local_cli_headless(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
 

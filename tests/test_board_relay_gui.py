@@ -15,6 +15,11 @@ from aiohttp.test_utils import TestServer  # noqa: E402
 
 from mdviewer.board_http import application  # noqa: E402
 from mdviewer.boards import BoardStore, Sender  # noqa: E402
+from mdviewer.themes import THEMES  # noqa: E402
+
+
+COLOR_SCHEME = "gtk-application-prefer-dark-theme"
+MODE = "matchMedia('(prefers-color-scheme: dark)').matches"
 
 
 @pytest.mark.skipif(not Gtk.init_check()[0], reason="GTK display required")
@@ -34,9 +39,14 @@ def test_relay_join_activity_and_reply(tmp_path):
             view = WebKit2.WebView()
             window.add(view)
             window.show_all()
+            settings = Gtk.Settings.get_default()
+            prefer_dark = settings.get_property(COLOR_SCHEME)
+            settings.set_property(COLOR_SCHEME, False)
             view.load_uri(str(server.make_url("/")))
             try:
                 await _wait(lambda: not view.is_loading() and view.get_uri())
+                await _check(view, f"!{MODE} && document.querySelector('#theme').value === 'auto'")
+                await _assert_palette(view, "folio")
                 await _eval(view, """
                     document.querySelector('#token').value = 'x'.repeat(43);
                     document.querySelector('#join').requestSubmit();
@@ -51,6 +61,15 @@ def test_relay_join_activity_and_reply(tmp_path):
                     document.querySelectorAll('article').length === 2 &&
                     !document.querySelector('article b') &&
                     document.querySelector('article p').textContent.includes('<b>literal formatting</b>')""") == "true"
+                await _verify_editions(view)
+                await _set_edition(view, "auto")
+                settings.set_property(COLOR_SCHEME, True)
+                await _check(view, MODE)
+                await _assert_palette(view, "tokyo-night", chart=True)
+                await _set_edition(view, "rose-pine")
+                settings.set_property(COLOR_SCHEME, False)
+                await _check(view, f"!{MODE}")
+                await _assert_palette(view, "rose-pine", chart=True)
 
                 window.resize(390, 700)
                 await _check(view, "innerWidth === 390 && document.querySelector('#activity').hidden")
@@ -80,11 +99,49 @@ def test_relay_join_activity_and_reply(tmp_path):
 
                 assert await _eval(view, "document.documentElement.scrollWidth === innerWidth") == "true"
                 await _eval(view, "document.querySelector('#leave').click()")
-                await _check(view, "!document.querySelector('#join-view').hidden && document.querySelector('#board').hidden")
+                await _check(view, """!document.querySelector('#join-view').hidden &&
+                    document.querySelector('#board').hidden && document.querySelector('#theme').value === 'rose-pine'""")
+                await _assert_palette(view, "rose-pine")
             finally:
+                settings.set_property(COLOR_SCHEME, prefer_dark)
                 window.destroy()
 
     asyncio.run(scenario())
+
+
+async def _verify_editions(view):
+    expected = [["auto", "Automatic"], *[[key, theme.name] for key, theme in THEMES.items()]]
+    actual = await _eval(view, "JSON.stringify([...document.querySelector('#theme').options].map(o => [o.value, o.text]))")
+    assert json.loads(actual) == expected
+    for key in THEMES:
+        await _set_edition(view, key)
+        await _assert_palette(view, key, chart=True)
+
+
+async def _set_edition(view, theme_id):
+    await _eval(view, f"""(() => {{
+        const select = document.querySelector('#theme');
+        select.value = {json.dumps(theme_id)};
+        select.dispatchEvent(new Event('change'));
+    }})()""")
+
+
+async def _assert_palette(view, theme_id, *, chart=False):
+    theme = THEMES[theme_id]
+    style = await _eval(view, """
+        JSON.stringify((() => {
+            const style = getComputedStyle(document.documentElement);
+            return [style.getPropertyValue('--canvas').trim(), style.getPropertyValue('--accent').trim(), style.colorScheme];
+        })())
+    """)
+    assert json.loads(style) == [theme.bg, theme.accent, "dark" if theme.is_dark else "light"]
+    if chart:
+        expected = [*bytes.fromhex(theme.note_fg[1:]), 255]
+        await _check(view, f"""(() => {{
+            const canvas = document.querySelector('#graph');
+            const pixel = canvas.getContext('2d').getImageData(9 * devicePixelRatio, 12.5 * devicePixelRatio, 1, 1);
+            return JSON.stringify([...pixel.data]) === '{json.dumps(expected, separators=(',', ':'))}';
+        }})()""")
 
 
 async def _wait(condition):

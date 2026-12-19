@@ -1,9 +1,15 @@
 "use strict";
 
+const themeKey = "markveil.board.theme";
+const root = document.documentElement;
+// Set the saved edition before the relay stylesheet can render.
+try {
+  root.dataset.theme = localStorage.getItem(themeKey) || "auto";
+} catch {
+  root.dataset.theme = "auto";
+}
+
 const el = id => document.getElementById(id);
-const feed = el("feed");
-const editor = el("text");
-const graph = el("graph");
 const narrow = matchMedia("(max-width: 720px)");
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -12,7 +18,8 @@ const messageElements = new Map();
 const statusName = state => ({working: "Working", blocked: "Blocked", done: "Done", idle: "Idle"}[state] || "Message");
 const identity = row => JSON.stringify([row.source, row.name, row.instance]);
 
-let token, after, replyingTo, retry, reading;
+let feed, editor, graph;
+let token, after, replyingTo, retry, reading, pollTimer;
 let following = true, unread = false, posting = false, rosterStale = true;
 let desktopActivity = true, narrowActivity = false;
 let openMenu, highlighted;
@@ -407,139 +414,165 @@ function updateDraft() {
   el("send").disabled = posting || !editor.value.trim();
 }
 
-el("join").addEventListener("submit", async event => {
-  event.preventDefault();
-  if (reading) return;
-  token = el("token").value.trim();
-  el("token").value = "";
-  el("join-error").textContent = "";
-  el("join-button").disabled = true;
-  try {
-    await read();
-    setInterval(read, 2000);
-  } catch (error) {
-    token = "";
-    el("join-error").textContent = error.message;
-    el("token").focus();
-  } finally {
-    el("join-button").disabled = false;
-  }
-});
-
-el("compose").addEventListener("submit", async event => {
-  event.preventDefault();
-  if (posting || !editor.value.trim()) return;
-  const body = {text: editor.value, state: el("state").value, reply_to: replyingTo};
-  const signature = JSON.stringify(body);
-  if (signature !== retry?.signature) retry = {signature, key: crypto.randomUUID()};
-  posting = true;
-  updateDraft();
-  el("error").textContent = "";
-  try {
-    await request("/v1/messages", {...body, key: retry.key});
-    retry = undefined;
-    if (editor.value === body.text && replyingTo === body.reply_to && el("state").value === body.state) {
-      el("compose").reset();
-      setReply(undefined, document.activeElement === editor || document.activeElement === el("send"));
+function initializeTheme() {
+  const theme = el("theme");
+  theme.value = root.dataset.theme;
+  if (!theme.value) theme.value = "auto";
+  root.dataset.theme = theme.value;
+  theme.addEventListener("change", () => {
+    root.dataset.theme = theme.value;
+    try {
+      localStorage.setItem(themeKey, theme.value);
+    } catch {
+      // The current tab can still use an edition when storage is unavailable.
     }
-    await reading;
-    await read();
-    jumpToLatest();
-  } catch (error) {
-    el("error").textContent = error.message;
-  } finally {
-    posting = false;
+    drawTrace();
+  });
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  feed = el("feed");
+  editor = el("text");
+  graph = el("graph");
+  initializeTheme();
+
+  el("join").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (reading) return;
+    token = el("token").value.trim();
+    el("token").value = "";
+    el("join-error").textContent = "";
+    el("join-button").disabled = true;
+    try {
+      await read();
+      pollTimer = setInterval(read, 2000);
+    } catch (error) {
+      token = "";
+      el("join-error").textContent = error.message;
+      el("token").focus();
+    } finally {
+      el("join-button").disabled = false;
+    }
+  });
+
+  el("compose").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (posting || !editor.value.trim()) return;
+    const body = {text: editor.value, state: el("state").value, reply_to: replyingTo};
+    const signature = JSON.stringify(body);
+    if (signature !== retry?.signature) retry = {signature, key: crypto.randomUUID()};
+    posting = true;
     updateDraft();
-  }
-});
+    el("error").textContent = "";
+    try {
+      await request("/v1/messages", {...body, key: retry.key});
+      retry = undefined;
+      if (editor.value === body.text && replyingTo === body.reply_to && el("state").value === body.state) {
+        el("compose").reset();
+        setReply(undefined, document.activeElement === editor || document.activeElement === el("send"));
+      }
+      await reading;
+      await read();
+      jumpToLatest();
+    } catch (error) {
+      el("error").textContent = error.message;
+    } finally {
+      posting = false;
+      updateDraft();
+    }
+  });
 
-editor.addEventListener("input", updateDraft);
-editor.addEventListener("keydown", event => {
-  if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
-    event.preventDefault();
-    el("compose").requestSubmit();
-  } else if (event.key === "Escape" && replyingTo) {
-    event.stopPropagation();
-    setReply();
-  }
-});
-el("reply").lastElementChild.addEventListener("click", () => setReply());
-el("leave").addEventListener("click", () => {
-  if (!editor.value || confirm("Discard this draft and leave?")) location.reload();
-});
-el("activity-toggle").addEventListener("click", () => {
-  if (narrow.matches) narrowActivity = !narrowActivity;
-  else desktopActivity = !desktopActivity;
-  fit();
-  if (narrow.matches && narrowActivity) el("back").focus();
-});
-el("back").addEventListener("click", () => {
-  narrowActivity = false;
-  fit();
-  el("activity-toggle").focus();
-});
-el("latest").addEventListener("click", () => {
-  jumpToLatest();
-  feed.focus({preventScroll: true});
-});
-feed.addEventListener("scroll", () => {
-  if (el("conversation").hidden) return;
-  following = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 24;
-  if (following && unread) jumpToLatest();
-});
-document.addEventListener("click", event => {
-  if (openMenu && !openMenu.contains(event.target)) closeMenu();
-});
-document.addEventListener("keydown", event => {
-  if (event.key !== "Escape") return;
-  if (openMenu) {
-    openMenu.firstElementChild.focus();
-    closeMenu();
-  } else if (narrow.matches && narrowActivity) {
-    el("back").click();
-  }
-});
+  editor.addEventListener("input", updateDraft);
+  editor.addEventListener("keydown", event => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+      event.preventDefault();
+      el("compose").requestSubmit();
+    } else if (event.key === "Escape" && replyingTo) {
+      event.stopPropagation();
+      setReply();
+    }
+  });
+  el("reply").lastElementChild.addEventListener("click", () => setReply());
+  el("leave").addEventListener("click", () => {
+    if (!editor.value || confirm("Discard this draft and leave?")) {
+      clearInterval(pollTimer);
+      location.reload();
+    }
+  });
+  el("activity-toggle").addEventListener("click", () => {
+    if (narrow.matches) narrowActivity = !narrowActivity;
+    else desktopActivity = !desktopActivity;
+    fit();
+    if (narrow.matches && narrowActivity) el("back").focus();
+  });
+  el("back").addEventListener("click", () => {
+    narrowActivity = false;
+    fit();
+    el("activity-toggle").focus();
+  });
+  el("latest").addEventListener("click", () => {
+    jumpToLatest();
+    feed.focus({preventScroll: true});
+  });
+  feed.addEventListener("scroll", () => {
+    if (el("conversation").hidden) return;
+    following = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 24;
+    if (following && unread) jumpToLatest();
+  });
+  document.addEventListener("click", event => {
+    if (openMenu && !openMenu.contains(event.target)) closeMenu();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    if (openMenu) {
+      openMenu.firstElementChild.focus();
+      closeMenu();
+    } else if (narrow.matches && narrowActivity) {
+      el("back").click();
+    }
+  });
 
-graph.addEventListener("click", event => {
-  const row = hit(event);
-  if (row) {
-    graph.focus();
-    selectPost(row, true);
-  }
-});
-graph.addEventListener("dblclick", event => {
-  const row = hit(event);
-  if (row) showMessage(row.id);
-});
-graph.addEventListener("pointermove", event => {
-  const row = hit(event);
-  if (hovering === row?.id) return;
-  hovering = row?.id;
-  graph.title = row ? row.name + " · " + row.instance + " · " + statusName(row.state) + "\n" + row.text : "";
-  drawTrace();
-});
-graph.addEventListener("pointerleave", () => {
-  hovering = undefined;
-  graph.title = "";
-  drawTrace();
-});
-graph.addEventListener("keydown", event => {
-  const index = posts.findIndex(row => row.id === selected);
-  const targets = {ArrowLeft: Math.max(0, index - 1), ArrowRight: Math.min(posts.length - 1, index + 1),
-    Home: 0, End: posts.length - 1};
-  if (event.key in targets && posts[targets[event.key]]) {
-    event.preventDefault();
-    selectPost(posts[targets[event.key]], true);
-  } else if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    showMessage(selected);
-  }
-});
-el("show-post").addEventListener("click", () => showMessage(selected));
-narrow.addEventListener("change", fit);
-dark.addEventListener("change", drawTrace);
-new ResizeObserver(drawTrace).observe(graph);
-new ResizeObserver(() => {
-  if (following && feed.clientHeight) jumpToLatest();
-}).observe(feed);
-updateDraft();
+  graph.addEventListener("click", event => {
+    const row = hit(event);
+    if (row) {
+      graph.focus();
+      selectPost(row, true);
+    }
+  });
+  graph.addEventListener("dblclick", event => {
+    const row = hit(event);
+    if (row) showMessage(row.id);
+  });
+  graph.addEventListener("pointermove", event => {
+    const row = hit(event);
+    if (hovering === row?.id) return;
+    hovering = row?.id;
+    graph.title = row ? row.name + " · " + row.instance + " · " + statusName(row.state) + "\n" + row.text : "";
+    drawTrace();
+  });
+  graph.addEventListener("pointerleave", () => {
+    hovering = undefined;
+    graph.title = "";
+    drawTrace();
+  });
+  graph.addEventListener("keydown", event => {
+    const index = posts.findIndex(row => row.id === selected);
+    const targets = {ArrowLeft: Math.max(0, index - 1), ArrowRight: Math.min(posts.length - 1, index + 1),
+      Home: 0, End: posts.length - 1};
+    if (event.key in targets && posts[targets[event.key]]) {
+      event.preventDefault();
+      selectPost(posts[targets[event.key]], true);
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      showMessage(selected);
+    }
+  });
+  el("show-post").addEventListener("click", () => showMessage(selected));
+  narrow.addEventListener("change", fit);
+  dark.addEventListener("change", drawTrace);
+  new ResizeObserver(drawTrace).observe(graph);
+  new ResizeObserver(() => {
+    if (following && feed.clientHeight) jumpToLatest();
+  }).observe(feed);
+  updateDraft();
+}, {once: true});

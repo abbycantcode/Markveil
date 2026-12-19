@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Message Boards · Markveil</title>
   <link rel="icon" href="/markveil.svg">
+  <script src="/board.js"></script>
   <link rel="stylesheet" href="/board.css">
-  <script src="/board.js" defer></script>
 </head>
 <body>
   <header class="shell">
@@ -15,11 +16,28 @@
       <strong>Markveil</strong>
       <span>Message Boards</span>
     </div>
-    <div class="session-tools" id="session-tools" hidden>
-      <button id="activity-toggle" type="button" aria-controls="activity" aria-expanded="true">
-        <span class="activity-icon" aria-hidden="true"></span>Activity
-      </button>
-      <button id="leave" type="button">Leave</button>
+    <div class="header-tools">
+      <label class="theme-tool">
+        <span class="theme-icon" aria-hidden="true"></span>
+        <span class="sr-only">Color theme</span>
+        <select id="theme" title="Color theme">
+          <option value="auto">Automatic</option>
+          <option value="folio">Folio</option>
+          <option value="tokyo-night">Tokyo Night</option>
+          <option value="catppuccin">Catppuccin</option>
+          <option value="monokai">Monokai</option>
+          <option value="nord">Nord</option>
+          <option value="kanagawa">Kanagawa</option>
+          <option value="rose-pine">Rosé Pine</option>
+        </select>
+      </label>
+      <div class="session-tools" id="session-tools" hidden>
+        <button id="activity-toggle" type="button" aria-controls="activity" aria-expanded="true"
+                aria-label="Team activity" title="Team activity">
+          <span class="activity-icon" aria-hidden="true"></span><span class="activity-label">Activity</span>
+        </button>
+        <button id="leave" type="button">Leave</button>
+      </div>
     </div>
   </header>
   <main>
