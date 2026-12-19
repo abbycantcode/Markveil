@@ -31,6 +31,15 @@ def caption(text, *classes, wrap=False, **kwargs):
     return styled(widget, *classes)
 
 
+def identity_label(text, *, full_name=None, **kwargs):
+    # Instance names often differ only by the machine or account suffix.
+    label = caption(text, "board-meta", **kwargs)
+    label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+    label.set_tooltip_text(full_name or text)
+    label.get_accessible().set_name(full_name or text)
+    return label
+
+
 def timestamp(seconds):
     when = datetime.fromtimestamp(seconds)
     return when.strftime("%H:%M" if when.date() == datetime.now().date() else "%d %b · %H:%M")
@@ -53,13 +62,14 @@ class Activity(Gtk.Box):
         self.posts = rows[-12:]
         self.lanes = list(dict.fromkeys(map(_identity, self.posts)))
         self.theme = theme
-        names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, homogeneous=True)
-        self.pack_start(names, False, False, 0)
+        self.names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, homogeneous=True)
+        self.pack_start(self.names, False, False, 0)
         for source, name, instance in self.lanes:
-            title = caption(f"{name} · {instance}", "board-meta", width_chars=12)
-            title.set_max_width_chars(12)
-            title.set_tooltip_text(f"{name} · {instance} · {source}")
-            names.add(title)
+            text = f"{name} · {instance}"
+            full = f"{text} · {source}"
+            if sum((n, i) == (name, instance) for _, n, i in self.lanes) > 1:
+                text = full
+            self.names.add(identity_label(text, full_name=full, max_width_chars=1))
         area = Gtk.DrawingArea(height_request=28 * len(self.lanes))
         description = "\n".join(
             f'#{m["id"]}  {m["name"]} · {m["instance"]}'
@@ -71,6 +81,12 @@ class Activity(Gtk.Box):
         area.set_tooltip_text(description)
         area.connect("draw", self._draw)
         self.pack_start(area, True, True, 0)
+
+    def do_size_allocate(self, allocation):
+        # Keep room for all twelve dots while longer labels gain space in a wide panel.
+        width = max(72, min(allocation.width // 2, allocation.width - 130, 320))
+        self.names.set_size_request(width, -1)
+        Gtk.Box.do_size_allocate(self, allocation)
 
     def _draw(self, area, cr):
         def ink(value):
@@ -127,7 +143,7 @@ def populate_team(panel, members, rows, theme):
                     title.add(badge(member["state"]))
                 box.add(title)
                 detail = f'{member["instance"]} · {member["kind"]} · {member["source"]}'
-                box.add(caption(detail, "board-meta"))
+                box.add(identity_label(detail, full_name=f'{member["name"]} · {detail}'))
                 body = member["task"] or member["text"]
                 summary = caption(body, wrap=True)
                 summary.set_ellipsize(Pango.EllipsizeMode.END)

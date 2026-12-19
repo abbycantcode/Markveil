@@ -2960,3 +2960,38 @@ sys.exit(history_app.run_picker(attach=True))
             service.wait(timeout=5)
 
     _run_app_scenario(app, verify)
+
+
+def test_boards_restore_reading_position_and_keyboard_focus(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.boards import BoardStore, Sender
+    from mdviewer.cli import LaunchOptions
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    store = BoardStore()
+    board = store.create("Review", "Search")
+    agent = Sender("Writer", "studio")
+    for index in range(18):
+        store.post(board, agent, f"{index} · Test keyboard navigation. " * 3)
+
+    def verify(studio):
+        page = studio._tools["boards"]
+        adj = page.history.get_vadjustment()
+        assert adj.get_upper() - adj.get_page_size() > 300
+        page.editor.grab_focus()
+        adj.set_value(210)
+        studio._show_workspace("documents")
+        newest = store.post(board, agent, "While hidden")
+        studio._show_workspace("boards")
+        _wait_for(lambda: page.latest.get_mapped(), "unread indicator missing")
+        assert adj.get_value() == 210 and page.seen[board] < newest["id"]
+        assert studio.window.get_focus() is page.editor
+        page.panes.right_handle.grab_focus()
+        studio._show_workspace("documents")
+        studio._show_workspace("boards")
+        _pump_events()
+        assert studio.window.get_focus() is page.panes.right_handle
+        assert adj.get_value() == 210
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[], workspace="boards")), verify)

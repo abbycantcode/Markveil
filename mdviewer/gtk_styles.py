@@ -1212,8 +1212,14 @@ window.markveil-window separator {{
 .boards .board-list viewport, .boards .board-team viewport {{
     background-color: {t.surface};
 }}
-.boards .board-list {{ border-right: 1px solid {t.border}; }}
-.boards .board-team {{ border-left: 1px solid {t.border}; }}
+.boards .board-divider {{
+    background-image: linear-gradient(to right, transparent 4px, {t.border_strong} 4px,
+                                      {t.border_strong} 5px, transparent 5px);
+}}
+.boards .board-divider:hover, .boards .board-divider:focus {{
+    background-image: linear-gradient(to right, transparent 3px, {t.accent} 3px,
+                                      {t.accent} 6px, transparent 6px);
+}}
 .boards .board-heading {{ font-size: 1.15em; font-weight: 700; color: {t.heading}; }}
 .boards .board-section {{ font-weight: 600; color: {t.muted}; font-size: 0.94em; }}
 .boards .board-author {{ font-weight: 700; color: {t.heading}; }}

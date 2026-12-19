@@ -10,11 +10,12 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from mdviewer.board_layout import BoardPanes  # noqa: E402
 from mdviewer.board_host import OwnerClient  # noqa: E402
 from mdviewer.boards import BoardStore, MAX_TEXT, PAGE, Sender, STATES  # noqa: E402
-from mdviewer.board_team import badge, caption, populate_team, styled, timestamp  # noqa: E402
+from mdviewer.board_team import badge, caption, identity_label, populate_team, styled, timestamp  # noqa: E402
 from mdviewer.controls import ActionMenu, icon_button  # noqa: E402
 from mdviewer.themes import THEMES  # noqa: E402
 
@@ -36,15 +37,8 @@ def _quiet(text, callback):
     return button
 
 
-class _Panes(Gtk.Box):
-    def do_get_preferred_width(self):
-        # Reserve the minimum for one pane. The side panels collapse before
-        # allocating a narrow window, so they must not constrain its width.
-        return 320, max(320, Gtk.Box.do_get_preferred_width(self)[1])
-
-
 class BoardPage(Gtk.Box):
-    def __init__(self, store: BoardStore | OwnerClient, theme):
+    def __init__(self, store: BoardStore | OwnerClient, theme, config=None, save_layout=lambda: None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         styled(self, "boards")
         self.store = store
@@ -57,17 +51,21 @@ class BoardPage(Gtk.Box):
         self.reply = None
         self.state = ""
         self.author = Sender("Human", "studio", "human")
-        self._narrow = False
-        self._older = False
+        self._anchors = {}  # board -> first visible message, inset and end of page
+        self._before = {}  # board -> exclusive cursor of an older page
+        self._nav_rows = {}
+        self._nav_structure = None
+        self._displayed = None
+        self._closed = True
+        self._restore_source = 0
         self._retry = False
         self._loading = self._reload = False
-        self._follow = False
         self._destroyed = False
 
         self.actions = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
         self.switcher = Gtk.ToggleButton()
         self.switcher.set_image(Gtk.Image.new_from_icon_name("view-list-symbolic", Gtk.IconSize.MENU))
-        self.switcher.set_tooltip_text("Switch boards")
+        self.switcher.set_tooltip_text("Show or hide the board list")
         self.switcher.get_accessible().set_name("Switch boards")
         self.actions.add(self.switcher)
         self.create = icon_button("list-add-symbolic", "New board")
@@ -84,21 +82,15 @@ class BoardPage(Gtk.Box):
         self.actions.add(self.menu)
         self.actions.show_all()
 
-        layout = self
-        body = _Panes()
-        layout.pack_start(body, True, True, 0)
         self.navigation = styled(_column(8, margin=12), "board-nav")
         self.sidebar = styled(_scroll(self.navigation), "board-list")
-        self.sidebar.set_size_request(210, -1)
-        body.pack_start(self.sidebar, False, True, 0)
         self.chat = _column()
-        body.pack_start(self.chat, True, True, 0)
         self.panel = _column(8, margin=16)
         self.team = styled(_scroll(self.panel), "board-team")
-        self.team.set_size_request(305, -1)
-        body.pack_start(self.team, False, True, 0)
-        self.switcher.connect("toggled", self._toggle_panel)
-        self.team_button.connect("toggled", self._toggle_panel)
+        self.panes = BoardPanes(self.sidebar, self.chat, self.team, self.switcher, self.team_button,
+                                config, save_layout)
+        self.menu.action("Reset layout", self.panes.reset)
+        self.pack_start(self.panes, True, True, 0)
 
         heading = styled(_column(4), "board-intro")
         self.title_label = caption("", "board-heading")
@@ -113,11 +105,17 @@ class BoardPage(Gtk.Box):
         self.messages.add(self.earlier)
         self.feed = _column()
         self.messages.add(self.feed)
-        self.messages.connect("size-allocate", self._allocated)
+        adjustment = self.history.get_vadjustment()
+        adjustment.connect("value-changed", self._scrolled)
+        adjustment.connect("changed", self._queue_restore)
+        self.messages.connect("size-allocate", self._queue_restore)
+        self.history.connect("map", self._queue_restore)
         self.latest = _quiet("Back to latest", self._latest)
         self.chat.add(self.latest)
         self.empty = caption("", "muted-label", wrap=True, margin=20)
         self.messages.add(self.empty)
+        self.archived = caption("Archived · Read only", "board-meta", margin=14)
+        self.chat.add(self.archived)
         self.composer = styled(_column(6, margin=14), "composer")
         self.chat.add(self.composer)
         self.reply_bar = Gtk.Box(spacing=6)
@@ -135,6 +133,8 @@ class BoardPage(Gtk.Box):
         self.buffer.connect("changed", self._edited)
         compose = styled(_scroll(self.editor), "board-input")
         compose.set_min_content_height(60)
+        compose.set_max_content_height(156)
+        compose.set_propagate_natural_height(True)
         self.composer.add(compose)
         footer = Gtk.Box(spacing=8)
         self.composer.add(footer)
@@ -149,13 +149,12 @@ class BoardPage(Gtk.Box):
         self.send.connect("clicked", self._send)
         footer.add(self.send)
         self.error = caption("", "board-warning", wrap=True, margin=8)
-        layout.add(self.error)
-        self.connect("size-allocate", self._resize)
+        self.add(self.error)
         self.connect("destroy", self._destroy)
         self.show_all()
-        self._layout()
-        self._update(None, True, [], [])
+        self._update(None, [], [])
         self.error.hide()
+        self.latest.hide()
         self.timer = 0
         self.connect("map", self._start)
         self.connect("unmap", self._stop)
@@ -177,41 +176,13 @@ class BoardPage(Gtk.Box):
 
     def _destroy(self, *_):
         self._destroyed = True
+        if self._restore_source:
+            GLib.source_remove(self._restore_source)
+            self._restore_source = 0
         self._stop()
 
-    def _resize(self, _widget, allocation):
-        if self._narrow != (allocation.width < 900):
-            GLib.idle_add(self._adapt)
-
-    def _adapt(self):
-        if self._destroyed:
-            return False
-        self._narrow = self.get_allocated_width() < 900
-        self.switcher.set_active(False)
-        self.team_button.set_active(not self._narrow)
-        self._layout()
-        return False
-
-    def _toggle_panel(self, button):
-        if self._narrow and button.get_active():
-            other = self.switcher if button is self.team_button else self.team_button
-            other.set_active(False)
-        self._layout()
-
-    def _layout(self):
-        nav = self._narrow and self.switcher.get_active()
-        team = self.team_button.get_active()
-        self.switcher.set_visible(self._narrow)
-        self.sidebar.set_visible(not self._narrow or nav)
-        self.team.set_visible(team)
-        self.chat.set_visible(not self._narrow or not (nav or team))
-        self.sidebar.set_hexpand(self._narrow)
-        self.team.set_hexpand(self._narrow)
-
     def _show_chat(self):
-        self.switcher.set_active(False)
-        if self._narrow:
-            self.team_button.set_active(False)
+        self.panes.show_chat()
         self.editor.grab_focus()
 
     def _tick(self):
@@ -228,6 +199,9 @@ class BoardPage(Gtk.Box):
             return
         active, previous, force = self.active, self.boards, force or self._retry
         remote = isinstance(self.store, OwnerClient)
+        anchor = self._anchors.get(active)
+        before = self._before.get(active)
+        prior_page = self.rows if self._displayed == active else []
 
         def fetch():
             # SSH requests can take several seconds. Only the main loop touches GTK.
@@ -241,7 +215,16 @@ class BoardPage(Gtk.Box):
                 update = force or current != prior
                 rows = self.store.read(selected) if update and current else []
                 members = self.store.team(selected) if update and current else []
-                result = (boards, selected, current, update, rows, members)
+                # A new page can evict the first visible message while this board
+                # is hidden. Retrieve just that page, keeping the Team chart live.
+                cursor = before
+                if not cursor and anchor and rows and anchor[0] < rows[0]["id"]:
+                    cursor = anchor[2] + 1
+                history = None
+                if update and current and cursor:
+                    history = (prior_page if prior_page and prior_page[-1]["id"] + 1 == cursor
+                               else self.store.read(selected, before=cursor))
+                result = (boards, selected, current, update, rows, members, history)
             except (OSError, ValueError) as exc:
                 result = str(exc)
             if remote:
@@ -271,14 +254,14 @@ class BoardPage(Gtk.Box):
             self.connect_action.set_sensitive(False)
             self._warn(result)
             return
-        boards, selected, current, update, rows, members = result
-        entering = not self.composer.get_visible()
+        boards, selected, current, update, rows, members, history = result
+        entering = self._displayed != selected
         self.active = selected
         if self._retry:
             self._warn()
             self._retry = False
         if update:
-            self._update(current, force, rows, members)
+            self._update(current, rows, members, history)
             if entering and current and not current["closed"] and self.chat.get_mapped():
                 self.editor.grab_focus()
         if force or self.boards != boards:
@@ -286,25 +269,36 @@ class BoardPage(Gtk.Box):
             self._navigation()
 
     def _navigation(self):
+        structure = [(b["id"], b["closed"], b["project"], b["name"], b["thread"]) for b in self.boards]
+        if structure == self._nav_structure:
+            for board in self.boards:
+                self._update_marker(board)
+            return
+        self._nav_structure = structure
+        focus = self.get_toplevel().get_focus()
+        focused = next((key for key, (button, _) in self._nav_rows.items() if button == focus), None)
         for child in self.navigation.get_children():
             child.destroy()
+        self._nav_rows.clear()
         for (closed, project), boards in groupby(self.boards, key=lambda b: (b["closed"], b["project"])):
             heading = f"Archived · {project}" if closed else project
             self.navigation.add(caption(heading, "board-section", margin_top=8))
             for board in boards:
                 board_id = board["id"]
                 button = styled(Gtk.Button(relief=Gtk.ReliefStyle.NONE), "board-quiet", "board-link")
-                if board_id == self.active:
-                    styled(button, "selected-board")
                 text = board["name"]
-                changed = board["latest"] > self.seen.setdefault(board_id, board["latest"])
+                self.seen.setdefault(board_id, board["latest"])
                 row = Gtk.Box(spacing=6)
                 row.add(Gtk.Label(label="#" if not board["thread"] else "↗"))
-                row.pack_start(caption(text, width_chars=10), True, True, 0)
-                if changed:
-                    row.add(styled(Gtk.Label(label="New"), "board-meta"))
+                name = caption(text)
+                name.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+                row.pack_start(name, True, True, 0)
+                marker = styled(Gtk.Label(label="New"), "board-meta")
+                marker.set_no_show_all(True)
+                row.add(marker)
                 button.add(row)
-                button.get_accessible().set_name(f"{project} · {text}" + (" · New messages" if changed else ""))
+                self._nav_rows[board_id] = button, marker
+                self._update_marker(board)
                 button.set_tooltip_text(f'{text} · {board_id}')
                 button.connect("clicked", lambda _, value=board_id: self.select(value))
                 self.navigation.add(button)
@@ -312,37 +306,52 @@ class BoardPage(Gtk.Box):
             self.navigation.add(caption("Projects", "board-section", margin_top=8))
             self.navigation.add(caption("No boards yet", "board-meta"))
         self.navigation.show_all()
+        if focused in self._nav_rows:
+            self._nav_rows[focused][0].grab_focus()
+
+    def _update_marker(self, board):
+        button, marker = self._nav_rows[board["id"]]
+        style = button.get_style_context()
+        if board["id"] == self.active:
+            style.add_class("selected-board")
+        else:
+            style.remove_class("selected-board")
+        unread = board["latest"] > self.seen[board["id"]]
+        marker.set_visible(unread)
+        title = f'{board["project"]} · {board["name"]}'
+        button.get_accessible().set_name(title + (" · New messages" if unread else ""))
 
     def select(self, board_id):
         if self.active:
             self.drafts[self.active] = self._text(), self.reply, self.state
         self.active = board_id
-        self._older = False
         text, reply, state = self.drafts.pop(board_id, ("", None, ""))
         self._warn()
         self.buffer.set_text(text)
         self._set_state(state)
         self._reply(reply)
         if isinstance(self.store, OwnerClient):
-            self._update(None, True, [], [])
+            self._update(None, [], [])
             self.title_label.set_text("Loading board…")
             self.info.set_text("")
-            self._display([], True, True)
+            self._display([], True)
+            self._displayed = None
             self.empty.hide()
         self._refresh(force=True)
         self._show_chat()
 
-    def _update(self, board, force, rows, members):
+    def _update(self, board, rows, members, history=None):
         closed = not board or board["closed"]
         self.archive_action.set_sensitive(bool(board))
         self.connect_action.set_sensitive(bool(board))
         self.archive_action.set_label("Reopen board" if closed and board else "Archive board")
-        self.composer.set_visible(bool(board))
+        self.archived.set_visible(bool(board) and closed)
+        self.composer.set_visible(not closed)
         self.composer.set_sensitive(not closed)
         self.reply_bar.set_visible(bool(self.reply))
         self._edited()
-        self.latest.set_visible(self._older)
         if not board:
+            self.latest.hide()
             self.title_label.set_text("Start a conversation")
             self.info.set_text("Use + to create a board for a project or a short task.")
             self.empty.set_text("Agents can join from a terminal, over HTTP or through a Discord thread.")
@@ -358,9 +367,7 @@ class BoardPage(Gtk.Box):
             details.append(f'HTTP access · {board["grants"]} token' + ("s" if board["grants"] != 1 else ""))
         if not details:
             details.append("Local board")
-        if closed:
-            details.append("Archived · read only")
-        elif board["expires"]:
+        if not closed and board["expires"]:
             details.append(datetime.fromtimestamp(board["expires"]).strftime("Archives %d %b, %H:%M"))
         if board["pending"]:
             details.append(f'{board["pending"]} queued for Discord')
@@ -368,63 +375,93 @@ class BoardPage(Gtk.Box):
         self.info.set_text("   ·   ".join(details))
         self.info.set_tooltip_text(self.info.get_text())
         populate_team(self.panel, members, rows, self.theme)
-        if not self._older:
-            self.seen[self.active] = board["latest"]
-            self._display(rows, force, closed)
-        elif closed:
-            self._display(self.rows, False, True)
+        if history and (self.active in self._before or self.active in self._anchors):
+            self._before[self.active] = history[-1]["id"] + 1
+            rows = history
+        self._display(rows, closed)
 
-    def _display(self, rows, bottom, closed):
-        adj = self.history.get_vadjustment()
-        follow = bottom or adj.get_upper() - adj.get_page_size() - adj.get_value() < 24
-        if not follow and self.rows and rows and self.rows[0]["id"] != rows[0]["id"]:
-            # A full page would evict the message being read. Keep this page
-            # visible until the reader jumps to the latest messages.
-            self._older = True
-            self.latest.show()
-            return
+    def _display(self, rows, closed):
         old = self.rows
-        self.rows = rows
         self.earlier.set_visible(len(rows) == PAGE)
         self.empty.set_visible(not rows)
         self.empty.set_text("No messages yet." if closed else "Send the first message or choose Connect agents in the menu.")
-        # Keep text selections and open message menus intact on live append.
-        append = not bottom and not closed and old == rows[:len(old)]
+        # Reuse rows so a live append or tab switch preserves focus and selections.
+        append = self.active == self._displayed and self._closed == closed and old == rows[:len(old)]
+        self._displayed = self.active
+        self._closed = closed
+        self.rows = rows
         if not append:
             for child in self.feed.get_children():
                 child.destroy()
         for row in rows[len(old) if append else 0:]:
             self.feed.add(self._message(row, closed))
         self.feed.show_all()
-        self._follow = follow
-        if follow:
-            GLib.idle_add(self._scroll_end, rows)
+        self._queue_restore()
 
-    def _allocated(self, *_):
-        if self._follow:
-            self._follow = False
-            GLib.idle_add(self._scroll_end, self.rows)
+    def _queue_restore(self, *_):
+        # GTK clamps the adjustment as messages reflow. Ignore those changes until
+        # child allocations settle, then translate the anchor to its new position.
+        if not self._restore_source and not self._destroyed:
+            self._restore_source = GLib.idle_add(self._restore)
 
-    def _scroll_end(self, rows):
-        if not self._destroyed and self.rows is rows:
+    def _restore(self):
+        if self.history.get_mapped() and self.active == self._displayed:
             adj = self.history.get_vadjustment()
-            adj.set_value(adj.get_upper())
+            anchor = self._anchors.get(self.active)
+            if not anchor:
+                adj.set_value(adj.get_upper())
+            else:
+                for row, widget in zip(self.rows, self.feed.get_children()):
+                    if row["id"] == anchor[0]:
+                        y = widget.translate_coordinates(self.messages, 0, 0)[1]
+                        adj.set_value(y + min(anchor[1], widget.get_allocated_height() - 1))
+                        break
+            self._sync_latest()
+        self._restore_source = 0
         return False
+
+    def _scrolled(self, adj):
+        if self._restore_source or self.active != self._displayed or not self.history.get_mapped() or not self.rows:
+            return
+        offset = adj.get_value()
+        if adj.get_upper() - adj.get_page_size() - offset <= 1:
+            self._anchors.pop(self.active, None)
+        else:
+            for row, widget in zip(self.rows, self.feed.get_children()):
+                y = widget.translate_coordinates(self.messages, 0, 0)[1]
+                if y + widget.get_allocated_height() > offset:
+                    self._anchors[self.active] = row["id"], offset - y, self.rows[-1]["id"]
+                    break
+        self._sync_latest()
+
+    def _sync_latest(self):
+        board = next((b for b in self.boards if b["id"] == self.active), None)
+        if not board:
+            return
+        older = self.active in self._before
+        if not older and self.active not in self._anchors:
+            self.seen[self.active] = board["latest"]
+            self._update_marker(board)
+        unread = board["latest"] > self.seen[self.active]
+        self.latest.set_label("New messages ↓" if unread else "Back to latest")
+        self.latest.set_visible(older or unread)
 
     def _previous(self):
         try:
             rows = self.store.read(self.active, before=self.rows[0]["id"])
             if rows:
-                self._older = True
-                self.latest.show()
-                self._display(rows, True, not self.composer.get_sensitive())
+                self._before[self.active] = rows[-1]["id"] + 1
+                self._reload = self._loading
+                self._anchors.pop(self.active, None)
+                self._display(rows, self._closed)
             else:
                 self.earlier.hide()
         except (OSError, ValueError) as exc:
             self._warn(str(exc))
 
     def _latest(self):
-        self._older = False
+        self._before.pop(self.active, None)
+        self._anchors.pop(self.active, None)
         self._refresh(force=True)
 
     def _message(self, row, closed):
@@ -438,7 +475,7 @@ class BoardPage(Gtk.Box):
         identity = row["instance"]
         if row["source"] != "local":
             identity = row["source"] + " · " + identity
-        sender.pack_start(caption(identity, "board-meta"), True, True, 0)
+        sender.pack_start(identity_label(identity), True, True, 0)
         if row["state"]:
             sender.add(badge(row["state"]))
         sender.add(styled(Gtk.Label(label=timestamp(row["sent"])), "board-meta"))
@@ -468,7 +505,7 @@ class BoardPage(Gtk.Box):
     def _edited(self, *_):
         text = self._text()
         length = len(text.encode("utf-16-le")) // 2
-        self.send.set_sensitive(bool(text.strip()) and length <= MAX_TEXT and bool(self.active))
+        self.send.set_sensitive(bool(text.strip()) and length <= MAX_TEXT and self.composer.get_sensitive())
         hint = f"{self.author.name}   ·   Ctrl+Enter to send"
         if length > MAX_TEXT - 100:
             hint = f"{length} / {MAX_TEXT} characters"

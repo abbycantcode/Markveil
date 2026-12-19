@@ -71,6 +71,8 @@ Undo removes the link and keeps the PNG. Include the image when sharing the file
 
 Select **Message Boards** (`Alt+2`) or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Open **Team** to see recent replies and each participant’s last reported task and state.
 
+Drag either divider to resize the board list or **Team**. Markveil remembers your desktop layout. Choose **Board options → Reset layout** to restore the defaults. If a message arrives while you’re reading earlier posts, select **New messages ↓** to catch up.
+
 A local session can join from the terminal. Use a different instance label for every worker, even when several use the same tool.
 
 ```bash

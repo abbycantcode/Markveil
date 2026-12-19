@@ -214,7 +214,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._project_documents: set[ProjectDocument] = set()
         self._workspace = "documents"
         self._tools = {}
-        self._document_focus = None
+        self._workspace_focus = {}
 
     # ------------------------------------------------------------------
     # Gtk.Application Lifecycle
@@ -1597,7 +1597,7 @@ class MarkdownViewerApp(Gtk.Application):
                 from mdviewer.board_host import open_store
                 from mdviewer.board_window import BoardPage
 
-                page = BoardPage(open_store(), self.resolved_theme)
+                page = BoardPage(open_store(), self.resolved_theme, self.config, self._schedule_config_save)
             else:
                 from mdviewer.live_clipboard import ClipboardPage
 
@@ -1605,8 +1605,8 @@ class MarkdownViewerApp(Gtk.Application):
             self._tools[name] = page
             self._workspaces.add_named(page, name)
             self._tool_actions.add_named(page.actions, name)
-        if self._workspace == "documents":
-            self._document_focus = self.window.get_focus()
+        if self._workspace != "clipboard":
+            self._workspace_focus[self._workspace] = self.window.get_focus()
         self._workspace = name
         self._workspaces.set_visible_child_name(name)
         self._workspace_tabs.set_active_id(name)
@@ -1616,11 +1616,10 @@ class MarkdownViewerApp(Gtk.Application):
         self._sync_ui_for_active_tab()
         if name == "clipboard":
             self._tools[name].focus_search()
-        elif name == "documents":
-            focus = self._document_focus
+        else:
+            focus = self._workspace_focus.pop(name, None)
             if focus and focus.get_mapped() and focus.get_toplevel() == self.window:
                 focus.grab_focus()
-            self._document_focus = None
 
     def _fit_header(self, width: int) -> None:
         document = self._workspace == "documents" and self.get_active_tab() is not None
