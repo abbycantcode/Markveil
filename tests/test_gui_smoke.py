@@ -2919,6 +2919,14 @@ sys.exit(history_app.run_picker(attach=True))
             clips._restore_selected()
             clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
             _wait_for(lambda: clipboard.wait_for_text() == "A synthetic clip", "restore failed")
+            _pump_events(0.2)
+            studio.window.resize(540, 650)
+            _wait_for(lambda: studio.window.get_size()[0] == 540 and not clips.detail.get_mapped(),
+                      "clipboard detail did not collapse")
+            _wait_for(lambda: clips.search.get_allocated_width() == clips.history_panes.get_allocated_width(),
+                      "clipboard list did not fill the narrow workspace")
+            studio.window.resize(1150, 650)
+            _wait_for(lambda: clips.detail.get_mapped(), "clipboard detail did not expand")
             switch(1)
             assert len(clips.rows) == 0 and not clips.app.history.entries
             assert studio.get_active_tab() is draft and draft.get_text() == "Do not lose this edit"

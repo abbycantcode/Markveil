@@ -243,6 +243,7 @@ class ClipboardPage(HistoryContent, Gtk.Box):
     def __init__(self, studio):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.app = HistoryClient(studio, self)
+        self._fit_source = 0
         self.get_style_context().add_class("clipboard-picker")
         self._build_content()
         self.history_panes.set_homogeneous(True)
@@ -270,14 +271,27 @@ class ClipboardPage(HistoryContent, Gtk.Box):
         scroll = Gtk.ScrolledWindow()
         scroll.add(self.detail_text)
         self.detail.pack_start(scroll, True, True, 0)
-        self.connect("size-allocate", self._fit)
+        self.connect("size-allocate", self._queue_fit)
         self.connect("map", self.app.start)
         self.connect("unmap", self.app.stop)
+        self.connect("destroy", self._cancel_fit)
         self.show_all()
         self.detail.hide()
 
-    def _fit(self, _widget, allocation):
-        self.detail.set_visible(allocation.width >= 760 and self._selected() is not None)
+    def _queue_fit(self, *_):
+        # Let GTK finish allocating both panes before changing which ones it lays out.
+        if self._fit_source == 0:
+            self._fit_source = GLib.idle_add(self._fit)
+
+    def _cancel_fit(self, *_):
+        if self._fit_source:
+            GLib.source_remove(self._fit_source)
+        self._fit_source = None
+
+    def _fit(self):
+        self._fit_source = 0
+        self.detail.set_visible(self.get_allocated_width() >= 760 and self._selected() is not None)
+        return GLib.SOURCE_REMOVE
 
     def _selection_changed(self, selection):
         super()._selection_changed(selection)
@@ -286,4 +300,4 @@ class ClipboardPage(HistoryContent, Gtk.Box):
             self._shown = entry
             self.detail_title.set_text(entry.source if entry else "")
             self.detail_text.get_buffer().set_text(entry.text if entry else "")
-        self._fit(self, self.get_allocation())
+        self._queue_fit()
