@@ -21,7 +21,7 @@ const identity = row => JSON.stringify([row.source, row.name, row.instance]);
 let feed, editor, graph;
 let token, after, replyingTo, retry, reading, pollTimer;
 let following = true, unread = false, posting = false, rosterStale = true;
-let desktopActivity = true, narrowActivity = false;
+let desktopActivity = true, narrowActivity = false, expandedActivity = false;
 let openMenu, highlighted;
 let posts = [], lanes = [], selected, hovering, selectionPinned = false;
 
@@ -97,6 +97,46 @@ async function copyMessage(row) {
   }
 }
 
+function openReplies(parentId, name) {
+  const dialog = el("replies");
+  const list = el("responses");
+  el("replies-title").textContent = "Replies to " + name + " on this page";
+  list.replaceChildren();
+  for (const row of rows) {
+    if (row.reply_to !== parentId) continue;
+    const item = button(list, "", () => {
+      dialog.close();
+      showMessage(row.id);
+    });
+    avatar(item, row);
+    const body = add(item, "span");
+    const by = add(body, "span", "", "by");
+    add(by, "strong", row.name);
+    add(by, "span", row.instance, "instance");
+    add(by, "time", stamp(row.sent));
+    add(body, "span", row.text, "excerpt");
+  }
+  dialog.showModal();
+  list.scrollTop = 0;
+}
+
+function countReply({reply_to: parentId, reply_name: name}) {
+  const parent = messageElements.get(parentId);
+  if (!parent) return;
+  const by = parent.querySelector(".by");
+  let chip = by.querySelector(".reply-count");
+  if (!chip) {
+    chip = button(by, "", () => openReplies(parentId, name));
+    chip.className = "reply-count";
+    chip.setAttribute("aria-haspopup", "dialog");
+    by.insertBefore(chip, by.querySelector("time"));
+  }
+  const count = Number(chip.textContent) + 1;
+  chip.textContent = count;
+  chip.title = "Show " + count + (count === 1 ? " reply to " : " replies to ") + name + " on this page";
+  chip.setAttribute("aria-label", chip.title);
+}
+
 function appendMessage(row) {
   const article = add(feed, "article");
   article.tabIndex = -1;
@@ -115,9 +155,11 @@ function appendMessage(row) {
   time.dateTime = date.toISOString();
   time.title = date.toLocaleString();
   if (row.reply_to) {
-    const quoted = button(add(content, "blockquote"), "↳ " + row.reply_name + " · " + row.reply_text,
-      () => showMessage(row.reply_to));
-    quoted.title = "Show reply from " + row.reply_name + " · " + row.reply_instance;
+    countReply(row);
+    const quoted = button(add(content, "blockquote"), "↳ ", () => showMessage(row.reply_to));
+    add(quoted, "strong", row.reply_name);
+    quoted.append("  " + row.reply_text);
+    quoted.title = "Show message from " + row.reply_name + " · " + row.reply_instance;
   }
   add(content, "p", row.text);
 
@@ -162,10 +204,7 @@ function showMessage(id) {
     el("error").textContent = "The original message is outside the displayed history.";
     return;
   }
-  if (narrow.matches) {
-    narrowActivity = false;
-    fit();
-  }
+  if (expandedActivity || narrow.matches) returnToChat();
   highlighted?.classList.remove("highlighted");
   highlighted = target;
   target.classList.add("highlighted");
@@ -174,14 +213,27 @@ function showMessage(id) {
 }
 
 function fit() {
-  const showActivity = narrow.matches ? narrowActivity : desktopActivity;
+  const showActivity = expandedActivity || (narrow.matches ? narrowActivity : desktopActivity);
+  el("board").classList.toggle("activity-focus", expandedActivity);
   el("board").classList.toggle("activity-hidden", !showActivity);
   el("activity").hidden = !showActivity;
-  el("divider").hidden = !showActivity || narrow.matches;
+  el("divider").hidden = expandedActivity || !showActivity || narrow.matches;
   const wasHidden = el("conversation").hidden;
-  el("conversation").hidden = narrow.matches && showActivity;
+  el("conversation").hidden = expandedActivity || (narrow.matches && showActivity);
+  el("expand-activity").hidden = expandedActivity;
+  el("activity-title").textContent = (expandedActivity ? el("title").textContent + "  /  " : "") + "Team activity";
+  el("trace-nav").hidden = !expandedActivity;
   el("activity-toggle").setAttribute("aria-expanded", String(showActivity));
   if (wasHidden && !el("conversation").hidden && following) jumpToLatest();
+}
+
+function returnToChat() {
+  narrowActivity = false;
+  if (expandedActivity) {
+    expandedActivity = false;
+    setTrace();
+  }
+  fit();
 }
 
 function reportConnection(online, reason = "") {
@@ -300,18 +352,29 @@ function updateRoster(members) {
 }
 
 function setTrace() {
-  posts = rows.slice(-12);
+  posts = rows.slice(expandedActivity ? -36 : -12);
   el("trace").hidden = !posts.length;
+  graph.style.minWidth = expandedActivity ? (posts.length * 26 + 20) + "px" : "";
   if (!posts.length) return;
   el("activity-empty").hidden = true;
   const participants = new Map(posts.map(row => [identity(row), row]));
   lanes = [...participants.keys()];
   el("lanes").replaceChildren();
-  for (const {source, name, instance} of participants.values()) {
+  for (const person of participants.values()) {
+    const {source, name, instance} = person;
     const text = name + " · " + instance;
     const duplicate = [...participants.values()].filter(row => row.name === name && row.instance === instance).length > 1;
     const unique = [...participants.values()].filter(row => row.name === name).length === 1;
-    add(el("lanes"), "span", unique ? name : duplicate ? text + " · " + source : text).title = text + " · " + source;
+    const lane = add(el("lanes"), "div", "", "lane");
+    lane.title = text + " · " + source;
+    if (expandedActivity) {
+      avatar(lane, person);
+      const sender = add(lane, "div");
+      add(sender, "strong", name);
+      add(sender, "small", duplicate ? instance + " · " + source : instance);
+    } else {
+      lane.textContent = unique ? name : duplicate ? lane.title : text;
+    }
   }
   const pinned = selectionPinned && posts.find(row => row.id === selected);
   selectPost(pinned || posts.at(-1), Boolean(pinned));
@@ -320,6 +383,7 @@ function setTrace() {
 function selectPost(row, pin) {
   selectionPinned = pin;
   selected = row.id;
+  el("post-index").textContent = "Post " + (posts.indexOf(row) + 1) + " of " + posts.length;
   el("detail-name").textContent = row.name;
   const current = lanes.indexOf(identity(row));
   [...el("lanes").children].forEach((node, i) => node.classList.toggle("current", i === current));
@@ -330,14 +394,27 @@ function selectPost(row, pin) {
   el("detail-text").title = row.text;
   graph.setAttribute("aria-label", "Recent messages and replies. Selected post from " + row.name);
   drawTrace();
+  revealPost();
 }
 
 function positions() {
-  const space = Math.max(1, graph.clientWidth - 18);
+  const inset = expandedActivity ? 23 : 9;
+  const space = Math.max(1, graph.clientWidth - 2 * inset);
   return new Map(posts.map((row, i) => [row.id, [
-    9 + space * i / Math.max(1, posts.length - 1),
-    (lanes.indexOf(identity(row)) + .5) * 25
+    inset + space * (posts.length > 1 ? i / (posts.length - 1) : .5),
+    (lanes.indexOf(identity(row)) + .5) * graph.clientHeight / lanes.length
   ]]));
+}
+
+function revealPost() {
+  if (!expandedActivity || !posts.length || !graph.clientWidth) return;
+  const [x, y] = positions().get(selected);
+  const box = el("trace-canvas"), grid = el("timeline");
+  const half = graph.clientHeight / lanes.length / 2;
+  if (x - 23 < box.scrollLeft) box.scrollLeft = x - 23;
+  else if (x + 23 > box.scrollLeft + box.clientWidth) box.scrollLeft = x + 23 - box.clientWidth;
+  if (y - half < grid.scrollTop) grid.scrollTop = y - half;
+  else if (y + half > grid.scrollTop + grid.clientHeight) grid.scrollTop = y + half - grid.clientHeight;
 }
 
 function drawTrace() {
@@ -354,32 +431,49 @@ function drawTrace() {
   const color = name => css.getPropertyValue("--" + name).trim();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.clearRect(0, 0, width, height);
+  const points = positions();
+  const laneHeight = height / lanes.length;
+  if (points.has(selected)) {
+    const [x, y] = points.get(selected);
+    ctx.fillStyle = color("accent");
+    ctx.globalAlpha = .08;
+    ctx.fillRect(0, y - laneHeight * .4, width, laneHeight * .8);
+    if (expandedActivity) {
+      ctx.globalAlpha = .32;
+      ctx.strokeStyle = color("accent");
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
   ctx.strokeStyle = color("strong-rule");
   ctx.setLineDash([1, 3]);
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let lane = 0; lane < lanes.length; lane++) {
-    const y = (lane + .5) * 25;
+    const y = (lane + .5) * laneHeight;
     ctx.moveTo(0, y);
     ctx.lineTo(width, y);
   }
   ctx.stroke();
   ctx.setLineDash([]);
 
-  const points = positions();
   for (const row of posts) {
     const parent = points.get(row.reply_to);
     if (!parent) continue;
     const [x, y] = points.get(row.id);
     const middle = (parent[0] + x) / 2;
-    const lift = parent[1] === y ? Math.min(9, (x - parent[0]) / 3) : 0;
+    const lift = parent[1] === y ? Math.min(expandedActivity ? 32 : 12, (x - parent[0]) / 2) : 0;
     const emphatic = row.id === selected || row.reply_to === selected;
     ctx.beginPath();
     ctx.moveTo(...parent);
     ctx.bezierCurveTo(middle, parent[1] - lift, middle, y - lift, x, y);
-    ctx.strokeStyle = color("accent");
-    ctx.globalAlpha = emphatic ? .9 : .48;
-    ctx.lineWidth = emphatic ? 1.8 : 1.2;
+    ctx.strokeStyle = color(emphatic ? "accent" : "muted");
+    ctx.globalAlpha = emphatic ? 1 : .62;
+    ctx.lineWidth = emphatic ? (expandedActivity ? 2.8 : 1.8) : 1.3;
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
@@ -388,7 +482,7 @@ function drawTrace() {
     const [x, y] = points.get(row.id);
     if (row.id === selected || row.id === hovering) {
       ctx.beginPath();
-      ctx.arc(x, y, 7.5, 0, 2 * Math.PI);
+      ctx.arc(x, y, expandedActivity ? 13 : 7.5, 0, 2 * Math.PI);
       ctx.fillStyle = color("selected");
       ctx.strokeStyle = color("accent");
       ctx.lineWidth = 1;
@@ -396,13 +490,13 @@ function drawTrace() {
       ctx.stroke();
     }
     const ink = color(["working", "blocked", "done"].includes(row.state) ? row.state : "muted");
-    const radius = Math.max(3.4, Math.min(5.5, (width - 18) / Math.max(1, posts.length - 1) * .35));
+    const radius = expandedActivity ? 8 : Math.max(3.4, Math.min(5.5, (width - 18) / Math.max(1, posts.length - 1) * .35));
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(radius, radius);
     ctx.beginPath();
     ctx.arc(0, 0, 1.17, 0, Math.PI * 2);
-    ctx.fillStyle = color("surface");
+    ctx.fillStyle = color(expandedActivity ? "canvas" : "surface");
     ctx.fill();
     ctx.strokeStyle = ctx.fillStyle = ink;
     ctx.lineWidth = .29;
@@ -432,7 +526,7 @@ function drawTrace() {
 }
 
 function hit(event) {
-  let candidate, nearest = 11;
+  let candidate, nearest = expandedActivity ? 18 : 11;
   const points = positions();
   for (const row of posts) {
     const [x, y] = points.get(row.id);
@@ -611,15 +705,32 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   el("activity-toggle").addEventListener("click", () => {
+    if (expandedActivity) return returnToChat();
     if (narrow.matches) narrowActivity = !narrowActivity;
     else desktopActivity = !desktopActivity;
     fit();
     if (narrow.matches && narrowActivity) el("back").focus();
   });
   el("back").addEventListener("click", () => {
-    narrowActivity = false;
-    fit();
+    returnToChat();
     el("activity-toggle").focus();
+  });
+  el("expand-activity").addEventListener("click", () => {
+    expandedActivity = true;
+    fit();
+    setTrace();
+    el("activity-content").scrollTop = 0;
+    (posts.length ? graph : el("back")).focus({preventScroll: true});
+  });
+  for (const [id, delta] of [["previous-post", -1], ["next-post", 1]]) {
+    el(id).addEventListener("click", () => {
+      const index = posts.findIndex(row => row.id === selected);
+      if (index >= 0) selectPost(posts[(index + posts.length + delta) % posts.length], true);
+    });
+  }
+  el("close-replies").addEventListener("click", () => el("replies").close());
+  el("replies").addEventListener("click", event => {
+    if (event.target === el("replies")) el("replies").close();
   });
   el("latest").addEventListener("click", () => {
     jumpToLatest();
@@ -638,7 +749,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (openMenu) {
       openMenu.firstElementChild.focus();
       closeMenu();
-    } else if (narrow.matches && narrowActivity) {
+    } else if (expandedActivity || (narrow.matches && narrowActivity)) {
       el("back").click();
     }
   });
@@ -681,7 +792,11 @@ document.addEventListener("DOMContentLoaded", () => {
   el("show-post").addEventListener("click", () => showMessage(selected));
   narrow.addEventListener("change", fit);
   dark.addEventListener("change", drawTrace);
-  new ResizeObserver(drawTrace).observe(graph);
+  const traceSize = new ResizeObserver(() => {
+    drawTrace();
+    revealPost();
+  });
+  for (const part of [graph, el("trace-canvas"), el("timeline")]) traceSize.observe(part);
   new ResizeObserver(() => {
     if (following && feed.clientHeight) jumpToLatest();
   }).observe(feed);

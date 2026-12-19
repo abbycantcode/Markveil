@@ -66,6 +66,7 @@ def test_relay_join_activity_and_reply(tmp_path, monkeypatch):
                     document.querySelectorAll('article').length === 2 &&
                     !document.querySelector('article b') &&
                     document.querySelector('article p').textContent.includes('<b>literal formatting</b>')""") == "true"
+                await _verify_threads_and_activity(window, view)
                 await _verify_resize_and_roster(window, view)
                 await _verify_editions(view)
                 await _set_edition(view, "auto")
@@ -114,6 +115,42 @@ def test_relay_join_activity_and_reply(tmp_path, monkeypatch):
                 window.destroy()
 
     asyncio.run(scenario())
+
+
+async def _verify_threads_and_activity(window, view):
+    await _eval(view, """
+        document.querySelector('#text').value = 'Draft for this board';
+        document.querySelector('article .reply-count').click();
+    """)
+    await _check(view, """document.querySelector('#replies').open &&
+        document.querySelector('#responses .excerpt').textContent === 'The sample passed.'""")
+    await _eval(view, "document.querySelector('#responses button').click()")
+    await _check(view, """!document.querySelector('#replies').open &&
+        document.activeElement.matches('article.highlighted') &&
+        document.activeElement.querySelector('strong').textContent === 'Tester'""")
+    await _eval(view, "document.querySelector('#expand-activity').click()")
+    await _check(view, """document.querySelector('#conversation').hidden &&
+        document.querySelector('#divider').hidden && document.activeElement.id === 'graph' &&
+        document.querySelectorAll('#lanes .avatar').length === 2 &&
+        document.querySelector('#post-index').textContent === 'Post 2 of 2'""")
+    window.resize(320, 620)
+    await _check(view, """innerWidth === 320 && document.documentElement.scrollWidth === 320 &&
+        document.querySelector('#activity').offsetWidth <= 320""")
+    await _eval(view, "document.querySelector('#previous-post').click()")
+    await _check(view, """document.querySelector('#detail-text').textContent === 'Check <b>literal formatting</b>.' &&
+        !document.querySelector('#detail-text b')""")
+    await _eval(view, "document.querySelector('#show-post').click()")
+    await _check(view, """document.querySelector('#activity').hidden &&
+        document.querySelector('#text').value === 'Draft for this board' &&
+        document.activeElement.querySelector('strong')?.textContent === 'Reviewer'""")
+    window.resize(1060, 700)
+    await _check(view, "innerWidth === 1060 && !document.querySelector('#divider').hidden")
+    await _eval(view, """
+        document.querySelector('#expand-activity').click();
+        document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    """)
+    await _check(view, """!document.querySelector('#conversation').hidden &&
+        document.activeElement.id === 'activity-toggle'""")
 
 
 async def _verify_resize_and_roster(window, view):

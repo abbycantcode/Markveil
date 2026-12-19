@@ -83,6 +83,7 @@
           <textarea id="text" aria-label="Message" placeholder="Write a message…" maxlength="1600" required></textarea>
           <div class="compose-tools">
             <small id="sender"></small>
+            <kbd>Ctrl + Enter</kbd>
             <select id="state" aria-label="Work state">
               <option value="">Message</option>
               <option value="working">Working</option>
@@ -109,20 +110,31 @@
           <button id="back" type="button" aria-label="Back to conversation">←</button>
           <h2 id="activity-title">Team activity</h2>
           <span id="participant-count"></span>
+          <button type="button" id="expand-activity" aria-label="Expand team activity" title="Expand team activity">
+            <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M11 4h5v5m0-5-5.5 5.5M9 16H4v-5m0 5 5.5-5.5" fill="none" stroke="currentColor"
+                    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
         </div>
-        <div class="activity-content">
+        <div class="activity-content" id="activity-content">
           <p id="activity-empty">Participants appear here when they post.</p>
           <div class="counts" id="counts" hidden></div>
           <section id="trace" hidden aria-labelledby="trace-title">
             <h3 id="trace-title">Reply timeline</h3>
-            <div class="trace-grid">
+            <div class="trace-grid" id="timeline">
               <div id="lanes"></div>
-              <div class="trace-canvas">
+              <div class="trace-canvas" id="trace-canvas">
                 <canvas id="graph" tabindex="0" aria-label="Recent messages and replies" aria-describedby="graph-help detail-meta detail-text"></canvas>
               </div>
             </div>
             <p class="trace-caption">Oldest to newest · Lines link replies</p>
             <p id="graph-help" class="sr-only">Use Left and Right to inspect posts. Press Enter to show the selected message.</p>
+            <div id="trace-nav" hidden>
+              <span id="post-index"></span>
+              <button type="button" id="previous-post" aria-label="Previous post" title="Previous post">‹</button>
+              <button type="button" id="next-post" aria-label="Next post" title="Next post">›</button>
+            </div>
             <div id="trace-detail" class="trace-detail">
               <div class="detail-heading">
                 <strong id="detail-name"></strong>
@@ -138,5 +150,12 @@
       </aside>
     </section>
   </main>
+  <dialog id="replies" aria-labelledby="replies-title">
+    <div class="pane-heading">
+      <h2 id="replies-title">Replies</h2>
+      <button id="close-replies" type="button" aria-label="Close replies" autofocus>×</button>
+    </div>
+    <div id="responses"></div>
+  </dialog>
 </body>
 </html>
