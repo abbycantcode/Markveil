@@ -3,7 +3,7 @@
 **Merging a version increase to main starts publication.** Use a release PR when you are ready to ship. An ordinary PR can change the app without publishing anything.
 
 1. Set the same new `X.Y.Z` in `mdviewer/__init__.py` and `packaging/aur/PKGBUILD`. Open a PR against `main` from a branch in this repository.
-2. [CI](../.github/workflows/ci.yml) runs the tests and launches Markveil in private Linux desktop sessions. It captures eight screenshots, records the Watch review, encodes the GIF from that MP4, updates two marked captions and writes [the media manifest](release-media.json). The job also builds and installs the Arch package and compares its included documentation.
+2. [CI](../.github/workflows/ci.yml) runs the tests and launches Markveil in private Linux desktop sessions. It captures ten screenshots, records the Watch review, encodes the GIF from that MP4, updates two marked captions and writes [the media manifest](release-media.json). The job also builds and installs the Arch package and compares its included documentation.
 3. CI pushes a documentation commit to the PR branch when needed. Inspect the diff and download **release-preview** from the Actions run for the full before and after sets. Follow the [visual checks](../DESIGN.md#release-screenshots-and-demo). If GitHub prompts for approval of the bot commit's checks, approve the run after reviewing the diff. Pull the generated commit before editing that branch again.
 4. Merge the reviewed commit. The main run repeats the tests, verifies the captured inputs, media and captions, and builds the package from the merged tree. Only then does it tag that commit and create the GitHub release with generated notes, the Arch package and `SHA256SUMS`.
 
@@ -25,7 +25,7 @@ For a hosted rehearsal, run **Actions → CI → Run workflow** with the retry f
 
 ## Updating the scenes
 
-- [Screenshots](../scripts/media_scenes.py) use a sample library, agent files and clipboard clips. Each scene gets a temporary home directory, X server and D-Bus session.
+- [Screenshots](../scripts/media_scenes.py) use a sample library, agent files, project conversations and clipboard clips. Each scene gets a temporary home directory, X server and D-Bus session.
 - The [demo](../scripts/media_demo.py) marks revision 1 reviewed, makes two writes, compares revisions 1 and 3, switches layout and resolves the handoff comment.
 - [Capture and verification](../scripts/release_media.py) own the lines immediately below the `markveil:demo` and `markveil:picker` markers. Edit those templates when the story changes. Maintain feature descriptions, gallery captions and alt text alongside the feature.
 

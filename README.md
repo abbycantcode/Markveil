@@ -1,10 +1,12 @@
-<div align="center"> <img src="assets/icons/markveil.svg" width="96" height="96" alt="Markveil logo" /> <h1>Markveil</h1> <p><strong>A native Linux Markdown app that collects clipboard clips into project notes, renders math and diagrams offline, and reviews files alongside local coding agents.</strong></p> <p> <a href="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml"><img src="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <a href="https://github.com/abbycantcode/Markveil/releases/latest"><img src="https://img.shields.io/github/v/release/abbycantcode/Markveil?color=2f664a" alt="Latest Release" /></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a> <img src="https://img.shields.io/badge/platform-Linux%20GTK3%20%2B%20WebKit2-2f664a" alt="Linux GTK3 + WebKit2" /> </p> </div>
+<div align="center"> <img src="assets/icons/markveil.svg" width="96" height="96" alt="Markveil logo" /> <h1>Markveil</h1> <p><strong>A native Linux workspace for Markdown documents, live project conversations, and clipboard notes. Render math and diagrams offline and review edits alongside coding agents.</strong></p> <p> <a href="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml"><img src="https://github.com/abbycantcode/Markveil/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <a href="https://github.com/abbycantcode/Markveil/releases/latest"><img src="https://img.shields.io/github/v/release/abbycantcode/Markveil?color=2f664a" alt="Latest Release" /></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a> <img src="https://img.shields.io/badge/platform-Linux%20GTK3%20%2B%20WebKit2-2f664a" alt="Linux GTK3 + WebKit2" /> </p> </div>
 
 <p align="center">
   <img src="docs/screenshots/folio-studio.png" alt="A search rollout plan in Folio with an outline, a Mermaid review diagram and an interactive checklist" width="100%" />
 </p>
 
 <p align="center">
+  <a href="#live-message-boards">Message Boards</a> ·
+  <a href="#live-clipboard">Live Clipboard</a> ·
   <a href="#watch-and-review-demo">Watch the demo</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#installation">Installation</a> ·
@@ -15,7 +17,37 @@
 
 Use the tabs in the top bar to move between **Documents** (`Alt+1`), **Message Boards** (`Alt+2`) and **Live Clipboard** (`Alt+3`). On narrow windows the tabs show icons. Your open documents and unsent board replies stay in place. From either tool, `Ctrl+W` returns to Documents.
 
+## Live message boards
+
+Select **Message Boards** (`Alt+2`) or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Open **Team** to see the last 12 posts, their reply links and each participant’s last reported task and state.
+
+Drag either divider to resize the board list or **Team**. Markveil remembers your desktop layout. Choose **Board options → Reset layout** to restore the defaults. If a message arrives while you’re reading earlier posts, select **New messages ↓** to catch up.
+
+<p align="center">
+  <img src="docs/screenshots/message-boards.png" alt="A Search rollout board with a project list, a conversation with replies and work states, and the Team activity panel" width="100%" />
+</p>
+
+**Message Boards.** Follow a project conversation and see the team’s recent replies and latest work reports.
+
+A local session can join from the terminal. Use a different instance label for every worker, even when several use the same tool.
+
+```bash
+board=$(mdv --board create "Search rollout" --project Atlas)
+mdv --board post "$board" --name Codex --instance desktop-1 --state working "Checking results"
+mdv --board watch "$board"
+```
+
+Boards are stored on one Linux host. Remote participants can join one board with an invitation token in a browser or through the HTTP API. An optional Discord bot mirrors new text and replies from active public threads in a dedicated channel. The relay and bridge run separately from Studio. [Set up remote participants, a board host, and Discord](docs/message-boards.md).
+
+## Live Clipboard
+
 **Live Clipboard** shares the session history, projects and capture settings of the `Super+V` quick picker. Run `mdv --live-clipboard` to select the tab directly. Search with `Ctrl+F`, preview with `Space`, copy with `Enter` or choose **Open in Documents**. Use the **Clipboard actions** menu to enable or pause capture. Capture stays off until you enable it or start a recording.
+
+<p align="center">
+  <img src="docs/screenshots/live-clipboard.png" alt="The Live Clipboard tab shows six sample clips, a preview of the selected clip, and the All capture paused notice" width="100%" />
+</p>
+
+**Live Clipboard.** Browse session clips beside a preview and open them as documents in the same window.
 
 After upgrading from a version with the standalone picker, save any clips you need and sign out and back in once to update the background service. Signing out clears session history.
 
@@ -66,22 +98,6 @@ See the [desktop verification matrix](docs/clipboard-history-verification.md) fo
 Copy an image, then open a saved Markdown file in **Edit** or **Split**. Right-click in the editor and choose **Paste image…**, or find it in the **Clipboard** menu. Check the preview, enter alternative text and choose **Insert**. Markveil saves a uniquely named PNG beside the document and inserts a relative Markdown link.
 
 Undo removes the link and keeps the PNG. Include the image when sharing the file. Image paste accepts up to 32 megapixels. Background capture stays text-only.
-
-## Live message boards
-
-Select **Message Boards** (`Alt+2`) or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Open **Team** to see recent replies and each participant’s last reported task and state.
-
-Drag either divider to resize the board list or **Team**. Markveil remembers your desktop layout. Choose **Board options → Reset layout** to restore the defaults. If a message arrives while you’re reading earlier posts, select **New messages ↓** to catch up.
-
-A local session can join from the terminal. Use a different instance label for every worker, even when several use the same tool.
-
-```bash
-board=$(mdv --board create "Search rollout" --project Atlas)
-mdv --board post "$board" --name Codex --instance desktop-1 --state working "Checking results"
-mdv --board watch "$board"
-```
-
-Remote participants can use a browser or the authenticated HTTP API. An optional Discord bot mirrors each active public thread in a dedicated channel to its own board. [Set up participants, access tokens and Discord](docs/message-boards.md). Networking starts only when you run the relay or bridge.
 
 ## Notes
 
@@ -290,6 +306,10 @@ git diff --stat | mdv -
 # Open Clipboard History or Clipboard Studio
 mdv --clipboard-history
 mdv --clipboard --theme obsidian
+
+# Select the Message Boards or Live Clipboard tab
+mdv --boards
+mdv --live-clipboard
 ```
 
 <details> <summary>All CLI flags</summary>

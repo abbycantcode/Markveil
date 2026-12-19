@@ -17,6 +17,6 @@ Check a real populated window at 540 px and a desktop width. Inspect light and d
 
 ## Release screenshots and demo
 
-Use the [release capture command](docs/releases.md#local-capture) to show the running GTK app with the sample search rollout plan. Keep the same themes and window sizes so changes are easy to compare. The gallery should show the launcher, Agents, Split, Comments, Watch, the diff, the clipboard picker and the Folio overview.
+Use the [release capture command](docs/releases.md#local-capture) to show the running GTK app with the sample search rollout plan. Keep the same themes and window sizes so changes are easy to compare. Capture the launcher, Agents, Split, Comments, Watch, the diff, the clipboard picker, the Folio overview, Message Boards and Live Clipboard.
 
-Compare both folders of the release preview at full size and at README width. Check the rendered diagram, table, comment menus and status text. Reject cropped controls, empty previews, stray tooltips, personal data or a second toolbar. Play the GIF and MP4 through the final resolved comment. When controls move, update the recorded interactions and captions together.
+Compare both folders of the release preview at full size and at README width. Check the rendered diagram, table, comment menus and status text. Check that the board shows a conversation and Team activity and that Live Clipboard shows the selected clip and capture status. Reject cropped controls, empty previews, stray tooltips, personal data or a second toolbar. Play the GIF and MP4 through the final resolved comment. When controls move, update the recorded interactions and captions together.
