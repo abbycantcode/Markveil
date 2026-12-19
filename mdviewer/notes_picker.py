@@ -75,6 +75,7 @@ class NotesPicker(Gtk.Window):
         self.app = app
         self.inbox_only = inbox_only
         self.get_style_context().add_class("markveil-window")
+        self.get_style_context().add_class("library-window")
         self.set_default_size(780, 480)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         header = install_note_header(self)
@@ -101,15 +102,22 @@ class NotesPicker(Gtk.Window):
         self._selected = {}
         self._pages = {}
         self._saving = False
+        self._fit_source = 0
+        self._wide_results = True
+        self.folder_menu = None
 
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=16)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, border_width=14)
         self.add(content)
+        search_row = Gtk.Box(spacing=8)
+        content.pack_start(search_row, False, False, 0)
         self.search = Gtk.SearchEntry()
         self.search.set_placeholder_text("Find a title or passage")
         self.search.get_accessible().set_name("Find notes")
-        content.pack_start(self.search, False, False, 0)
+        self.search.get_style_context().add_class("library-search")
+        search_row.pack_start(self.search, True, True, 0)
+        self._project_controls(search_row)
 
-        controls = Gtk.Box(spacing=8)
+        controls = Gtk.Box(spacing=10)
         content.pack_start(controls, False, False, 0)
         self.scopes = {}
         for label in (("Inbox",) if inbox_only else ("Inbox", "This window", "Selected folders")):
@@ -119,50 +127,25 @@ class NotesPicker(Gtk.Window):
             self.scopes[label] = toggle
             toggle.connect("toggled", self._search_changed)
         actions = Gtk.Box(spacing=8)
-        actions.get_style_context().add_class("mdv-statusbar")
-        actions.set_size_request(-1, 34)
-        self._project_controls(controls)
+        actions.get_style_context().add_class("library-footer")
+        self._build_results(content)
 
-        self.model = Gtk.TreeStore(object, str, str, str, str, bool, bool)
-        self.tree = Gtk.TreeView(model=self.model)
-        self.tree.set_enable_search(False)
-        self.tree.get_accessible().set_name("Matching notes")
-        self.tree.get_accessible().set_description("Right expands a group. Space selects a passage. "
-                                                   "Ctrl+Enter saves selected lines in the Inbox.")
-        for i, (label, width) in enumerate((("Title", 165), ("Passage", 145),
-                                           ("Source", 93), ("Date", 96)), 1):
-            cell = Gtk.CellRendererText(xpad=6, ypad=6)
-            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
-            column = Gtk.TreeViewColumn(label)
-            if i == 1:
-                self.toggle = Gtk.CellRendererToggle()
-                self.toggle.connect("toggled", lambda _cell, path: self._toggle(path))
-                column.pack_start(self.toggle, False)
-                column.set_attributes(self.toggle, active=5, visible=6)
-            column.pack_start(cell, True)
-            column.set_attributes(cell, text=i)
-            column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
-            column.set_fixed_width(width)
-            column.set_resizable(True)
-            column.set_expand(label == "Passage")
-            self.tree.append_column(column)
-        scroll = Gtk.ScrolledWindow()
-        scroll.get_style_context().add_class("results-frame")
-        scroll.add(self.tree)
-        content.pack_start(scroll, True, True, 0)
-
-        self.status = Gtk.Label(xalign=0)
-        self.status.get_style_context().add_class("muted-label")
-        self.status.set_line_wrap(True)
+        self.status = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+        self.status.get_style_context().add_class("library-meta")
         actions.pack_start(self.status, True, True, 0)
-        self.save_excerpts = Gtk.Button.new_with_label("Save excerpts")
+        self.open_hint = Gtk.Label(label="<b>Enter</b> to open", use_markup=True)
+        self.open_hint.get_style_context().add_class("library-meta")
+        self.open_hint.set_no_show_all(True)
+        actions.pack_end(self.open_hint, False, False, 0)
+        self.save_excerpts = Gtk.Button(label="Save excerpts")
+        self.save_excerpts.get_style_context().add_class("suggested-action")
         self.save_excerpts.set_tooltip_text("Save checked lines in a new Inbox note (Ctrl+Enter)")
         self.save_excerpts.set_no_show_all(True)
         self.save_excerpts.connect("clicked", self._save_excerpts)
         actions.pack_end(self.save_excerpts, False, False, 0)
         content.pack_start(actions, False, False, 0)
         if not inbox_only:
-            self._folder_controls(content)
+            self._folder_controls(header)
         self.search.connect("changed", self._search_changed)
         self.search.connect("activate", lambda *_: self._activate())
         self.search.connect("stop-search", lambda *_: self.destroy())
@@ -171,32 +154,141 @@ class NotesPicker(Gtk.Window):
         self.tree.connect("row-activated", lambda _tree, path, _column: self._activate(path))
         self.tree.connect("row-expanded", self._expanded)
         self.tree.connect("key-press-event", self._tree_key)
+        self.connect("size-allocate", self._queue_fit)
         self.connect("key-press-event", self._key)
         self.connect("destroy", self._on_destroy)
         self.connect("show", self._shown)
 
+    def _build_results(self, content):
+        self.model = Gtk.TreeStore(object, str, str, str, str, bool, bool)
+        self.tree = Gtk.TreeView(model=self.model)
+        self.tree.set_enable_search(False)
+        self.tree.set_has_tooltip(True)
+        self.tree.connect("query-tooltip", self._result_tooltip)
+        self.tree.get_style_context().add_class("library-table")
+        self.tree.get_accessible().set_name("Matching notes")
+        self.tree.get_accessible().set_description("Right expands a group. Space selects a passage. "
+                                                   "Ctrl+Enter saves selected lines in the Inbox.")
+        self._desktop_columns = []
+        for i, (label, width) in enumerate((("Title", 165), ("Passage", 145),
+                                           ("Source", 93), ("Date", 96)), 1):
+            cell = Gtk.CellRendererText(xpad=6, ypad=6)
+            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+            if i == 1:
+                cell.set_property("weight", 600)
+            if i in (3, 4):
+                cell.set_property("size-points", 9)
+            column = Gtk.TreeViewColumn(label)
+            if i == 1:
+                self.toggle = self._passage_toggle(column)
+            column.pack_start(cell, True)
+            column.set_attributes(cell, text=i)
+            column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+            column.set_fixed_width(width)
+            column.set_resizable(True)
+            column.set_expand(label == "Passage")
+            self.tree.append_column(column)
+            self._desktop_columns.append(column)
+
+        self._compact_column = Gtk.TreeViewColumn("Title and passage")
+        self._passage_toggle(self._compact_column)
+        compact = Gtk.CellRendererText(xpad=8, ypad=7, ellipsize=Pango.EllipsizeMode.END)
+        self._compact_column.pack_start(compact, True)
+        self._compact_column.set_cell_data_func(compact, self._compact_cell)
+        self._compact_column.set_expand(True)
+        self._compact_column.set_visible(False)
+        self.tree.append_column(self._compact_column)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.get_style_context().add_class("library-table-frame")
+        scroll.add(self.tree)
+        content.pack_start(scroll, True, True, 0)
+
+    def _passage_toggle(self, column):
+        toggle = Gtk.CellRendererToggle()
+        toggle.connect("toggled", lambda _cell, path: self._toggle(path))
+        column.pack_start(toggle, False)
+        column.set_attributes(toggle, active=5, visible=6)
+        return toggle
+
+    @staticmethod
+    def _compact_cell(_column, cell, model, row, _data):
+        _match, title, passage, source, date, *_ = model[row]
+        markup = []
+        if title:
+            markup.append(f"<b>{GLib.markup_escape_text(title)}</b>")
+        if passage:
+            markup.append(GLib.markup_escape_text(passage))
+        meta = " · ".join(filter(None, (date, source)))
+        if meta:
+            markup.append(f'<span font="9">{GLib.markup_escape_text(meta)}</span>')
+        cell.set_property("markup", "\n".join(markup))
+
+    @staticmethod
+    def _result_tooltip(tree, x, y, keyboard, tooltip):
+        available, _, _, model, path, row = tree.get_tooltip_context(x, y, keyboard)
+        if not available:
+            return False
+        _match, title, passage, source, date, *_ = model[row]
+        context = " · ".join(filter(None, (source, date)))
+        tooltip.set_text("\n".join(filter(None, (title, passage, context))))
+        tree.set_tooltip_row(tooltip, path)
+        return True
+
+    def _queue_fit(self, *_):
+        if not self._fit_source:
+            self._fit_source = GLib.idle_add(self._fit_columns)
+
+    def _fit_columns(self):
+        self._fit_source = 0
+        wide = self.get_size()[0] >= 620
+        if self._wide_results != wide:
+            self._wide_results = wide
+            self.tree.set_headers_visible(wide)
+            self._compact_column.set_visible(not wide)
+            for column in self._desktop_columns:
+                column.set_visible(wide)
+            expander = self._desktop_columns[0] if wide else self._compact_column
+            self.tree.set_expander_column(expander)
+        return GLib.SOURCE_REMOVE
+
     def _project_controls(self, controls):
         self.project_filter = Gtk.ComboBoxText()
-        self.project_filter.get_cells()[0].props.ellipsize = Pango.EllipsizeMode.END
+        renderer = self.project_filter.get_cells()[0]
+        renderer.props.ellipsize = Pango.EllipsizeMode.END
+        renderer.props.max_width_chars = 18
         self.project_filter.set_size_request(130, -1)
         self.project_filter.get_accessible().set_name("Project filter")
         self.project_filter.append("all", "All projects")
         self.project_filter.append("inbox", "Unassigned Inbox")
         self.project_filter.set_active_id("all")
         self._filter_handler = self.project_filter.connect("changed", self._search_changed)
+        self.project_filter.connect("changed", lambda combo: combo.set_tooltip_text(combo.get_active_text()))
         self.new_project = self.menu.action("New project…", self._new_project_dialog)
         self.move_project = self.menu.action("Move to project…", self._move_dialog)
         self.move_project.set_sensitive(False)
         controls.pack_end(self.project_filter, False, False, 0)
 
-    def _project_dialog(self, title, accept, control):
+    def _project_dialog(self, title, accept, control, *, detail=""):
         dialog = Gtk.Dialog(title=title, transient_for=self, modal=True, destroy_with_parent=True)
         dialog.get_style_context().add_class("markveil-window")
+        dialog.get_style_context().add_class("library-window")
+        dialog.set_default_size(392, -1)
         dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.OK)
         dialog.get_widget_for_response(Gtk.ResponseType.OK).get_style_context().add_class("suggested-action")
         dialog.set_default_response(Gtk.ResponseType.OK)
         area = dialog.get_content_area()
-        area.set_border_width(12)
+        area.set_border_width(14)
+        area.set_spacing(8)
+        if detail:
+            context = Gtk.Label(label=detail, ellipsize=Pango.EllipsizeMode.END, xalign=0)
+            context.get_style_context().add_class("library-heading")
+            context.set_tooltip_text(detail)
+            area.add(context)
+        label = Gtk.Label(label=control.get_accessible().get_name(), xalign=0)
+        label.get_style_context().add_class("library-label")
+        label.set_mnemonic_widget(control)
+        area.add(label)
         area.add(control)
         dialog.show_all()
         control.grab_focus()
@@ -204,7 +296,6 @@ class NotesPicker(Gtk.Window):
 
     def _new_project_dialog(self, *_):
         name = Gtk.Entry()
-        name.set_placeholder_text("Project name")
         name.get_accessible().set_name("Project name")
         name.set_activates_default(True)
         dialog = self._project_dialog("New project", "Create", name)
@@ -235,13 +326,16 @@ class NotesPicker(Gtk.Window):
             return
         source = model[row][0].source
         destination = Gtk.ComboBoxText()
+        renderer = destination.get_cells()[0]
+        renderer.props.ellipsize = Pango.EllipsizeMode.END
+        renderer.props.max_width_chars = 32
         destination.get_accessible().set_name("Destination project")
         destination.append("inbox", "Unassigned Inbox")
         for project in self._projects:
             destination.append(project.id, project.name)
         current = source.project_id or "inbox"
         destination.set_active_id(current)
-        dialog = self._project_dialog(f"Move “{source.title}”", "Move", destination)
+        dialog = self._project_dialog("Move to project", "Move", destination, detail=source.title)
         confirm = dialog.get_widget_for_response(Gtk.ResponseType.OK)
         confirm.set_sensitive(False)
         destination.connect("changed", lambda combo: confirm.set_sensitive(combo.get_active_id() != current))
@@ -288,33 +382,38 @@ class NotesPicker(Gtk.Window):
         finally:
             self.project_filter.handler_unblock(self._filter_handler)
 
-    def _folder_controls(self, content):
-        controls = Gtk.Box(spacing=8)
-        controls.get_style_context().add_class("mdv-statusbar")
+    def _folder_controls(self, header):
+        folder_menu = ActionMenu("Folders searched in Find Notes", label="Folders")
+        self.folder_menu = folder_menu
+        folder_menu.panel.get_style_context().add_class("library-popover")
+        header.pack_end(folder_menu)
+        controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
+        folder_menu.items.add(controls)
         self.folder_hint = Gtk.Label(label="Add a folder to search local Markdown and text files.",
-                                     xalign=0, wrap=True)
-        self.folder_hint.get_style_context().add_class("muted-label")
-        controls.pack_start(self.folder_hint, True, True, 0)
+                                     xalign=0, wrap=True, max_width_chars=28)
+        self.folder_hint.get_style_context().add_class("library-meta")
+        controls.add(self.folder_hint)
         self.roots = Gtk.ComboBoxText()
-        self.roots.get_cells()[0].props.ellipsize = Pango.EllipsizeMode.MIDDLE
+        renderer = self.roots.get_cells()[0]
+        renderer.props.ellipsize = Pango.EllipsizeMode.MIDDLE
+        renderer.props.max_width_chars = 28
         self.roots.get_accessible().set_name("Selected folder path")
         self.roots.set_no_show_all(True)
-        controls.pack_start(self.roots, True, True, 0)
-        add = Gtk.Button.new_with_label("Add folder…")
-        add.connect("clicked", self._choose_folder)
-        controls.add(add)
-        self.remove = Gtk.Button.new_with_label("Remove folder")
+        self.roots.connect("changed", lambda combo: combo.set_tooltip_text(combo.get_active_text()))
+        controls.add(self.roots)
+        controls.show_all()
+        folder_menu.action("Add folder…", self._choose_folder)
+        self.remove = folder_menu.action("Remove selected folder", lambda: self._change_root(
+            self.app.note_store.remove_root, self.roots.get_active_text()))
         self.remove.set_no_show_all(True)
         self.remove.set_tooltip_text("Stop searching this folder. Its files stay in place.")
         self.remove.set_sensitive(False)
-        self.remove.connect("clicked", lambda *_: self._change_root(
-            self.app.note_store.remove_root, self.roots.get_active_text()))
-        controls.add(self.remove)
-        content.pack_start(controls, False, False, 0)
+        self.remove.hide()
 
-    def _choose_folder(self, _button):
+    def _choose_folder(self):
         chooser = Gtk.FileChooserDialog(title="Add folder to Find Notes", transient_for=self,
                                         action=Gtk.FileChooserAction.SELECT_FOLDER)
+        chooser.get_style_context().add_class("markveil-window")
         chooser.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Add folder", Gtk.ResponseType.OK)
         if chooser.run() == Gtk.ResponseType.OK:
             self._change_root(self.app.note_store.add_root, chooser.get_filename())
@@ -420,6 +519,7 @@ class NotesPicker(Gtk.Window):
             self._selected.clear()
         self._pages.clear()
         self.save_excerpts.hide()
+        self.open_hint.hide()
         self.model.clear()
         self.status.set_text(self._error or "Searching…")
         scopes = {name for name, button in self.scopes.items() if button.get_active()}
@@ -512,6 +612,7 @@ class NotesPicker(Gtk.Window):
 
     def _update_status(self):
         self.save_excerpts.set_visible(bool(self._selected))
+        self.open_hint.set_visible(bool(len(self.model)) and not self._selected)
         if self._selected:
             self.status.set_text(f"{len(self._selected)} selected · Ctrl+Enter to save in Inbox")
         else:
@@ -605,7 +706,15 @@ class NotesPicker(Gtk.Window):
         return True
 
     def _key(self, _window, event):
+        mask = event.state & Gtk.accelerator_get_default_mod_mask()
+        if mask == Gdk.ModifierType.CONTROL_MASK and Gdk.keyval_to_lower(event.keyval) == Gdk.KEY_f:
+            self.search.grab_focus()
+            return True
         if event.keyval == Gdk.KEY_Escape:
+            for menu in (self.menu, self.folder_menu):
+                if menu is not None and menu.panel.get_mapped():
+                    menu.panel.popdown()
+                    return True
             self.destroy()
             return True
         return False
@@ -739,6 +848,9 @@ class NotesPicker(Gtk.Window):
         if self._closed:
             return
         self._closed = True
+        if self._fit_source:
+            GLib.source_remove(self._fit_source)
+            self._fit_source = 0
         self._scan_cancel.set()
         self._query_cancel.set()
         self._scanner.shutdown(wait=False)

@@ -120,6 +120,32 @@ def test_folder_controls_and_live_note_labels(workspace):
     assert "file limit" not in picker.status.get_text()
 
 
+def test_compact_results_keep_the_expanded_selection_and_passage_checks(workspace):
+    from gi.repository import Gtk
+
+    workspace.app.note_store.create("layout", "Layout notes\n\nFirst pilot check\nSecond pilot check")
+    picker = workspace.open()
+    picker.search.set_text("pilot")
+    until(lambda: not picker._scanning and len(picker.model) == 1)
+    group = Gtk.TreePath.new_from_indices([0])
+    passage = Gtk.TreePath.new_from_indices([0, 1])
+    picker.tree.expand_row(group, False)
+    until(lambda: picker.model.iter_n_children(picker.model.get_iter(group)) == 2)
+    picker.tree.set_cursor(passage)
+
+    picker.resize(400, 500)
+    until(lambda: picker.get_size()[0] == 400 and picker._compact_column.get_visible())
+    assert picker.tree.row_expanded(group)
+    assert picker.tree.get_cursor()[0].to_string() == passage.to_string()
+    picker._compact_column.get_cells()[0].emit("toggled", passage.to_string())
+    assert picker.model[passage][5]
+    assert picker.save_excerpts.get_visible()
+
+    picker.resize(820, 500)
+    until(lambda: picker.get_size()[0] == 820 and not picker._compact_column.get_visible())
+    assert picker.tree.row_expanded(group) and picker.model[passage][5]
+
+
 def test_unicode_passage_keyboard_and_excluded_sources(workspace):
     from gi.repository import Gdk
     w = workspace
