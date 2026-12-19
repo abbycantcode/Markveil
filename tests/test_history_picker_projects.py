@@ -320,6 +320,27 @@ def test_select_five_filter_reorder_and_keep_the_preview(batch_picker):
     assert not app.actions
 
 
+def test_batch_review_fits_narrow_windows_without_resetting_selection(batch_picker):
+    from gi.repository import Gtk
+    from test_gui_smoke import _wait_for
+
+    _, _, batch, _ = batch_picker
+    batch.search.emit("activate")
+    batch.confirm.clicked()
+    markdown = batch.markdown
+    focus = batch.get_focus()
+
+    batch.resize(840, 500)
+    _wait_for(lambda: batch.review_panes.get_orientation() == Gtk.Orientation.HORIZONTAL, "wide clip review")
+    batch.resize(400, 500)
+    _wait_for(
+        lambda: batch.get_size()[0] == 400 and batch.review_panes.get_orientation() == Gtk.Orientation.VERTICAL,
+        "narrow clip review",
+    )
+    assert batch.markdown == markdown
+    assert batch.get_focus() is focus
+
+
 def test_append_preserves_other_writes_and_requires_reselection(batch_picker):
     app, _, batch, store = batch_picker
     project = store.create_project("Research")

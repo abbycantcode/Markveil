@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("Atk", "1.0")
-from gi.repository import Atk, Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Atk, Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer.config import load_config  # noqa: E402
 from mdviewer.gtk_styles import build_gtk_css, detect_system_dark, install_note_header  # noqa: E402
@@ -30,8 +30,8 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         screen = self.get_screen()
         Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
         self.connect("destroy", lambda _window: Gtk.StyleContext.remove_provider_for_screen(screen, css))
-        install_note_header(self)
-        self.set_default_size(460, 240)
+        install_note_header(self).get_style_context().add_class("capture-header")
+        self.set_default_size(500, 304)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.binding = NoteBinding(store, on_status=self._status_changed, preserve_cleared=True)
         self._lookup = ThreadPoolExecutor(max_workers=1, thread_name_prefix="quick-note-suggestions")
@@ -43,31 +43,54 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self._dismissing = False
         self._updating_project = False
 
-        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14)
         self.add(layout)
-        self.editor = Gtk.TextView(left_margin=18, right_margin=18, top_margin=16, bottom_margin=16,
-                                   pixels_above_lines=2, pixels_inside_wrap=2)
+
+        destination = Gtk.Box(spacing=9)
+        destination_label = Gtk.Label(label="Save to", xalign=0)
+        destination_label.get_style_context().add_class("capture-field-name")
+        destination.add(destination_label)
+        self.project = Gtk.ComboBoxText()
+        self.project.get_accessible().set_name("Project")
+        self.project.get_cells()[0].set_property("ellipsize", Pango.EllipsizeMode.END)
+        destination_label.set_mnemonic_widget(self.project)
+        destination.pack_start(self.project, True, True, 0)
+        layout.add(destination)
+
+        self.editor = Gtk.TextView(left_margin=14, right_margin=14, top_margin=12, bottom_margin=12,
+                                   pixels_above_lines=3, pixels_inside_wrap=2)
+        self.editor.get_style_context().add_class("capture-editor")
         self.editor.get_accessible().set_name("Note text")
         self.editor.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         scroll = Gtk.ScrolledWindow()
         scroll.add(self.editor)
-        layout.pack_start(scroll, True, True, 0)
+        composer = Gtk.Frame(shadow_type=Gtk.ShadowType.NONE)
+        composer.get_style_context().add_class("capture-composer")
+        writing_area = Gtk.Overlay()
+        writing_area.add(scroll)
+        composer.add(writing_area)
+        self.placeholder = Gtk.Label(label="Write a note…", margin_start=14, margin_top=15,
+                                     halign=Gtk.Align.START, valign=Gtk.Align.START)
+        self.placeholder.get_style_context().add_class("capture-placeholder")
+        self.placeholder.get_accessible().set_role(Atk.Role.REDUNDANT_OBJECT)
+        writing_area.add_overlay(self.placeholder)
+        writing_area.set_overlay_pass_through(self.placeholder, True)
+        self.editor.connect("notify::has-focus", self._editor_focus, composer)
+        layout.pack_start(composer, True, True, 0)
+
         footer = Gtk.Box(spacing=10)
-        footer.get_style_context().add_class("note-footer")
+        footer.get_style_context().add_class("capture-footer")
         layout.pack_start(footer, False, False, 0)
-        self.project = Gtk.ComboBoxText()
-        self.project.get_accessible().set_name("Project")
-        footer.pack_start(self.project, False, False, 0)
-        self.status = Gtk.Label(label="Ctrl+Enter to save", xalign=0)
-        self.status.get_style_context().add_class("muted-label")
-        self.status.set_line_wrap(True)
+        self.status = Gtk.Label(label="Ctrl+Enter to save", xalign=0, wrap=True,
+                                wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=38)
+        self.status.get_style_context().add_class("capture-status")
         self.status.get_accessible().set_role(Atk.Role.STATUSBAR)
         footer.pack_start(self.status, True, True, 0)
-        self.retry = Gtk.Button.new_with_label("Retry")
+        self.retry = Gtk.Button(label="Retry", relief=Gtk.ReliefStyle.NONE)
         self.retry.set_no_show_all(True)
         self.retry.connect("clicked", self._retry)
         footer.pack_start(self.retry, False, False, 0)
-        self.view_earlier = Gtk.Button.new_with_label("View earlier note")
+        self.view_earlier = Gtk.Button(label="View earlier note", relief=Gtk.ReliefStyle.NONE)
         self.view_earlier.set_no_show_all(True)
         self.view_earlier.connect("clicked", self._view_earlier)
         footer.pack_start(self.view_earlier, False, False, 0)
@@ -82,6 +105,13 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self.connect("destroy", self._destroy)
         self._populate_projects()
         self.project.connect("changed", self._change_project)
+
+    def _editor_focus(self, editor: Gtk.TextView, _property, composer: Gtk.Frame) -> None:
+        style = composer.get_style_context()
+        if editor.has_focus():
+            style.add_class("capture-composer-focused")
+        else:
+            style.remove_class("capture-composer-focused")
 
     def _populate_projects(self) -> None:
         self._updating_project = True
@@ -104,12 +134,20 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         if choice == "new":
             dialog = Gtk.Dialog(title="New project", transient_for=self, modal=True)
             dialog.get_style_context().add_class("markveil-window")
+            dialog.get_style_context().add_class("capture-dialog")
             dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-            dialog.add_button("Create", Gtk.ResponseType.ACCEPT)
-            entry = Gtk.Entry(placeholder_text="Project name", activates_default=True, margin=8)
+            create = dialog.add_button("Create", Gtk.ResponseType.ACCEPT)
+            create.get_style_context().add_class("suggested-action")
+            form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=16)
+            label = Gtk.Label(label="Project name", xalign=0)
+            label.get_style_context().add_class("capture-field-name")
+            entry = Gtk.Entry(activates_default=True)
             entry.get_accessible().set_name("Project name")
+            label.set_mnemonic_widget(entry)
+            form.add(label)
+            form.add(entry)
             dialog.set_default_response(Gtk.ResponseType.ACCEPT)
-            dialog.get_content_area().add(entry)
+            dialog.get_content_area().add(form)
             dialog.show_all()
             response = dialog.run()
             name = entry.get_text()
@@ -126,6 +164,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self.editor.grab_focus()
 
     def _changed(self, buffer: Gtk.TextBuffer) -> None:
+        self.placeholder.set_visible(buffer.get_char_count() == 0)
         self.binding.edit(buffer.get_text(*buffer.get_bounds(), True))
 
     def _status_changed(self, binding: NoteBinding, text: str) -> None:
@@ -171,22 +210,28 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         key = self._lookup_key
         dialog = Gtk.Dialog(title="Earlier note", transient_for=self, modal=True)
         dialog.get_style_context().add_class("markveil-window")
-        dialog.set_default_size(440, 300)
+        dialog.get_style_context().add_class("capture-dialog")
+        dialog.set_default_size(520, 344)
         dialog.add_button("Close", Gtk.ResponseType.CANCEL)
         dialog.add_button("Keep both", Gtk.ResponseType.REJECT)
-        dialog.add_button("Append dated observation", Gtk.ResponseType.ACCEPT)
-        content = dialog.get_content_area()
-        content.set_border_width(8)
+        append = dialog.add_button("Append dated observation", Gtk.ResponseType.ACCEPT)
+        append.get_style_context().add_class("suggested-action")
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14)
+        dialog.get_content_area().pack_start(content, True, True, 0)
         selector = Gtk.ComboBoxText()
         selector.get_accessible().set_name("Earlier notes")
         for note in notes:
             selector.append_text(f"{note.title} · {note.created_utc[:10]}")
         content.pack_start(selector, False, False, 0)
-        preview = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        selector.get_cells()[0].set_property("ellipsize", Pango.EllipsizeMode.END)
+        preview = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                               left_margin=12, right_margin=12, top_margin=10, bottom_margin=10)
+        preview.get_style_context().add_class("capture-note-preview")
         preview.get_accessible().set_name("Earlier note text")
         selector.connect("changed", lambda combo: preview.get_buffer().set_text(notes[combo.get_active()].body))
         selector.set_active(0)
         scroll = Gtk.ScrolledWindow()
+        scroll.get_style_context().add_class("capture-preview-frame")
         scroll.add(preview)
         content.pack_start(scroll, True, True, 0)
         dialog.show_all()
@@ -236,10 +281,13 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
             transient_for=self, modal=True, destroy_with_parent=True,
             message_type=Gtk.MessageType.QUESTION, text="Move this note to Trash?",
         )
+        dialog.get_style_context().add_class("markveil-window")
+        dialog.get_style_context().add_class("capture-dialog")
         dialog.format_secondary_text("You cleared its text. Recover the saved note from Notes → Trash.")
         dialog.add_button("Keep editing", Gtk.ResponseType.CANCEL)
         dialog.add_button("Restore saved text", Gtk.ResponseType.REJECT)
-        dialog.add_button("Move to Trash", Gtk.ResponseType.ACCEPT)
+        trash = dialog.add_button("Move to Trash", Gtk.ResponseType.ACCEPT)
+        trash.get_style_context().add_class("destructive-action")
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
         try:
             choice = dialog.run()
@@ -258,11 +306,14 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
             transient_for=self, modal=True, destroy_with_parent=True,
             message_type=Gtk.MessageType.WARNING, text=str(old.error),
         )
+        dialog.get_style_context().add_class("markveil-window")
+        dialog.get_style_context().add_class("capture-dialog")
         dialog.add_button("Keep editing", Gtk.ResponseType.CANCEL)
         if current:
             dialog.add_button("Reload saved note", Gtk.ResponseType.REJECT)
         if old.body.strip():
-            dialog.add_button("Save as a new note", Gtk.ResponseType.ACCEPT)
+            save = dialog.add_button("Save as a new note", Gtk.ResponseType.ACCEPT)
+            save.get_style_context().add_class("suggested-action")
         try:
             choice = dialog.run()
         finally:
