@@ -42,6 +42,7 @@ class AppConfig:
     board_team_visible: bool = True
     board_list_width: int = 210
     board_team_width: int = 305
+    clipboard_list_width: int = 0  # automatic until the user drags the divider
 
 
 def get_config_dir() -> Path:
@@ -135,6 +136,7 @@ def _config_from_dict(raw: dict[str, Any]) -> AppConfig:
         vim_editing=_coerce_bool(raw.get("vim_editing"), defaults.vim_editing),
         board_list_visible=_coerce_bool(raw.get("board_list_visible"), defaults.board_list_visible),
         board_team_visible=_coerce_bool(raw.get("board_team_visible"), defaults.board_team_visible),
+        clipboard_list_width=_coerce_int(raw.get("clipboard_list_width"), defaults.clipboard_list_width, 0, 7680),
         board_list_width=_coerce_int(raw.get("board_list_width"), defaults.board_list_width,
                                      BOARD_LIST_MIN, BOARD_PANEL_MAX),
         board_team_width=_coerce_int(raw.get("board_team_width"), defaults.board_team_width,

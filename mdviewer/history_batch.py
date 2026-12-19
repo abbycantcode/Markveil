@@ -7,6 +7,7 @@ from uuid import uuid4
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
 from mdviewer.clip_batch import FORMATS, format_clips
+from mdviewer.clip_views import clip_column, clip_row
 from mdviewer.controls import icon_button
 from mdviewer.gtk_styles import install_note_header
 from mdviewer.history import HistoryEntry
@@ -94,10 +95,16 @@ class ClipBatchWindow(Gtk.Window):
         self.search.get_accessible().set_name("Filter clips")
         self.search.get_style_context().add_class("clipboard-search")
         page.pack_start(self.search, False, False, 0)
-        self.rows = Gtk.ListStore(str, object, bool)
-        self.clips = _list("Choose clips", self.rows)
-        check = Gtk.CellRendererToggle(activatable=False, xpad=6)
-        self.clips.insert_column(Gtk.TreeViewColumn("Selected", check, active=2), 0)
+        self.rows = Gtk.ListStore(str, object, bool, str)
+        self._excerpt_query = ""
+        self.clips = Gtk.TreeView(model=self.rows, headers_visible=False, enable_search=False)
+        self.clips.get_accessible().set_name("Choose clips")
+        self.clips.get_style_context().add_class("capture-table")
+        check = Gtk.CellRendererToggle(activatable=False, xpad=9)
+        column = clip_column(3)
+        column.pack_end(check, False)
+        column.add_attribute(check, "active", 2)
+        self.clips.append_column(column)
         self.clips.set_activate_on_single_click(True)
         self.clips.connect("row-activated", lambda _, path, col: self._toggle(path))
         self.search.connect("changed", lambda *_: self.refresh())
@@ -247,11 +254,14 @@ class ClipBatchWindow(Gtk.Window):
             return
         model, row = self.clips.get_selection().get_selected()
         prior = model[row][1] if row is not None else None
-        matches = history.search(self.search.get_text())
-        if [row[1] for row in model] != matches:
+        query = self.search.get_text()
+        matches = history.search(query)
+        if query != self._excerpt_query or [row[1] for row in model] != matches:
+            self._excerpt_query = query
             model.clear()
             for entry in matches:
-                model.append((" ".join(entry.preview.split()), entry, entry in self.selected))
+                markup, icon = clip_row(entry, query)
+                model.append((markup, entry, entry in self.selected, icon))
             if matches:
                 self.clips.set_cursor(matches.index(prior) if prior in matches else 0)
         self._count()

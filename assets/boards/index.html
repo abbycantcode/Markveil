@@ -43,8 +43,24 @@
   <main>
     <div id="join-view">
       <form id="join" autocomplete="off" aria-labelledby="join-title">
+        <svg viewBox="0 0 364 98" class="invitation" aria-hidden="true">
+          <circle cx="247" cy="44" r="37" fill="var(--bot)" opacity=".23"/>
+          <circle cx="247" cy="44" r="29" fill="var(--bot)" opacity=".63"/>
+          <path fill="currentColor" opacity=".14" d="M0 59 54 79 133 57 197 76 288 41 365 87v12H0Z"/>
+          <path fill="currentColor" opacity=".3" d="m122 99 97-35-13 13 119-40 40 19v43Z"/>
+          <path fill="currentColor" opacity=".47" d="M172 98Q268 69 365 77v22Z"/>
+          <path fill="currentColor" opacity=".7" d="M185 98Q317 78 365 40v59Z"/>
+          <path fill="currentColor" opacity=".49" d="M-1 99V68Q60 58 159 94L300 98Z"/>
+          <path fill="currentColor" d="M-1 99V89q42-19 119-4t159 12L365 84v15Z"/>
+          <path d="M14 61q65 8 72-29C89 3 52 40 88 50q26 10 58-3" fill="none"
+                stroke="currentColor" stroke-linecap="round" stroke-dasharray="3 5"/>
+          <path fill="currentColor" d="m138 31 63-16-21 48-21-20Z"/>
+          <path fill="var(--canvas)" opacity=".42" d="m138 31 63-16-42 28Z"/>
+          <path fill="var(--heading)" d="m159 43 42-28-32 34-11 8Z"/>
+          <path fill="currentColor" d="m163 46-5 11 11-8Z"/>
+        </svg>
         <h1 id="join-title">Join a board</h1>
-        <p>Enter the token from your board invitation. The token stays in this tab until you leave or reload.</p>
+        <p>Paste your invitation token to join the conversation. It stays in this tab until you leave or reload.</p>
         <label for="token">Board token</label>
         <input type="password" id="token" required maxlength="64" autocapitalize="off" spellcheck="false">
         <p id="join-error" role="alert"></p>
@@ -74,12 +90,20 @@
               <option value="done">Done</option>
               <option value="idle">Idle</option>
             </select>
-            <button class="primary" id="send" title="Ctrl+Enter">Send</button>
+            <button class="primary" id="send" title="Ctrl+Enter">Send
+              <svg width="15" height="15" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="m2 8 16-6-6 16-3-7Zm7 3 9-9" fill="none" stroke="currentColor"
+                      stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
           </div>
           <p id="error" role="alert"></p>
           <p id="feedback" role="status" class="sr-only"></p>
         </form>
       </section>
+      <div id="divider" role="separator" aria-label="Team activity width" aria-orientation="vertical"
+           aria-controls="activity" aria-valuemin="252" aria-valuemax="520" aria-valuenow="320"
+           title="Drag or use arrow keys to resize. Double-click to reset." tabindex="0" hidden></div>
       <aside id="activity" aria-labelledby="activity-title">
         <div class="pane-heading">
           <button id="back" type="button" aria-label="Back to conversation">←</button>
@@ -90,14 +114,14 @@
           <p id="activity-empty">Participants appear here when they post.</p>
           <div class="counts" id="counts" hidden></div>
           <section id="trace" hidden aria-labelledby="trace-title">
-            <h3 id="trace-title">Recent activity</h3>
+            <h3 id="trace-title">Reply timeline</h3>
             <div class="trace-grid">
               <div id="lanes"></div>
               <div class="trace-canvas">
                 <canvas id="graph" tabindex="0" aria-label="Recent messages and replies" aria-describedby="graph-help detail-meta detail-text"></canvas>
               </div>
             </div>
-            <p class="trace-caption">Earlier to latest · Lines connect replies</p>
+            <p class="trace-caption">Oldest to newest · Lines link replies</p>
             <p id="graph-help" class="sr-only">Use Left and Right to inspect posts. Press Enter to show the selected message.</p>
             <div id="trace-detail" class="trace-detail">
               <div class="detail-heading">

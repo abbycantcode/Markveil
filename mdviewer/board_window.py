@@ -33,6 +33,12 @@ def _column(spacing=0, **kwargs):
     return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing, **kwargs)
 
 
+def _icon(name, size=16):
+    icon = Gtk.Image.new_from_icon_name(f"markveil-board-{name}-symbolic", Gtk.IconSize.MENU)
+    icon.set_pixel_size(size)
+    return icon
+
+
 def _quiet(text, callback):
     button = styled(Gtk.Button(label=text, relief=Gtk.ReliefStyle.NONE), "board-quiet")
     button.connect("clicked", lambda _b: callback())
@@ -45,7 +51,7 @@ def _panel(title, content):
     back = styled(icon_button("go-previous-symbolic", "Back to conversation"), "board-quiet", "board-icon")
     heading.add(back)
     heading.pack_start(caption(title, "board-panel-title"), True, True, 0)
-    count = label("", "board-meta")
+    count = label("", "board-meta", "board-count", valign=Gtk.Align.CENTER)
     heading.add(count)
     panel.add(heading)
     panel.pack_start(_scroll(content), True, True, 0)
@@ -70,10 +76,25 @@ class _Byline(Gtk.Box):
             state = badge(row["state"])
             state.set_halign(Gtk.Align.END)
             self.when.add(state)
-        self.when.add(label(timestamp(row["sent"]), "board-meta", xalign=1))
+        when = caption(timestamp(row["sent"]), "board-meta")
+        when.set_xalign(1)
+        self.when.add(when)
+
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_get_preferred_height_for_width(self, width):
+        # Report the height of the *next* orientation. Otherwise the viewport
+        # can reserve a single line for two rows of metadata after a resize.
+        compact = width < 254 * text_scale(self)
+        heights = []
+        for group in (self.who, self.when):
+            lines = [child.get_preferred_height()[1] for child in group.get_children()]
+            heights.append(sum(lines) + len(lines) - 1 if compact else max(lines))
+        return max(heights), max(heights)
 
     def do_size_allocate(self, allocation):
-        compact = allocation.width < 234 * text_scale(self)
+        compact = allocation.width < 254 * text_scale(self)
         orientation = Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL
         if self.who.get_orientation() != orientation:
             for group in (self.who, self.when):
@@ -112,11 +133,11 @@ class BoardPage(Gtk.Box):
 
         self.actions = styled(Gtk.Box(spacing=4, valign=Gtk.Align.CENTER), "board-tools")
         self.switcher = styled(Gtk.ToggleButton(relief=Gtk.ReliefStyle.NONE), "board-icon")
-        self.switcher.set_image(Gtk.Image.new_from_icon_name("view-list-symbolic", Gtk.IconSize.MENU))
+        self.switcher.set_image(_icon("list", 18))
         self.switcher.set_tooltip_text("Show or hide the board list")
         self.switcher.get_accessible().set_name("Switch boards")
         self.actions.add(self.switcher)
-        self.create = styled(icon_button("list-add-symbolic", "New board"), "board-icon")
+        self.create = styled(icon_button("markveil-board-new-symbolic", "New board"), "board-icon")
         self.create.connect("clicked", self._create)
         self.actions.add(self.create)
         self.menu = styled(ActionMenu("Board options"), "board-icon")
@@ -125,7 +146,7 @@ class BoardPage(Gtk.Box):
         self.archive_action = self.menu.action("Archive board", self._archive)
         self.team_button = Gtk.ToggleButton(relief=Gtk.ReliefStyle.NONE)
         activity = Gtk.Box(spacing=5)
-        activity.add(Gtk.Image.new_from_icon_name("utilities-system-monitor-symbolic", Gtk.IconSize.MENU))
+        activity.add(_icon("activity", 18))
         self.activity_label = label("Activity")
         activity.add(self.activity_label)
         self.team_button.add(activity)
@@ -137,7 +158,7 @@ class BoardPage(Gtk.Box):
         self.actions.show_all()
         self.activity_label.set_no_show_all(True)
 
-        self.navigation = styled(_column(4, margin=10), "board-nav")
+        self.navigation = styled(_column(3, margin=8), "board-nav")
         self.sidebar, boards_back, self.board_count = _panel("Boards", self.navigation)
         self.chat = styled(_column(), "board-conversation")
         self.panel = TeamPanel(self.theme, lambda message: self._jump_to_message(message, recent=True))
@@ -149,15 +170,16 @@ class BoardPage(Gtk.Box):
         self.menu.action("Reset layout", self.panes.reset)
         self.pack_start(self.panes, True, True, 0)
 
-        heading = styled(_column(5), "board-intro")
-        self.project = caption("", "board-section")
+        heading = styled(_column(3), "board-intro")
+        self.project = caption("", "board-meta")
         self.project_row = Gtk.Box(spacing=8)
+        self.project_row.add(styled(Gtk.Image.new_from_icon_name("markveil-folder-symbolic", Gtk.IconSize.MENU), "board-topic-icon"))
         self.project_row.pack_start(self.project, True, True, 0)
         self.title_label = caption("", "board-heading", wrap=True)
         self.title_label.set_ellipsize(Pango.EllipsizeMode.END)
         self.title_label.set_lines(2)
         self.kind = caption("", "board-type", valign=Gtk.Align.CENTER)
-        self.copy_id = styled(icon_button("edit-copy-symbolic", "Copy board ID"), "board-quiet", "board-icon")
+        self.copy_id = styled(icon_button("markveil-board-copy-symbolic", "Copy board ID"), "board-quiet", "board-icon")
         self.copy_id.connect("clicked", lambda _b: self._copy_board_id())
         self.kind_tools = Gtk.Box(spacing=3, valign=Gtk.Align.CENTER)
         self.kind_tools.add(self.kind)
@@ -189,18 +211,25 @@ class BoardPage(Gtk.Box):
         styled(self.latest, "board-latest")
         self.latest.set_halign(Gtk.Align.CENTER)
         self.chat.add(self.latest)
-        self.empty_group = styled(_column(6), "board-empty")
-        self.empty_title = caption("", "board-panel-title")
+        self.empty_group = styled(_column(8, valign=Gtk.Align.CENTER), "board-empty")
+        illustration = Gtk.Image.new_from_icon_name("markveil-board-welcome-symbolic", Gtk.IconSize.DIALOG)
+        illustration.set_pixel_size(84)
+        self.empty_group.add(styled(illustration, "board-art"))
+        self.empty_title = caption("", "board-empty-title", wrap=True)
         self.empty = caption("", "board-meta", wrap=True)
         self.empty_action = _quiet("", self._activate_empty)
-        self.empty_action.set_halign(Gtk.Align.START)
+        styled(self.empty_action, "suggested-action")
+        self.empty_action.set_halign(Gtk.Align.CENTER)
+        for text in (self.empty_title, self.empty):
+            text.set_justify(Gtk.Justification.CENTER)
+            text.set_xalign(.5)
         for widget in (self.empty_title, self.empty, self.empty_action):
             self.empty_group.add(widget)
         self._empty_callback = None
-        self.messages.add(self.empty_group)
+        self.messages.pack_start(self.empty_group, True, True, 0)
         self.archived = caption("Archived · Read only", "board-archive")
         self.chat.add(self.archived)
-        self.composer = styled(_column(4, margin_start=16, margin_end=16, margin_top=8, margin_bottom=14),
+        self.composer = styled(_column(0, margin_start=14, margin_end=14, margin_top=8, margin_bottom=14),
                                "board-composer")
         self.chat.add(self.composer)
         self.reply_bar = styled(Gtk.Box(spacing=6), "board-reply-bar")
@@ -211,7 +240,7 @@ class BoardPage(Gtk.Box):
         self.reply_bar.add(styled(cancel, "board-quiet"))
         self.composer.add(self.reply_bar)
         self.editor = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False,
-                                   top_margin=9, left_margin=10, right_margin=10, bottom_margin=9)
+                                   top_margin=12, left_margin=14, right_margin=14, bottom_margin=12)
         self.editor.get_accessible().set_name("Message")
         self.editor.connect("key-press-event", self._key)
         self.editor.connect("focus-in-event", self._compose_focus, True)
@@ -219,28 +248,44 @@ class BoardPage(Gtk.Box):
         self.buffer = self.editor.get_buffer()
         self.buffer.connect("changed", self._edited)
         compose = _scroll(self.editor)
+        # A wrapped TextView otherwise reports the width of the last line it
+        # laid out as its minimum, preventing a long draft from narrowing.
+        compose.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
         compose.set_min_content_height(60)
         compose.set_max_content_height(156)
         compose.set_propagate_natural_height(True)
         entry = Gtk.Overlay()
         entry.add(compose)
         self.placeholder = label("Write a message…", "board-placeholder", halign=Gtk.Align.START,
-                                 valign=Gtk.Align.START, margin_start=10, margin_top=9)
+                                 valign=Gtk.Align.START, margin_start=14, margin_top=12)
         entry.add_overlay(self.placeholder)
         entry.set_overlay_pass_through(self.placeholder, True)
         self.composer.add(entry)
         footer = styled(Gtk.Box(spacing=6), "board-compose-footer")
         self.composer.add(footer)
+        self.sender_button = styled(icon_button("markveil-board-person-symbolic", "Display name"), "board-quiet", "board-icon")
+        self.sender_button.connect("clicked", lambda _b: self._set_name())
+        footer.add(self.sender_button)
         self.hint = caption("", "board-meta", wrap=True)
         self.hint.set_ellipsize(Pango.EllipsizeMode.END)
         self.hint.set_lines(2)
         footer.pack_start(self.hint, True, True, 0)
-        self.work = styled(ActionMenu("Work state for this post", label="Message"), "board-quiet")
+        self.shortcut = label("Ctrl + Enter", "board-meta", "board-shortcut")
+        footer.add(self.shortcut)
+        self.shortcut.set_no_show_all(True)
+        self.work = styled(ActionMenu("Work state for this post", label="Message"), "board-quiet", "board-state-menu")
         self.work.set_valign(Gtk.Align.CENTER)
         for state in ("", *STATES):
             self.work.action(state.capitalize() or "Message", lambda value=state: self._set_state(value))
         footer.add(self.work)
-        self.send = styled(Gtk.Button(label="Send", valign=Gtk.Align.CENTER), "suggested-action", "board-send")
+        self.send = styled(Gtk.Button(valign=Gtk.Align.CENTER), "suggested-action", "board-send")
+        send_content = Gtk.Box(spacing=7)
+        self.send_label = label("Send")
+        send_content.add(self.send_label)
+        send_content.add(_icon("send"))
+        self.send.add(send_content)
+        self.send.get_accessible().set_name("Send")
+        self.chat.connect("size-allocate", self._fit_chat)
         self.send.set_tooltip_text("Send message (Ctrl+Enter)")
         self.send.connect("clicked", self._send)
         footer.add(self.send)
@@ -286,6 +331,17 @@ class BoardPage(Gtk.Box):
         compact = allocation.width < 500
         if self.activity_label.get_visible() == compact:
             self.activity_label.set_visible(not compact)
+
+    def _fit_chat(self, chat, allocation):
+        scaled_width = allocation.width / text_scale(chat)
+        self.shortcut.set_visible(scaled_width >= 510)
+        self.send_label.set_visible(scaled_width >= 350)
+        self.sender_button.set_visible(scaled_width >= 270)
+        context = self.chat.get_style_context()
+        if scaled_width < 370:
+            context.add_class("board-compact")
+        else:
+            context.remove_class("board-compact")
 
     def _compose_focus(self, _editor, _event, focused):
         style = self.composer.get_style_context()
@@ -393,14 +449,14 @@ class BoardPage(Gtk.Box):
         self._nav_rows.clear()
         for (closed, project), boards in groupby(self.boards, key=lambda b: (b["closed"], b["project"])):
             heading = f"Archived · {project}" if closed else project
-            self.navigation.add(caption(heading, "board-section", "board-nav-section", margin_top=8))
+            self.navigation.add(caption(heading, "board-section", "board-nav-section", margin_top=13))
             for board in boards:
                 board_id = board["id"]
                 button = styled(Gtk.Button(relief=Gtk.ReliefStyle.NONE), "board-quiet", "board-link")
                 text = board["name"]
                 self.seen.setdefault(board_id, board["latest"])
                 row = Gtk.Box(spacing=7)
-                row.add(label("#" if not board["thread"] else "↗", "board-topic-icon"))
+                row.add(styled(_icon("jump" if board["thread"] else "hash"), "board-topic-icon"))
                 name = caption(text)
                 name.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
                 row.pack_start(name, True, True, 0)
@@ -649,14 +705,14 @@ class BoardPage(Gtk.Box):
 
     def _message(self, row):
         line = styled(Gtk.Box(spacing=10), "board-message")
-        line.add(avatar(row["name"], row["kind"]))
+        line.add(avatar(row))
         content = _column(5)
         line.pack_start(content, True, True, 0)
         content.add(_Byline(row))
         if row["reply_to"]:
             reply = styled(Gtk.Button(relief=Gtk.ReliefStyle.NONE), "board-quote")
             preview = Gtk.Box(spacing=6)
-            preview.add(label("↳"))
+            preview.add(_icon("reply", 14))
             quoted = f'{row["reply_name"]} · {row["reply_text"]}'
             preview.pack_start(caption(quoted), True, True, 0)
             reply.add(preview)
@@ -668,10 +724,10 @@ class BoardPage(Gtk.Box):
         text.get_accessible().set_name(f'Message {row["id"]} from {row["name"]}')
         line.message_text = text
         content.add(text)
-        menu = icon_button("view-more-symbolic", f'Message {row["id"]} options')
+        menu = icon_button("markveil-board-more-symbolic", f'Message {row["id"]} options')
         menu.connect("clicked", self._open_message_actions, row)
         menu.set_valign(Gtk.Align.START)
-        line.add(styled(menu, "board-quiet"))
+        line.add(styled(menu, "board-quiet", "board-icon", "board-message-options"))
         return line
 
     def _open_message_actions(self, button, row):
@@ -709,11 +765,11 @@ class BoardPage(Gtk.Box):
         self.placeholder.set_visible(not text)
         length = len(text.encode("utf-16-le")) // 2
         self.send.set_sensitive(bool(text.strip()) and length <= MAX_TEXT and self.composer.get_sensitive())
-        hint = f"{self.author.name}   ·   Ctrl+Enter to send"
+        hint = self.author.name
         if length > MAX_TEXT - 100:
             hint = f"{length} / {MAX_TEXT} characters"
         self.hint.set_text(hint)
-        self.hint.set_tooltip_text(hint)
+        self.hint.set_tooltip_text(f"{hint}  ·  Ctrl+Enter to send")
 
     def _key(self, _editor, event):
         if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and event.state & Gdk.ModifierType.CONTROL_MASK:
@@ -726,7 +782,12 @@ class BoardPage(Gtk.Box):
         return False
 
     def _set_state(self, state):
+        style = self.work.get_style_context()
+        if self.state:
+            style.remove_class(self.state)
         self.state = state
+        if state:
+            style.add_class(state)
         self.work.caption.set_text(state.capitalize() or "Message")
 
     def _copy_board_id(self):

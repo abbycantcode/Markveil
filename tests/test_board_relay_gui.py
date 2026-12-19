@@ -66,6 +66,7 @@ def test_relay_join_activity_and_reply(tmp_path, monkeypatch):
                     document.querySelectorAll('article').length === 2 &&
                     !document.querySelector('article b') &&
                     document.querySelector('article p').textContent.includes('<b>literal formatting</b>')""") == "true"
+                await _verify_resize_and_roster(window, view)
                 await _verify_editions(view)
                 await _set_edition(view, "auto")
                 settings.set_property(COLOR_SCHEME, True)
@@ -113,6 +114,34 @@ def test_relay_join_activity_and_reply(tmp_path, monkeypatch):
                 window.destroy()
 
     asyncio.run(scenario())
+
+
+async def _verify_resize_and_roster(window, view):
+    await _check(view, "document.querySelector('#divider').offsetWidth > 0")
+    await _check(view, "document.querySelector('.member summary .avatar i') !== null")
+    await _eval(view, """
+        document.querySelector('.member summary').click();
+        const handle = document.querySelector('#divider');
+        handle.focus();
+        handle.dispatchEvent(new KeyboardEvent('keydown', {key: 'End'}));
+    """)
+    await _check(view, "document.querySelector('#activity').offsetWidth === 520")
+    await _eval(view, """
+        document.querySelector('#divider').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}))
+    """)
+    await _check(view, """document.querySelector('#activity').offsetWidth === 508 &&
+        document.querySelector('#divider').getAttribute('aria-valuenow') === '508'""")
+    window.resize(750, 700)
+    await _check(view, """innerWidth === 750 && document.querySelector('#conversation').offsetWidth >= 400 &&
+        document.querySelector('#activity').offsetWidth < 400""")
+    window.resize(320, 610)
+    await _check(view, """innerWidth === 320 && document.querySelector('#divider').hidden &&
+        document.documentElement.scrollWidth === innerWidth""")
+    window.resize(1060, 700)
+    await _check(view, """document.querySelector('#activity').offsetWidth === 508 &&
+        document.querySelector('.member').open""")
+    await _eval(view, "document.querySelector('#divider').dispatchEvent(new MouseEvent('dblclick'))")
+    await _check(view, "document.querySelector('#activity').offsetWidth < 400")
 
 
 async def _verify_editions(view):

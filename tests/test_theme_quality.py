@@ -71,6 +71,14 @@ def test_reading_surface_contrast(theme_id: str) -> None:
     for surface in ("bg", "surface", "surface_alt"):
         ratio = _contrast(theme.selection_text, theme.selection_bg, getattr(theme, surface))
         assert ratio >= 4.5, f"{theme_id}: selected text on {surface}: {ratio:.2f}:1"
+    # Clipboard metadata and divider grips are composited over the local
+    # surface. Include selected and hovered rows in the caption calculation.
+    caption = ",".join(map(str, bytes.fromhex(theme.heading[1:])))
+    for background in (theme.bg, theme.surface, theme.surface_alt, theme.accent_soft):
+        assert _contrast(f"rgba({caption},.76)", background) >= 4.5
+    handle = ",".join(map(str, bytes.fromhex(theme.muted[1:])))
+    for background in (theme.bg, theme.surface):
+        assert _contrast(f"rgba({handle},.76)", background) >= 3
 
 
 def test_editor_syntax_and_state_contrast() -> None:
@@ -258,6 +266,15 @@ def test_editor_renders_under_hostile_user_css(tmp_path, monkeypatch) -> None:
                 assert counts["editor_bg"] > 100, f"{theme_id}: editor canvas missing: {counts}"
                 assert counts["current_line"] > 100, f"{theme_id}: current line missing: {counts}"
                 assert counts["text"] > 3, f"{theme_id}: rendered text ink missing: {counts}"
+                gutter = tab.source_view.get_window(Gtk.TextWindowType.LEFT)
+                numbers = Gdk.pixbuf_get_from_window(gutter, 0, 0, gutter.get_width(), 110)
+                ink = bytes.fromhex(spec.muted[1:])
+                data = numbers.get_pixels()
+                stride, channels = numbers.get_rowstride(), numbers.get_n_channels()
+                assert any(
+                    all(abs(data[y * stride + x * channels + c] - ink[c]) <= 6 for c in range(3))
+                    for y in range(numbers.get_height()) for x in range(numbers.get_width())
+                ), f"{theme_id}: line numbers did not use the muted foreground"
         except BaseException as exc:  # noqa: BLE001
             failures.append(exc)
         finally:

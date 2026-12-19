@@ -30,6 +30,22 @@ from mdviewer.review_comments import (  # noqa: E402
 _backlinks = ThreadPoolExecutor(max_workers=1, thread_name_prefix="note-backlinks")
 
 
+def _empty_inspector(icon: str, title: str, hint: str) -> Gtk.Box:
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5,
+                  valign=Gtk.Align.START, halign=Gtk.Align.CENTER,
+                  margin_start=14, margin_end=14, margin_top=22, margin_bottom=12)
+    glyph = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR)
+    glyph.set_halign(Gtk.Align.CENTER)
+    glyph.get_style_context().add_class("inspector-glyph")
+    box.add(glyph)
+    for text, style in ((title, "sidebar-section-title"), (hint, "muted-label")):
+        line = Gtk.Label(label=text, justify=Gtk.Justification.CENTER,
+                         max_width_chars=26, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+        line.get_style_context().add_class(style)
+        box.add(line)
+    return box
+
+
 def _format_bytes(size: int) -> str:
     if size < 1024:
         return f"{size} B"
@@ -95,9 +111,12 @@ class DocumentSidebar(Gtk.Box):
 
         heading = Gtk.Box(spacing=6)
         heading.get_style_context().add_class("rail-heading")
-        section = Gtk.Label(label="Open documents", xalign=0)
+        section = Gtk.Label(label="Documents", xalign=0, ellipsize=Pango.EllipsizeMode.END)
         section.get_style_context().add_class("rail-title")
-        heading.pack_start(section, True, True, 0)
+        heading.pack_start(section, False, False, 0)
+        self._document_count = Gtk.Label(valign=Gtk.Align.CENTER)
+        self._document_count.get_style_context().add_class("document-count")
+        heading.pack_start(self._document_count, False, False, 0)
         if on_new_document:
             new = Gtk.Button.new_from_icon_name("list-add-symbolic", Gtk.IconSize.MENU)
             new.set_tooltip_text("New document (Ctrl+N)")
@@ -133,7 +152,8 @@ class DocumentSidebar(Gtk.Box):
         self._sections.pack2(inspector, True, False)
 
         self.stack = Gtk.Stack()
-        self.stack.set_hhomogeneous(False)
+        # Keep the reading column still when switching inspectors.
+        self.stack.set_hhomogeneous(True)
         self.stack.set_vhomogeneous(False)
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(115)
@@ -187,6 +207,12 @@ class DocumentSidebar(Gtk.Box):
         self._fit_captions(allocation.width)
         Gtk.Box.do_size_allocate(self, allocation)
 
+    def set_document_count(self, count: int) -> None:
+        value = str(count)
+        if self._document_count.get_text() != value:
+            self._document_count.set_text(value)
+            self._document_count.get_accessible().set_name(f"Open documents: {count}")
+
     def _reveal_document(self, *_args) -> None:
         row = self.documents.get_selected_row()
         if row is not None and self.documents.get_mapped():
@@ -222,7 +248,7 @@ class DocumentSidebar(Gtk.Box):
         self._outline_list = Gtk.TreeView(headers_visible=False, activate_on_single_click=True)
         self._outline_list.get_style_context().add_class("document-outline")
         self._outline_list.get_accessible().set_name("Document outline")
-        label = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=6)
+        label = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=8)
         title = Gtk.TreeViewColumn("Heading", label, text=0, xpad=1, weight=2)
         title.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         title.set_expand(True)
@@ -231,6 +257,10 @@ class DocumentSidebar(Gtk.Box):
         self._copy_column = Gtk.TreeViewColumn("Copy heading link", copy)
         self._copy_column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         self._copy_column.set_fixed_width(30)
+        self._hovered_heading = None
+        self._copy_column.set_cell_data_func(copy, self._link_visibility)
+        self._outline_list.connect("motion-notify-event", self._hover_heading)
+        self._outline_list.connect("leave-notify-event", self._hover_heading, True)
         self._outline_list.append_column(self._copy_column)
         self._outline_list.set_fixed_height_mode(True)
         self._outline_list.set_tooltip_column(3)
@@ -238,9 +268,8 @@ class DocumentSidebar(Gtk.Box):
         scrolled.add(self._outline_list)
         self._outline_content = Gtk.Stack()
         self._outline_content.add_named(scrolled, "headings")
-        empty = Gtk.Label(label="Headings will appear here", valign=Gtk.Align.START,
-                          margin_top=20)
-        empty.get_style_context().add_class("muted-label")
+        empty = _empty_inspector("markveil-outline-symbolic", "No headings yet",
+                                 "Start a line with # and a space to add a heading.")
         self._outline_content.add_named(empty, "empty")
         self.stack.add_titled(self._outline_content, "outline", "Outline")
 
@@ -263,9 +292,9 @@ class DocumentSidebar(Gtk.Box):
     def _build_comments_tab(self) -> None:
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
 
-        self._comments_count_label = Gtk.Label(xalign=0, margin_start=12)
+        self._comments_count_label = Gtk.Label(xalign=0, margin_start=15,
+                                                ellipsize=Pango.EllipsizeMode.END)
         self._comments_count_label.get_style_context().add_class("sidebar-section-title")
-        self._comments_count_label.set_no_show_all(True)
 
         actions = Gtk.Box(spacing=2, margin_top=2, margin_end=8)
         actions.pack_start(self._comments_count_label, True, True, 0)
@@ -273,6 +302,7 @@ class DocumentSidebar(Gtk.Box):
         self._add_comment_btn.connect("clicked", self._handle_add_comment)
         actions.add(self._add_comment_btn)
         self._review_menu = ActionMenu("Review actions")
+        self._review_menu.set_no_show_all(True)
         self._copy_open_btn = self._review_menu.action("Copy open", lambda: self._handle_copy_review(True))
         self._copy_review_btn = self._review_menu.action("Copy all", self._handle_copy_review)
         self._export_review_btn = self._review_menu.action("Export comments…", self.export_review_dialog)
@@ -287,17 +317,10 @@ class DocumentSidebar(Gtk.Box):
         self._comments_list.set_activate_on_single_click(True)
         self._comments_list.connect("row-activated", self._handle_comment_row_activated)
 
-        self._comments_empty_lbl = Gtk.Label(
-            label="Select text and press Ctrl+Shift+M to add a comment.",
-            valign=Gtk.Align.START, max_width_chars=24,
-        )
-        self._comments_empty_lbl.get_style_context().add_class("muted-label")
-        self._comments_empty_lbl.set_margin_top(10)
-        self._comments_empty_lbl.set_margin_start(6)
-        self._comments_empty_lbl.set_line_wrap(True)
-        self._comments_empty_lbl.set_xalign(0.0)
-        self._comments_list.set_placeholder(self._comments_empty_lbl)
-        self._comments_empty_lbl.show()
+        empty = _empty_inspector("markveil-comments-symbolic", "No comments yet",
+                                 "Select a passage and press Ctrl+Shift+M to comment.")
+        self._comments_list.set_placeholder(empty)
+        empty.show_all()
 
         scrolled.add(self._comments_list)
         outer.pack_start(scrolled, True, True, 0)
@@ -331,6 +354,7 @@ class DocumentSidebar(Gtk.Box):
             return
         self._shown_headings = headings
         self._outline_rows.clear()
+        self._hovered_heading = None
         model = Gtk.ListStore(str, int, int, str)
         for heading in headings:
             row = model.append((
@@ -360,6 +384,20 @@ class DocumentSidebar(Gtk.Box):
         else:
             selection.unselect_all()
 
+    def _hover_heading(self, tree, event, leave=False):
+        hit = None if leave else tree.get_path_at_pos(int(event.x), int(event.y))
+        row = hit[0].get_indices()[0] if hit else None
+        if row != self._hovered_heading:
+            self._hovered_heading = row
+            tree.queue_draw()
+        return False
+
+    def _link_visibility(self, _column, cell, model, item, *_args):
+        selected = self._outline_list.get_selection().iter_is_selected(item)
+        hovered = (self._hovered_heading is not None and
+                   self._hovered_heading == model.get_path(item).get_indices()[0])
+        cell.set_visible(selected or hovered)
+
     def _handle_outline_activated(self, _tree, path, column) -> None:
         if not self._shown_headings:
             return
@@ -383,7 +421,7 @@ class DocumentSidebar(Gtk.Box):
     def _add_context_card(self, title: str, spacing: int = 6) -> Gtk.Box:
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
         card.get_style_context().add_class("context-metric-card")
-        heading = Gtk.Label(label=title, xalign=0.0)
+        heading = Gtk.Label(label=title, xalign=0.0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
         heading.get_style_context().add_class("sidebar-section-title")
         card.pack_start(heading, False, False, 0)
         self._context_box.pack_start(card, False, False, 0)
@@ -453,6 +491,7 @@ class DocumentSidebar(Gtk.Box):
         ]
         for idx, (k, v) in enumerate(rows_data):
             kl = Gtk.Label(label=k)
+            kl.set_line_wrap(True)
             kl.get_style_context().add_class("muted-label")
             kl.set_xalign(0.0)
             vl = Gtk.Label(label=v)
@@ -542,6 +581,7 @@ class DocumentSidebar(Gtk.Box):
                 skill_lbl.get_style_context().add_class("muted-label")
                 skill_lbl.set_xalign(0.0)
                 skill_lbl.set_line_wrap(True)
+                skill_lbl.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
                 meta_card.pack_start(skill_lbl, False, False, 0)
 
         if report.warnings:
@@ -552,6 +592,7 @@ class DocumentSidebar(Gtk.Box):
                 wl = Gtk.Label(label=f"• {warning}")
                 wl.set_xalign(0.0)
                 wl.set_line_wrap(True)
+                wl.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
                 wl.set_max_width_chars(30)
                 warn_card.pack_start(wl, False, False, 0)
 
@@ -578,6 +619,7 @@ class DocumentSidebar(Gtk.Box):
                 top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 
                 name_lbl = Gtk.Label(label=sec.title)
+                name_lbl.set_tooltip_text(sec.title)
                 name_lbl.set_xalign(0.0)
                 name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
                 top.pack_start(name_lbl, True, True, 0)
@@ -678,12 +720,13 @@ class DocumentSidebar(Gtk.Box):
 
         count = len(comments)
         open_count = sum(not item.resolved for item in comments)
-        summary = f"{count} comment" if count == 1 else f"{count} comments"
+        summary = "Review"
+        if count:
+            summary = "1 comment" if count == 1 else f"{count} comments"
         self._comments_count_label.set_text(summary if open_count == count else f"{open_count} open")
-        self._comments_count_label.set_visible(count > 0)
         self._copy_open_btn.set_visible(0 < open_count < count)
         self._copy_open_btn.set_sensitive(open_count > 0)
-        self._review_menu.set_sensitive(count > 0)
+        self._review_menu.set_visible(count > 0)
         self._copy_review_btn.set_sensitive(count > 0)
         self._export_review_btn.set_sensitive(count > 0)
 

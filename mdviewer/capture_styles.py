@@ -19,11 +19,20 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
     font-size: 10.5pt;
     font-weight: 600;
 }}
+window.markveil-window.clipboard-picker,
+window.markveil-window.quick-note,
+window.markveil-window.clip-batch,
+.clipboard-picker.clipboard-workspace,
 .clipboard-picker .clipboard-layout {{
-    background-color: {t.bg};
+    background-color: {t.surface};
     color: {t.text};
 }}
-.clipboard-picker label.clipboard-pane-title,
+.clipboard-picker label.clipboard-pane-title {{
+    color: {t.heading};
+    font-size: 16pt;
+    font-weight: 600;
+    letter-spacing: -0.6px;
+}}
 .clip-batch label.capture-pane-title {{
     color: {t.heading};
     font-size: 12pt;
@@ -38,71 +47,97 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
     font-weight: 600;
 }}
 .clipboard-picker label.clipboard-section-title {{
-    padding: 5px 7px;
+    font-size: 10pt;
 }}
 .clipboard-picker .clipboard-search,
 .clip-batch .clipboard-search {{
-    background-color: {t.surface};
-    padding: 4px 8px;
-    border-radius: 6px;
-    min-height: 27px;
+    background-color: {t.bg};
+    padding: 5px 12px;
+    border-radius: 10px;
+    min-height: 28px;
+    font-size: 10.5pt;
 }}
-.clipboard-picker .clipboard-list-frame,
 .clipboard-picker .clipboard-projects,
-.clipboard-picker .clipboard-preview-frame,
 .clip-batch .capture-list-frame,
 .clip-batch .capture-preview-frame,
 .capture-dialog .capture-preview-frame {{
-    background-color: {t.surface};
+    background-color: {t.bg};
     border: 1px solid {t.border};
-    border-radius: 7px;
+    border-radius: 10px;
+    padding: 4px;
 }}
-.clipboard-picker .clipboard-list-frame,
-.clipboard-picker .clipboard-projects,
-.clip-batch .capture-list-frame {{
-    padding: 2px;
+.clipboard-picker treeview.clipboard-results.view,
+.clip-batch treeview.capture-table.view,
+.clipboard-picker image.clip-kind {{
+    -gtk-icon-palette: success {t.note_fg}, warning {t.important_fg}, error {t.tip_fg};
 }}
 .clipboard-picker treeview.clipboard-results.view,
 .clip-batch treeview.capture-table.view {{
-    background-color: {t.surface};
-    color: {t.text};
-    font-size: 9.75pt;
-    font-weight: 500;
+    background: transparent;
+    color: {t.heading};
+    font-size: 10.25pt;
+    font-weight: 400;
     outline-color: {t.accent};
 }}
 .clipboard-picker treeview.clipboard-results.view:hover,
 .clip-batch treeview.capture-table.view:hover {{
     background-color: {t.surface_alt};
+    border-radius: 10px;
 }}
 .clipboard-picker treeview.clipboard-results.view:selected,
+.clipboard-picker treeview.clipboard-results.view:selected:backdrop,
 .clip-batch treeview.capture-table.view:selected {{
     background-color: {t.accent_soft};
-    color: {t.accent};
+    border-radius: 10px;
+    color: {t.heading};
+    box-shadow: inset 0 0 0 1px alpha({t.accent}, .15);
 }}
 .clipboard-picker label.clipboard-count,
-.clipboard-picker label.clipboard-shortcut,
 .clip-batch label.capture-status,
 .quick-note label.capture-status {{
     color: {t.muted};
     font-size: 9pt;
-    font-weight: 600;
+    font-weight: 500;
 }}
 .clipboard-picker label.clipboard-search-hint {{
     color: {t.muted};
     font-size: 9.75pt;
 }}
-.clipboard-picker label.clipboard-shortcut {{
+.clipboard-picker button.clipboard-shortcut {{
+    color: {t.muted};
+    padding: 3px 5px;
+    font-size: 9.5pt;
+}}
+.markveil-window label.capture-key {{
+    color: {t.text};
+    background-color: {t.bg};
+    border: 1px solid {t.border};
+    border-radius: 5px;
+    box-shadow: 0 1px 0 {t.border};
+    padding: 1px 5px;
+    font-size: 8.5pt;
     font-weight: 500;
 }}
 .clipboard-picker .clipboard-footer {{
     border-top: 1px solid {t.border};
-    padding-top: 8px;
+    padding-top: 7px;
+}}
+.clipboard-picker label.clipboard-live {{
+    color: {t.tip_fg};
+    font-size: 9pt;
+    font-weight: 500;
 }}
 .clipboard-picker .clipboard-status {{
-    padding: 7px 9px;
-    border-radius: 6px;
-    background-color: {t.surface};
+    padding: 7px 10px;
+    border-radius: 8px;
+    background-color: {t.note_bg};
     color: {t.note_fg};
+}}
+.clipboard-picker .clipboard-status-paused {{
+    background-color: {t.warning_bg};
+}}
+.clipboard-picker .clipboard-status-error {{
+    background-color: {t.caution_bg};
 }}
 .clipboard-picker .clipboard-status label {{
     color: {t.muted};
@@ -148,28 +183,36 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 .clipboard-picker .clipboard-project-row button.recording-stop:hover {{
     background-color: {t.surface_alt};
 }}
-.clipboard-picker paned > separator.wide,
-.clip-batch paned.horizontal > separator.wide {{
-    min-width: 10px;
-    background-color: transparent;
-    border-right: 1px solid {t.border};
-}}
-.clipboard-picker paned > separator.wide:hover,
-.clip-batch paned.horizontal > separator.wide:hover {{
-    border-right-color: {t.accent};
-}}
-.clip-batch paned.vertical > separator.wide {{
-    min-height: 10px;
-    background-color: transparent;
-}}
-.clip-batch paned.vertical > separator.wide:hover {{
-    border-bottom: 1px solid {t.accent};
-}}
+.clipboard-picker paned > separator.wide {{ min-width: 12px; }}
+.clip-batch paned.horizontal > separator.wide {{ min-width: 10px; }}
+.clip-batch paned.vertical > separator.wide {{ min-height: 10px; }}
 .clip-batch paned.horizontal > box:last-child {{
     margin-left: 12px;
 }}
 .clip-batch paned.vertical > box:last-child {{
     margin-top: 3px;
+}}
+.clipboard-picker .clipboard-reading {{
+    border-radius: 12px;
+    border: 1px solid {t.border};
+    background-color: {t.bg};
+    padding: 0 6px;
+}}
+.clipboard-picker .clip-heading {{
+    padding: 13px 10px;
+    border-bottom: 1px solid {t.border_subtle};
+}}
+.clipboard-picker label.clip-metadata {{
+    color: {t.muted};
+    font-size: 9.5pt;
+    border-top: 1px solid {t.border_subtle};
+    padding: 11px 14px;
+}}
+.clipboard-picker textview.clipboard-preview.monospace,
+.clipboard-picker textview.clipboard-preview.monospace text,
+.clip-batch textview.clipboard-preview,
+.clip-batch textview.clipboard-preview text {{
+    font-family: "Geist Mono", monospace;
 }}
 .clipboard-picker textview.clipboard-preview,
 .clipboard-picker textview.clipboard-preview text,
@@ -177,9 +220,9 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 .clip-batch textview.clipboard-preview text,
 .capture-dialog textview.capture-note-preview,
 .capture-dialog textview.capture-note-preview text {{
-    background-color: {t.surface};
+    background-color: {t.bg};
     color: {t.text};
-    font-size: 10.5pt;
+    font-size: 10.75pt;
 }}
 .clipboard-picker textview.clipboard-preview text selection,
 .clip-batch textview.clipboard-preview text selection,
@@ -187,33 +230,56 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
     background-color: {t.selection_bg};
     color: {t.selection_text};
 }}
-.clipboard-picker .clipboard-preview-frame,
-.clip-batch .capture-preview-frame,
-.capture-dialog .capture-preview-frame {{
-    padding: 4px;
+.quick-note .quick-note-title {{
+    color: {t.heading};
+    font-weight: 600;
+    font-size: 11pt;
 }}
-.quick-note frame.capture-composer {{
-    background-color: {t.surface};
-    padding: 4px;
+.quick-note .quick-note-title image,
+.quick-note image.capture-state {{
+    color: {t.accent};
 }}
-.quick-note frame.capture-composer > border {{
-    border: 1px solid {t.border_strong};
-    border-radius: 10px;
+.quick-note .quick-destination {{
+    padding-left: 8px;
+    color: {t.muted};
 }}
-.quick-note frame.capture-composer.capture-composer-focused > border {{
-    border-color: {t.accent};
+.quick-note .quick-destination combobox button.combo {{
+    background: transparent;
+    box-shadow: none;
+    border: none;
+    padding: 2px 5px;
+}}
+.quick-note .quick-destination combobox button.combo:hover {{
+    background-color: {t.surface_alt};
+}}
+.quick-note .capture-composer {{
+    border: 1px solid {t.border};
+    border-radius: 12px;
+    background-color: {t.bg};
+    padding: 6px;
+}}
+.quick-note .capture-composer.capture-composer-focused {{
+    border-color: {t.accent_border};
+    box-shadow: 0 0 0 2px alpha({t.accent}, .06);
 }}
 window.quick-note textview.capture-editor,
 window.quick-note textview.capture-editor text {{
-    background-color: {t.surface};
+    background-color: {t.bg};
     color: {t.text};
-    font-size: 11.25pt;
+    font-size: 11pt;
 }}
 .quick-note label.capture-placeholder {{
     color: {t.muted};
-    font-size: 11.25pt;
+    font-size: 16pt;
+    font-weight: 600;
+    letter-spacing: -0.5px;
 }}
-.quick-note .capture-footer,
+.quick-note .capture-footer {{
+    padding: 0 2px 0 6px;
+}}
+.quick-note .capture-footer button.suggested-action {{
+    padding: 4px 16px;
+}}
 .clip-batch .capture-footer {{
     padding-top: 9px;
     border-top: 1px solid {t.border};
@@ -222,6 +288,11 @@ window.quick-note textview.capture-editor text {{
     background-color: {t.surface};
     border-radius: 6px;
     padding: 9px;
+}}
+messagedialog.capture-dialog .dialog-vbox > box:first-child > box > label:first-child {{
+    font-size: 9.5pt;
+    font-weight: 600;
+    letter-spacing: -0.4px;
 }}
 .capture-dialog label.capture-dialog-help {{
     color: {t.muted};

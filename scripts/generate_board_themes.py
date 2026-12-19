@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from mdviewer.board_art import CRANE, FOLDS
 from mdviewer.themes import THEMES, ThemeSpec
 
 
@@ -38,6 +39,23 @@ def _palette(selector: str, edition: ThemeSpec, indent: str = "") -> str:
     return "\n".join(lines)
 
 
+def _avatars() -> str:
+    """Express the native portraits as four layers of the current ink."""
+    rules = []
+    for index, faces in enumerate((*FOLDS, CRANE)):
+        name = "human" if faces is CRANE else f"fold-{index}"
+        for layer, points in enumerate(faces, 1):
+            vertices = ", ".join(
+                f"{x / .24:g}% {y / .24:g}%" for x, y in zip(points[::2], points[1::2])
+            )
+            rules.append(
+                f".avatar.{name} i:nth-child({layer}) {{ clip-path: polygon({vertices}) }}"
+            )
+        if len(faces) < 4:
+            rules.append(f".avatar.{name} i:last-child {{ display: none }}")
+    return "\n".join(rules)
+
+
 def render_palettes() -> str:
     automatic_dark = _palette(":root", THEMES["tokyo-night"], "  ")
     editions = [_palette(f':root[data-theme="{theme_id}"]', edition) for theme_id, edition in THEMES.items()]
@@ -46,6 +64,7 @@ def render_palettes() -> str:
         _palette(":root", THEMES["folio"]),
         "@media (prefers-color-scheme: dark) {\n" + automatic_dark + "\n}",
         *editions,
+        _avatars(),
         END_MARKER,
     ])
 

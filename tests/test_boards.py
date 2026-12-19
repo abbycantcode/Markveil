@@ -102,7 +102,7 @@ def test_http_scope_lifetime_and_validation(store):
             landing = await client.get("/")
             assert landing.status == 200 and "frame-ancestors 'none'" in landing.headers["Content-Security-Policy"]
             assert "Hidden" not in await landing.text()
-            for url in ("/board.css", "/board.js", "/markveil.svg"):
+            for url in ("/board.css", "/board.js", "/markveil.svg", "/Geist.woff2"):
                 assert (await client.get(url)).status == 200
             assert (await client.get("/boards.sqlite3")).status == 404
             assert (await client.get(route)).status == 401

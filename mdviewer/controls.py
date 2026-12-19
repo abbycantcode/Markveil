@@ -34,13 +34,24 @@ def fit_dialog_width(dialog: Gtk.Dialog, *, max_width: int = 560) -> None:
     if actions_width > width:
         actions.set_orientation(Gtk.Orientation.VERTICAL)
     if isinstance(dialog, Gtk.MessageDialog):
-        # Wrapping alone leaves GTK's natural width based on the entire message.
-        chars = max(10, int((width - 140) / (9 * text_scale(dialog))))
-        for label in dialog.get_message_area().get_children():
-            if isinstance(label, Gtk.Label):
-                label.set_line_wrap(True)
-                label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        # GTK uses natural width for non-resizable messages. Measure the actual
+        # font, icon and theme padding instead of estimating a character width.
+        labels = [child for child in dialog.get_message_area().get_children()
+                  if isinstance(child, Gtk.Label)]
+        for label in labels:
+            label.set_line_wrap(True)
+            label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        low, high = 6, 72
+        while low < high:
+            chars = (low + high + 1) // 2
+            for label in labels:
                 label.set_max_width_chars(chars)
+            if dialog.get_preferred_width().natural_width <= width:
+                low = chars
+            else:
+                high = chars - 1
+        for label in labels:
+            label.set_max_width_chars(low)
     dialog.set_default_size(width, default_height)
 
 

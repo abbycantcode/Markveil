@@ -14,19 +14,22 @@ _BOTH = _CHAT_MIN + 2 * _GUTTER + BOARD_LIST_MIN + BOARD_TEAM_MIN
 class _Divider(Gtk.EventBox):
     """Focusable drag target. A thin visible line has a wider hit area."""
 
-    def __init__(self, name, resize):
+    def __init__(self, name, panes, *, left):
         super().__init__(can_focus=True, width_request=_GUTTER)
         self.get_style_context().add_class("board-divider")
         self.get_accessible().set_role(Atk.Role.SEPARATOR)
         self.get_accessible().set_name(name)
-        hint = "Drag or use the left and right arrow keys to resize."
+        hint = "Drag or use the left and right arrow keys to resize. Double-click to reset."
         self.get_accessible().set_description(hint)
         self.set_tooltip_text(f"{name}. {hint}")
-        self._resize = resize
+        self._panes = panes
+        self._left = left
+        self._direction = 1 if left else -1
         self._start = None
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
                         | Gdk.EventMask.BUTTON1_MOTION_MASK)
         self.connect("realize", self._realize)
+        self.connect("unmap", self._cancel)
         self.connect("button-press-event", self._press)
         self.connect("motion-notify-event", self._motion)
         self.connect("button-release-event", self._release)
@@ -35,31 +38,60 @@ class _Divider(Gtk.EventBox):
     def _realize(self, *_):
         self.get_window().set_cursor(Gdk.Cursor.new_from_name(self.get_display(), "col-resize"))
 
+    @property
+    def width(self):
+        return self._panes._left if self._left else self._panes._right
+
     def _press(self, _, event):
         if event.button != 1:
             return False
         self.grab_focus()
-        self._start = event.x_root
+        if event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:
+            self._start = None
+            defaults = AppConfig()
+            width = defaults.board_list_width if self._left else defaults.board_team_width
+            self._panes._resize(self._left, width)
+        else:
+            self._start = event.x_root, self.width
         return True
 
     def _motion(self, _, event):
         if self._start is None:
             return False
-        self._resize(round(event.x_root - self._start))
-        self._start = event.x_root
+        x, original = self._start
+        target = original + self._direction * round(event.x_root - x)
+        self._panes._resize(self._left, target, save=False)
         return True
 
     def _release(self, _, event):
         if event.button != 1:
             return False
+        if self._start and self._start[1] != self.width:
+            self._panes._commit_width(self._left)
         self._start = None
         return True
 
+    def _cancel(self, *_):
+        start, self._start = self._start, None
+        if start and self.get_mapped():
+            self._panes._resize(self._left, start[1], save=False)
+
     def _key(self, _, event):
-        if event.keyval not in (Gdk.KEY_Left, Gdk.KEY_Right):
+        if self._start:
+            if event.keyval == Gdk.KEY_Escape:
+                self._cancel()
+                return True
             return False
         step = 1 if event.state & Gdk.ModifierType.SHIFT_MASK else 12
-        self._resize(step if event.keyval == Gdk.KEY_Right else -step)
+        targets = {
+            Gdk.KEY_Left: self.width - self._direction * step,
+            Gdk.KEY_Right: self.width + self._direction * step,
+            Gdk.KEY_Home: 0,
+            Gdk.KEY_End: BOARD_PANEL_MAX,
+        }
+        if event.keyval not in targets:
+            return False
+        self._panes._resize(self._left, targets[event.keyval])
         return True
 
 
@@ -77,8 +109,8 @@ class BoardPanes(Gtk.Box):
         self._syncing = False
         self._left = self._right = 0
         self._back_buttons = ()
-        self.left_handle = _Divider("Board list width", lambda delta: self._resize(True, delta))
-        self.right_handle = _Divider("Team width", lambda delta: self._resize(False, -delta))
+        self.left_handle = _Divider("Board list width", self, left=True)
+        self.right_handle = _Divider("Team width", self, left=False)
         for widget in (sidebar, self.left_handle, chat, self.right_handle, team):
             self.pack_start(widget, widget is chat, True, 0)
         self.boards_button.connect("toggled", self._toggle, "boards")
@@ -93,7 +125,11 @@ class BoardPanes(Gtk.Box):
 
     def do_get_preferred_width(self):
         # The window must be able to shrink before panels fold.
-        return 320, max(320, Gtk.Box.do_get_preferred_width(self)[1])
+        # Leave room for the 55 px rail until its next allocation hides it.
+        return 260, max(320, Gtk.Box.do_get_preferred_width(self)[1])
+
+    def do_get_preferred_width_for_height(self, height):
+        return self.do_get_preferred_width()
 
     def do_size_allocate(self, allocation):
         if allocation.width != self._width:
@@ -193,17 +229,26 @@ class BoardPanes(Gtk.Box):
         self.sidebar.set_size_request(self._left if split and self._left else -1, -1)
         self.team.set_size_request(self._right if split and self._right else -1, -1)
 
-    def _resize(self, left, delta):
+    def _resize(self, left, target, *, save=True):
         # The opposite divider must stay still, even if the window has been constrained.
         current, other = (self._left, self._right) if left else (self._right, self._left)
         limit = self._width - _CHAT_MIN - _GUTTER - (other + _GUTTER if other else 0)
         low = BOARD_LIST_MIN if left else BOARD_TEAM_MIN
-        width = max(low, min(current + delta, limit, BOARD_PANEL_MAX))
+        width = max(low, min(target, limit, BOARD_PANEL_MAX))
         if width == current:
             return
         if left:
-            self.config.board_list_width = self._left = width
+            self._left = width
         else:
-            self.config.board_team_width = self._right = width
+            self._right = width
         self._apply_widths()
+        if save:
+            self._commit_width(left)
+
+    def _commit_width(self, left):
+        # Persist once on release. A cancelled drag never changes the saved layout.
+        if left:
+            self.config.board_list_width = self._left
+        else:
+            self.config.board_team_width = self._right
         self._save()

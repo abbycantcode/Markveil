@@ -7,7 +7,8 @@ from uuid import uuid4
 
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
-from mdviewer.controls import ActionMenu, fit_dialog_width, icon_button
+from mdviewer.clip_views import ClipPreview, ClipSplit, clip_column, clip_row
+from mdviewer.controls import ActionMenu, fit_dialog_width, icon_button, register_icons
 from mdviewer.gtk_styles import CaptureAppearance
 from mdviewer.history import MAX_PROJECTS, HistoryEntry, HistoryLimits
 from mdviewer.history_batch import ClipBatchWindow
@@ -18,12 +19,18 @@ if TYPE_CHECKING:
     from mdviewer.history_app import HistoryApplication
 
 
-def _clip_metadata(entry: HistoryEntry) -> str:
-    size = f"{entry.size:,} B" if entry.size < 1024 else f"{entry.size / 1024:,.1f} KiB"
-    breaks = entry.text.count("\n")
-    lines = breaks + int(not entry.text.endswith("\n"))
-    suffix = f"  ·  {lines:,} lines" if lines > 1 else ""
-    return f"{entry.source}  ·  {size}{suffix}"
+def _shortcut(key: str, action: str, callback) -> Gtk.Button:
+    button = Gtk.Button(relief=Gtk.ReliefStyle.NONE, focus_on_click=False)
+    button.get_accessible().set_name(f"{key} to {action.lower()}")
+    button.get_style_context().add_class("clipboard-shortcut")
+    content = Gtk.Box(spacing=6)
+    cap = Gtk.Label(label=key)
+    cap.get_style_context().add_class("capture-key")
+    content.add(cap)
+    content.add(Gtk.Label(label=action))
+    button.add(content)
+    button.connect("clicked", lambda _: callback())
+    return button
 
 
 class _ProjectRow(Gtk.Box):
@@ -107,8 +114,9 @@ class HistoryContent:
         self._preview_entry: HistoryEntry | None = None
         self._batch: ClipBatchWindow | None = None
 
+        register_icons()
         self._build_header()
-        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=14)
+        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, margin=12)
         layout.get_style_context().add_class("clipboard-layout")
         if self.embedded:
             self.pack_start(layout, True, True, 0)
@@ -118,8 +126,8 @@ class HistoryContent:
         layout.pack_start(self.pages, True, True, 0)
         history = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         if self.embedded:
-            self.history_panes = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, wide_handle=True)
-            self.history_panes.pack1(history, resize=True, shrink=False)
+            self.history_panes = ClipSplit()
+            self.history_panes.pack1(history, resize=False, shrink=True)
         else:
             self.history_panes = history
         self.pages.add_named(self.history_panes, "history")
@@ -128,13 +136,14 @@ class HistoryContent:
         self.search.get_accessible().set_name("Search clipboard history")
         self.search.set_max_length(1024)
         self.search.get_style_context().add_class("clipboard-search")
+        self.search.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "markveil-search-symbolic")
         self.search.connect("changed", lambda _entry: self.schedule_refresh())
         self.search.connect("key-press-event", self._search_key)
         self.search.connect("activate", self._activate_search)
         search_field = Gtk.Overlay()
         search_field.add(self.search)
         self.search_hint = Gtk.Label(label="Search clips", halign=Gtk.Align.START, valign=Gtk.Align.CENTER,
-                                     margin_start=32)
+                                     margin_start=37)
         self.search_hint.get_style_context().add_class("clipboard-search-hint")
         self.search_hint.get_accessible().set_role(Atk.Role.REDUNDANT_OBJECT)
         self.search_hint.set_no_show_all(True)
@@ -161,7 +170,17 @@ class HistoryContent:
         history.pack_start(self.project_scroll, False, False, 0)
         self._project_rows: dict[str, _ProjectRow] = {}
 
-        self.rows = Gtk.ListStore(str, str, object)
+        section = Gtk.Box(spacing=8, margin_start=9, margin_end=9)
+        self.section_title = Gtk.Label(label="Recent clips", xalign=0)
+        self.section_title.get_style_context().add_class("clipboard-section-title")
+        section.pack_start(self.section_title, True, True, 0)
+        self.state = Gtk.Label(xalign=1)
+        self.state.get_accessible().set_role(Atk.Role.STATUSBAR)
+        self.state.get_style_context().add_class("clipboard-count")
+        section.add(self.state)
+        self.section = section
+        history.add(section)
+        self.rows = Gtk.ListStore(str, str, object, str)
         self.results = Gtk.TreeView(model=self.rows, headers_visible=False, enable_search=False, tooltip_column=1)
         self.results.get_style_context().add_class("clipboard-results")
         accessible = self.results.get_accessible()
@@ -170,10 +189,7 @@ class HistoryContent:
         self.results.connect("row-activated", self._activate_row)
         self.results.connect("key-press-event", self._results_key)
         self.results.get_selection().connect("changed", self._selection_changed)
-        text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xpad=13, ypad=7)
-        column = Gtk.TreeViewColumn("Clipboard text", text, markup=0)
-        column.set_expand(True)
-        self.results.append_column(column)
+        self.results.append_column(clip_column(3))
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroll.add(self.results)
         self.list_area = Gtk.Stack()
@@ -181,9 +197,13 @@ class HistoryContent:
         self.list_area.add_named(scroll, "entries")
         blank = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14,
                         halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        self.empty_icon = Gtk.Image.new_from_icon_name("edit-paste-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+        self.empty_icon = Gtk.Image.new_from_icon_name("markveil-clip-stack-symbolic", Gtk.IconSize.DIALOG)
         self.empty_icon.get_style_context().add_class("clipboard-empty-icon")
+        self.empty_icon.set_pixel_size(90)
         blank.add(self.empty_icon)
+        self.empty_title = Gtk.Label(label="Clipboard history", justify=Gtk.Justification.CENTER, wrap=True)
+        self.empty_title.get_style_context().add_class("clipboard-pane-title")
+        blank.add(self.empty_title)
         self.empty = Gtk.Label(label="History is empty", justify=Gtk.Justification.CENTER, wrap=True,
                                max_width_chars=30)
         self.empty.get_style_context().add_class("clipboard-empty-text")
@@ -195,7 +215,9 @@ class HistoryContent:
         blank.add(self.start_capture)
         self.list_area.add_named(blank, "empty")
         history.pack_start(self.list_area, True, True, 0)
-        self._build_preview()
+        self.preview = ClipPreview(self)
+        self.preview_text = self.preview.text
+        self.pages.add_named(self.preview, "preview")
 
         self.notice_panel = Gtk.Box(spacing=8)
         self.notice_panel.set_no_show_all(True)
@@ -209,19 +231,21 @@ class HistoryContent:
         self.notice_icon.show()
         self.notice.show()
         layout.pack_start(self.notice_panel, False, False, 0)
-        self.footer = Gtk.Box(spacing=12)
+        self.footer = Gtk.Box(spacing=6)
         self.footer.get_style_context().add_class("clipboard-footer")
-        self.copy_hint = Gtk.Label(label="<b>Enter</b> to copy", use_markup=True, xalign=0)
-        self.copy_hint.get_style_context().add_class("clipboard-shortcut")
-        self.footer.pack_start(self.copy_hint, False, False, 0)
-        self.preview_hint = Gtk.Label(label="<b>Space</b> to preview", use_markup=True, xalign=0)
-        self.preview_hint.get_style_context().add_class("clipboard-shortcut")
-        self.footer.pack_start(self.preview_hint, False, False, 0)
-        self.state = Gtk.Label(xalign=1)
-        self.state.get_accessible().set_role(Atk.Role.STATUSBAR)
-        self.state.get_style_context().add_class("clipboard-count")
-        self.footer.pack_end(self.state, False, False, 0)
+        self.copy_hint = _shortcut("Enter", "Copy", self._restore_selected)
+        self.preview_hint = _shortcut("Space", "Preview", self._preview_selected)
+        self.back_hint = _shortcut("Esc", "Back", self._close_preview)
+        self.back_hint.set_no_show_all(True)
+        self.back_hint.get_child().show_all()
+        self.footer.add(self.copy_hint)
+        self.footer.add(self.preview_hint)
+        self.footer.add(self.back_hint)
+        self.capture_state = Gtk.Label(label="●  Live", xalign=1, tooltip_text="Capturing clipboard history")
+        self.capture_state.get_style_context().add_class("clipboard-live")
+        self.footer.pack_end(self.capture_state, False, False, 6)
         layout.pack_end(self.footer, False, False, 0)
+
     def _build_header(self) -> None:
         if self.embedded:
             self.actions = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
@@ -311,39 +335,11 @@ class HistoryContent:
         box.pack_start(button, False, False, 0)
         return button
 
-    def _build_preview(self) -> None:
-        preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        preview.get_style_context().add_class("clipboard-reading")
-        heading = Gtk.Box(spacing=8)
-        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        label = Gtk.Label(label="Clip preview", xalign=0)
-        label.get_style_context().add_class("clipboard-pane-title")
-        details.add(label)
-        self.preview_metadata = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
-        self.preview_metadata.get_style_context().add_class("clipboard-count")
-        details.add(self.preview_metadata)
-        heading.pack_start(details, True, True, 0)
-        copy = Gtk.Button(label="Copy clip", valign=Gtk.Align.CENTER)
-        copy.get_style_context().add_class("suggested-action")
-        copy.set_tooltip_text("Copy clip (Enter)")
-        copy.connect("clicked", lambda _: self._restore_selected())
-        heading.add(copy)
-        preview.add(heading)
-        self.preview_text = Gtk.TextView(
-            editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
-            left_margin=14, right_margin=14, top_margin=12, bottom_margin=12,
-            pixels_above_lines=2, pixels_below_lines=2,
-        )
-        self.preview_text.get_style_context().add_class("clipboard-preview")
-        self.preview_text.get_accessible().set_name("Full clipboard text")
-        scroll = Gtk.ScrolledWindow()
-        scroll.get_style_context().add_class("clipboard-preview-frame")
-        scroll.add(self.preview_text)
-        preview.pack_start(scroll, True, True, 0)
-        self.pages.add_named(preview, "preview")
-
     def _search_hint_changed(self, *_args) -> None:
         self.search_hint.set_visible(self.search.has_focus() and not self.search.get_text())
+        key = "Alt+P" if self.search.has_focus() and self.search.get_text() else "Space"
+        self.preview_hint.get_child().get_children()[0].set_text(key)
+        self.preview_hint.get_accessible().set_name(f"{key} to preview")
 
     def focus_search(self) -> None:
         if not self.embedded:
@@ -384,10 +380,9 @@ class HistoryContent:
             selected_path = None
             self._excerpt_query = query
             for entry in matches:
-                primary = GLib.markup_escape_text(entry.excerpt(query))
-                metadata = GLib.markup_escape_text(_clip_metadata(entry))
-                markup = f'<span weight="semibold">{primary}</span>\n<span font="9">{metadata}</span>'
-                item = self.rows.append((markup, GLib.markup_escape_text(entry.source), entry))
+                markup, icon = clip_row(entry, query)
+                detail = f"{entry.source}  ·  {entry.size:,} B"
+                item = self.rows.append((markup, GLib.markup_escape_text(detail), entry, icon))
                 if prior is not None and prior.text == entry.text:
                     selected_path = self.rows.get_path(item)
             if matches:
@@ -425,20 +420,28 @@ class HistoryContent:
         self.clear.set_sensitive(bool(total) or self.app.capture is not None)
         query = self.search.get_text()
         self.list_area.set_visible_child_name("entries" if matches else "empty")
-        self.empty.set_text("No matching clips" if query else "History is empty")
+        self.empty_title.set_text("No matching clips" if query else "Clipboard history")
+        self.empty.set_text("Try a shorter search." if query else "No clips yet.")
         self.empty_icon.set_from_icon_name(
-            "system-search-symbolic" if query else "edit-paste-symbolic", Gtk.IconSize.LARGE_TOOLBAR,
+            "markveil-search-symbolic" if query else "markveil-clip-stack-symbolic", Gtk.IconSize.DIALOG,
         )
+        self.empty_icon.set_pixel_size(40 if query else 90)
         self.start_capture.set_visible(not (query or enabled or suspended or self.app.locked or has_projects))
         if not query and not total:
             if self.app.active_project:
                 self.empty.set_text("Project clips go to the recording document.")
             elif self.app.observing:
+                self.empty_title.set_text("Ready to capture")
                 self.empty.set_text("Copy text in any app to see it here.")
             elif not enabled and not suspended:
-                self.empty.set_text("Collect copied text for this session.")
+                self.empty.set_text("Keep copied text in memory for this session.")
         self.state.set_text(f"{len(matches)} of {total}" if query else f"{total} {'clip' if total == 1 else 'clips'}")
-        self.footer.set_visible(bool(total))
+        self.section.set_visible(bool(total))
+        self.section_title.set_text("Search results" if query else "Recent")
+        self.footer.set_visible(bool(matches))
+        self.capture_state.set_visible(enabled and self.app.observing and not (
+            suspended or self.app.paused or self.app.locked or self.app.capture_error or self.app.active_project
+        ))
         self.copy_hint.set_visible(bool(matches))
         self.preview_hint.set_visible(bool(matches) and self._preview_entry is None)
         self._update_notice()
@@ -532,25 +535,23 @@ class HistoryContent:
             self.app.report("This entry is no longer in history.")
             return
         self._preview_entry = entry
-        self.preview_text.get_buffer().set_text(entry.text)
-        self.preview_metadata.set_text(_clip_metadata(entry))
+        self.preview.display(entry)
         self.preview_back.show()
         self.add_project.hide()
         self.menu_button.hide()
         self.preview_hint.hide()
-        self.state.hide()
+        self.back_hint.show()
         self.pages.set_visible_child_name("preview")
         self.preview_text.grab_focus()
 
     def _close_preview(self) -> None:
         self._preview_entry = None
-        self.preview_text.get_buffer().set_text("")
-        self.preview_metadata.set_text("")
+        self.preview.display(None)
         self.preview_back.hide()
         self.add_project.show()
         self.menu_button.show()
         self.preview_hint.set_visible(self._selected() is not None)
-        self.state.show()
+        self.back_hint.hide()
         self.pages.set_visible_child_name("history")
         self.results.grab_focus()
 
@@ -594,6 +595,10 @@ class HistoryContent:
         if mask == Gdk.ModifierType.CONTROL_MASK and Gdk.keyval_to_lower(event.keyval) == Gdk.KEY_f:
             self.focus_search()
             return True
+        if mask == Gdk.ModifierType.MOD1_MASK and Gdk.keyval_to_lower(event.keyval) == Gdk.KEY_p:
+            self.refresh()
+            self._preview_selected()
+            return True
         if event.keyval == Gdk.KEY_Escape:
             if self.menu.get_visible():
                 self.menu.popdown()
@@ -620,6 +625,10 @@ class HistoryContent:
         self._restore_selected()
 
     def _search_key(self, _widget, event) -> bool:
+        if (event.keyval == Gdk.KEY_space and not self.search.get_text()
+                and not event.state & Gtk.accelerator_get_default_mod_mask() and self._selected()):
+            self._preview_selected()
+            return True
         if event.keyval not in (Gdk.KEY_Up, Gdk.KEY_Down):
             return False
         self.refresh()
@@ -828,7 +837,7 @@ class Picker(HistoryContent, Gtk.ApplicationWindow):
     def __init__(self, app: HistoryApplication) -> None:
         super().__init__(application=app, title="Markveil Clipboard History", icon_name="markveil")
         self.app = app
-        self.set_default_size(460, 466)
+        self.set_default_size(508, 524)
         style = self.get_style_context()
         style.add_class("markveil-window")
         style.add_class("clipboard-picker")

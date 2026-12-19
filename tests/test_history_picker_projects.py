@@ -169,6 +169,46 @@ def test_history_search_shows_matching_text_even_when_results_do_not_change(proj
         assert picker._selected().text == original
 
 
+def test_typed_clip_details_preserve_the_original_text_and_escape_markup(project_picker, monkeypatch):
+    from mdviewer.clip_views import clip_kind, clip_row
+
+    app, picker, Gtk = project_picker
+    cases = [
+        ("https://example.org/notes?one&two", "Link"),
+        ("SELECT name FROM sample", "Code"),
+        ("## Notes", "Markdown"),
+        ("- Red\n- Green", "List"),
+        ("a\tb\n1\t2", "Table"),
+        ("Plain text", "Text"),
+        ("Résumé <b> & draft\n\nKeep  this\tspacing.\n", "Note"),
+    ]
+    restored = []
+    monkeypatch.setattr(app, "restore", restored.append, raising=False)
+    for text, kind in cases:
+        entry = app.history.add(text)
+        assert clip_kind(entry) == kind
+        markup, icon = clip_row(entry, "")
+        assert icon == f"markveil-clip-{kind.lower()}-symbolic"
+        if kind == "Note":
+            assert "Résumé &lt;b&gt; &amp; draft" in markup
+            assert "Note  ·  3 lines" in markup
+        picker.refresh()
+        picker.results.set_cursor(0)
+        picker.preview_action.clicked()
+        preview = picker.preview
+        assert preview.title.get_text() == kind
+        assert preview.text.get_monospace() == (kind in ("Markdown", "Code", "Table"))
+        buffer = preview.text.get_buffer()
+        assert buffer.props.text == text
+        assert buffer.get_start_iter().has_tag(preview._title_tag) == (kind == "Note")
+        assert f"{len(text)} characters" in preview.metadata.get_text()
+        assert f"{len(text.encode())} B" in preview.metadata.get_text()
+        accessible(preview, "Copy clip", Gtk.Button).clicked()
+        assert restored[-1] is entry
+        picker._close_preview()
+        assert not buffer.props.text and not preview.metadata.get_text()
+
+
 def test_add_project_requires_a_name_and_counts_pending_projects(project_picker):
     from mdviewer.history_picker import Picker
 

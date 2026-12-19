@@ -656,6 +656,57 @@ def test_folio_document_navigation(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     _run_app_scenario(app, verify)
 
 
+def test_home_keeps_open_tabs_focus_and_drafts(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    doc = tmp_path / "pilot.md"
+    doc.write_text("# Pilot\n\nOpening section.")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(doc)], mode="edit"))
+
+    def verify(a):
+        def key(keyval, state=0):
+            assert a._on_key_press(a.window, SimpleNamespace(keyval=keyval, state=state))
+            _pump_events()
+
+        first = a.get_active_tab()
+        a.action_new_tab()
+        draft = a.get_active_tab()
+        draft.source_buffer.insert_at_cursor("Unfinished")
+        _pump_events()
+        key(Gdk.KEY_Home, Gdk.ModifierType.MOD1_MASK)
+        assert a.welcome_view.get_mapped() and not a.notebook.get_mapped()
+        assert a.get_all_tabs() == [first, draft] and a._return_button.get_mapped()
+        assert a._menu_home.get_visible() and not a._tool_actions.get_mapped()
+        a.set_theme("nord")
+        assert a.welcome_view.horizon.theme_id == "nord"
+        key(Gdk.KEY_Escape)
+        assert a.get_active_tab() is draft and draft.get_mapped()
+        assert a.window.get_focus() is draft.source_view
+        assert draft.get_text() == "Unfinished" and draft.dirty
+        a._workspace_tabs._buttons["home"].clicked()
+        _pump_events()
+        assert a.welcome_view.get_mapped()
+        # Opening a recent file activates the existing tab.
+        assert a.open_file(str(doc)) is first
+        assert a.get_active_tab() is first and a.get_all_tabs() == [first, draft]
+        assert a.notebook.get_mapped()
+        key(Gdk.KEY_Home, Gdk.ModifierType.MOD1_MASK)
+        a.window.resize(345, 610)
+        _pump_events()
+        assert not a._rail.get_visible() and a._return_button.get_mapped()
+        a._return_button.clicked()
+        _pump_events()
+        assert a._workspace == "documents"
+        assert a.get_active_tab() is first and a.notebook.get_mapped()
+        assert draft.dirty
+
+    _run_app_scenario(app, verify)
+
+
 def test_launcher_resizes_and_reopens_recent_files(tmp_path, monkeypatch):
     from mdviewer.app import MarkdownViewerApp
 
@@ -2981,6 +3032,16 @@ sys.exit(history_app.run_picker(attach=True))
             assert send_entry("A synthetic clip", False, explicit=True)
             _wait_for(lambda: clips.detail.get_mapped(), "live preview missing")
             assert clips._selected().text == "A synthetic clip"
+            clips.history_panes.set_position(1)
+            _pump_events()
+            assert studio.config.clipboard_list_width == clips.history_panes.get_position() >= 230
+            clips.history_panes.set_position(5000)
+            _pump_events()
+            assert studio.config.clipboard_list_width == clips.history_panes.get_position()
+            assert clips.detail.get_allocated_width() >= 275
+            clips.history_panes.set_position(348)
+            _pump_events()
+            assert studio.config.clipboard_list_width == 348
             clips._restore_selected()
             clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
             _wait_for(lambda: clipboard.wait_for_text() == "A synthetic clip", "restore failed")
@@ -2992,6 +3053,8 @@ sys.exit(history_app.run_picker(attach=True))
                       "clipboard list did not fill the narrow workspace")
             studio.window.resize(1150, 650)
             _wait_for(lambda: clips.detail.get_mapped(), "clipboard detail did not expand")
+            _wait_for(lambda: clips.history_panes.get_position() == 348, "lost the dragged clip list width")
+            assert studio.config.clipboard_list_width == 348
             switch(1)
             assert len(clips.rows) == 0 and not clips.app.history.entries
             assert studio.get_active_tab() is draft and draft.get_text() == "Do not lose this edit"
@@ -3104,6 +3167,36 @@ def test_document_switch_reveals_the_selected_row_without_taking_focus(tmp_path,
         a.action_toggle_sidebar()
         _wait_for(in_view, "Last tab stayed offscreen after showing the sidebar")
         assert a.window.get_focus() is editor
+
+    _run_app_scenario(app, verify)
+
+
+def test_inspectors_keep_the_reading_column_still_at_large_text(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    app = MarkdownViewerApp()
+    app.config.sidebar_visible = True
+    app.config.sidebar_width = 180
+    app.config.window_width = 1100
+
+    def verify(studio):
+        settings = studio.window.get_settings()
+        dpi = settings.get_property("gtk-xft-dpi")
+        try:
+            settings.set_property("gtk-xft-dpi", 144 * 1024)
+            studio.action_new_tab()
+            _pump_events(.2)
+            sidebar = studio.sidebar
+            initial = sidebar.get_allocated_width()
+            assert initial >= 180
+            for inspector in ("context", "env", "comments", "outline"):
+                sidebar.set_active_tab(inspector)
+                _pump_events(.18)
+                assert sidebar.get_allocated_width() == initial
+                assert studio.config.sidebar_width == 180
+        finally:
+            settings.set_property("gtk-xft-dpi", dpi)
 
     _run_app_scenario(app, verify)
 

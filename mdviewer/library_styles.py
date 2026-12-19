@@ -76,12 +76,4 @@ def build_library_css(t: ThemeSpec) -> str:
 .library-window .library-field-row + .library-field-row {{
     border-top: 1px solid {t.border};
 }}
-.library-window paned > separator.wide {{
-    background: transparent;
-    min-width: 9px;
-    min-height: 9px;
-}}
-.library-window paned > separator.wide:hover {{
-    background: {t.surface_alt};
-}}
 """

@@ -15,6 +15,7 @@ gi.require_version("WebKit2", "4.1")
 
 from gi.repository import Gdk, GLib, Gtk, Pango, WebKit2  # noqa: E402
 
+from mdviewer.artwork import Horizon  # noqa: E402
 from mdviewer.agent_cli import (  # noqa: E402
     PROMPT_PRESETS,
     SUPPORTED_AGENT_IDS,
@@ -186,7 +187,7 @@ class _WelcomeColumn(Gtk.Box):
     """Center the launch controls at a readable width and shrink with the window."""
 
     def do_get_preferred_width(self) -> tuple[int, int]:
-        return 260, 848
+        return 246, 902
 
     def do_get_preferred_width_for_height(self, _height):
         return self.do_get_preferred_width()
@@ -199,6 +200,8 @@ class WelcomeView(Gtk.ScrolledWindow):
         self,
         *,
         recent_files: list[str] | None = None,
+        theme: str = "folio",
+        on_quick_note: Callable[[], None] | None = None,
         on_open_file: Callable[[], None] | None = None,
         on_find_notes: Callable[[], None] | None = None,
         on_open_inbox: Callable[[], None] | None = None,
@@ -220,17 +223,27 @@ class WelcomeView(Gtk.ScrolledWindow):
             valign=Gtk.Align.START, margin_start=28, margin_end=28, margin_top=64, margin_bottom=24,
         )
         outer.get_style_context().add_class("dashboard")
+        self.horizon = Horizon(theme)
+        self._cover = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=19)
+        self._cover.set_halign(Gtk.Align.START)
+        self._cover.set_valign(Gtk.Align.CENTER)
+        self.horizon.pack_start(self._cover, True, True, 0)
+        outer.add(self.horizon)
         self._title = Gtk.Label(label="Documents", xalign=0)
         self._title.get_style_context().add_class("welcome-title")
-        outer.add(self._title)
-
-        self._layout = Gtk.Box(spacing=48)
+        self._cover.add(self._title)
+        self._start = Gtk.Box(spacing=10)
+        self._start.get_style_context().add_class("start-actions")
+        self._cover.add(self._start)
+        self._layout = Gtk.Box(spacing=44)
         outer.pack_start(self._layout, True, True, 0)
-        self._commands = commands = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self._layout.pack_start(commands, False, False, 0)
+        self._commands = commands = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        tools = Gtk.Label(label="Shortcuts", xalign=0)
+        tools.get_style_context().add_class("library-heading")
+        commands.add(tools)
         self._shortcut_hints: list[Gtk.Label] = []
 
-        def launch_button(title, icon, callback, shortcut="", *, primary=False):
+        def launch_button(title, icon, callback, shortcut="", *, start=False, primary=False):
             group = Gtk.Box(spacing=2)
             button = Gtk.Button()
             button.get_style_context().add_class("launch-command")
@@ -238,12 +251,14 @@ class WelcomeView(Gtk.ScrolledWindow):
                 button.get_style_context().add_class("suggested-action")
             button.get_accessible().set_name(title)
             button.set_tooltip_text(f"{title} ({shortcut})" if shortcut else title)
-            content = Gtk.Box(spacing=11)
-            content.add(Gtk.Image.new_from_icon_name(f"markveil-{icon}-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
+            content = Gtk.Box(spacing=10)
+            glyph = Gtk.Image.new_from_icon_name(f"markveil-{icon}-symbolic", Gtk.IconSize.MENU)
+            glyph.set_pixel_size(17 if start else 18)
+            content.add(glyph)
             label = Gtk.Label(label=title, xalign=0)
             content.pack_start(label, True, True, 0)
             if shortcut:
-                hint = Gtk.Label(label=shortcut, valign=Gtk.Align.CENTER)
+                hint = Gtk.Label(label=shortcut.replace("+", " "), valign=Gtk.Align.CENTER)
                 hint.get_style_context().add_class("shortcut-hint")
                 hint.set_no_show_all(True)
                 self._shortcut_hints.append(hint)
@@ -252,13 +267,14 @@ class WelcomeView(Gtk.ScrolledWindow):
             if callback:
                 button.connect("clicked", lambda _b: callback())
             group.pack_start(button, True, True, 0)
-            commands.add(group)
+            (self._start if start else commands).add(group)
             return group
 
-        launch_button("Open file…", "folder", on_open_file, "Ctrl+O", primary=True)
-        launch_button("New document", "note", on_new_document, "Ctrl+N")
+        launch_button("Open file…", "folder", on_open_file, "Ctrl+O", start=True, primary=True)
+        launch_button("New document", "note", on_new_document, "Ctrl+N", start=True)
         launch_button("Resume work…", "history", on_resume_work)
-        commands.add(Gtk.Separator(margin_top=9, margin_bottom=9, margin_start=10, margin_end=10))
+        if on_quick_note:
+            launch_button("Quick Note", "note", on_quick_note)
         launch_button("Find Notes", "search", on_find_notes, "Ctrl+Shift+F")
         launch_button("Inbox", "inbox", on_open_inbox)
         clipboard_row = launch_button("Open clipboard", "clipboard", on_open_clipboard, "Ctrl+Shift+V")
@@ -283,6 +299,7 @@ class WelcomeView(Gtk.ScrolledWindow):
         browse.add(switcher)
         browse.pack_start(library, True, True, 0)
         self._layout.pack_start(browse, True, True, 0)
+        self._layout.pack_end(commands, False, False, 0)
 
         self._recent_list = Gtk.ListBox()
         self._recent_list.get_style_context().add_class("welcome-recent")
@@ -307,6 +324,7 @@ class WelcomeView(Gtk.ScrolledWindow):
 
         self.add(outer)
         self._short_titles = False
+        self._recent_paths = []
         self.set_recent_files(recent_files or [])
 
     def do_size_allocate(self, allocation) -> None:
@@ -319,21 +337,36 @@ class WelcomeView(Gtk.ScrolledWindow):
             self._library.child_set_property(self._recent_list, "title", "Recent" if tight else "Recent files")
             self._library.child_set_property(self.env_browser, "title", "Agent files" if tight else "Agent environments")
         self._layout.set_orientation(Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL)
-        self._layout.set_spacing(20 if compact else 48)
-        self._outer.set_margin_top(24 if compact else max(40, min(100, allocation.height // 9)))
-        self._outer.set_margin_start(17 if tight else 28)
-        self._outer.set_margin_end(17 if tight else 28)
-        self._outer.set_spacing(16 if compact else 28)
-        self._commands.set_size_request(-1 if compact else 278, -1)
-        # Keep the shortcuts available in tooltips when the labels need the space.
+        self._layout.set_spacing(20 if compact else 44)
+        self._outer.set_margin_top(18 if compact else max(26, min(88, (allocation.height - 468) // 4)))
+        self._outer.set_margin_start(16 if tight else 32)
+        self._outer.set_margin_end(16 if tight else 32)
+        self._outer.set_spacing(17 if compact else 28)
+        self._commands.set_size_request(-1 if compact else 264, -1)
+        self._start.set_orientation(
+            Gtk.Orientation.VERTICAL if width / scale < 366 else Gtk.Orientation.HORIZONTAL
+        )
+        self._cover.set_margin_top(16 if tight else 28)
+        self._cover.set_margin_bottom(18 if tight else 30)
+        self._cover.set_margin_start(16 if tight else 30)
+        self._cover.set_spacing(10 if tight else 20)
+        self.horizon.set_size_request(-1, 120 if tight else 176)
+        context = self._outer.get_style_context()
+        if tight:
+            context.add_class("compact")
+        else:
+            context.remove_class("compact")
         for hint in self._shortcut_hints:
-            hint.set_visible(width / scale >= 520)
+            hint.set_visible(width / scale >= 546)
+        for path in self._recent_paths:
+            path.set_visible(width / scale >= 278)
         Gtk.ScrolledWindow.do_size_allocate(self, allocation)
 
     def set_recent_files(self, paths: list[str]) -> None:
         for child in list(self._recent_list.get_children()):
             self._recent_list.remove(child)
 
+        self._recent_paths.clear()
         existing = [p for p in paths if isfile(p)]
         for file_path in existing[:8]:
             path = Path(file_path)
@@ -342,10 +375,10 @@ class WelcomeView(Gtk.ScrolledWindow):
             row.set_tooltip_text(file_path)
 
             labels = Gtk.Box(spacing=12)
-            labels.pack_start(
-                Gtk.Image.new_from_icon_name("markveil-file-symbolic", Gtk.IconSize.LARGE_TOOLBAR),
-                False, False, 0,
-            )
+            glyph = Gtk.Image.new_from_icon_name("markveil-file-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+            glyph.set_pixel_size(19)
+            glyph.get_style_context().add_class("recent-glyph")
+            labels.pack_start(glyph, False, False, 0)
             name = Gtk.Label(label=path.name, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
             name.set_max_width_chars(34)
             name.get_style_context().add_class("recent-name")
@@ -356,7 +389,8 @@ class WelcomeView(Gtk.ScrolledWindow):
                 parent_path = Path("~") / parent_path.relative_to(Path.home())
             parent = Gtk.Label(label=str(parent_path), xalign=1, ellipsize=Pango.EllipsizeMode.START)
             parent.get_style_context().add_class("muted-label")
-            parent.set_max_width_chars(22)
+            parent.set_max_width_chars(18)
+            self._recent_paths.append(parent)
             labels.pack_end(parent, False, True, 0)
 
             row.add(labels)
@@ -985,6 +1019,7 @@ class ShortcutsDialog(Gtk.Dialog):
         (
             "Views and navigation",
             [
+                ("Alt+Home", "Home · Esc returns to the document"),
                 ("Alt+1", "Documents"),
                 ("Alt+2", "Message Boards"),
                 ("Alt+3", "Live Clipboard"),

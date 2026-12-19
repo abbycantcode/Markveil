@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 
 import gi
@@ -11,7 +12,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Atk", "1.0")
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from mdviewer.controls import fit_dialog_width  # noqa: E402
+from mdviewer.controls import fit_dialog_width, register_icons  # noqa: E402
 from mdviewer.gtk_styles import CaptureAppearance, install_note_header  # noqa: E402
 from mdviewer.note_binding import NoteBinding  # noqa: E402
 from mdviewer.notes_store import NoteConflict, NoteStore  # noqa: E402
@@ -23,7 +24,15 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self.get_style_context().add_class("markveil-window")
         self.get_style_context().add_class("quick-note")
         self._appearance = CaptureAppearance(self)
-        install_note_header(self).get_style_context().add_class("capture-header")
+        register_icons()
+        header = install_note_header(self)
+        header.get_style_context().add_class("capture-header")
+        header.set_custom_title(Gtk.Box())
+        title = Gtk.Box(spacing=8, margin_start=6)
+        title.add(Gtk.Image.new_from_icon_name("markveil-edit-symbolic", Gtk.IconSize.MENU))
+        title.add(Gtk.Label(label="Quick Note"))
+        title.get_style_context().add_class("quick-note-title")
+        header.pack_start(title)
         self.set_default_size(500, 304)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.binding = NoteBinding(store, on_status=self._status_changed, preserve_cleared=True)
@@ -36,33 +45,36 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self._dismissing = False
         self._updating_project = False
 
-        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14)
+        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=12)
         self.add(layout)
 
-        destination = Gtk.Box(spacing=9)
-        destination_label = Gtk.Label(label="Save to", xalign=0)
-        destination_label.get_style_context().add_class("capture-field-name")
-        destination.add(destination_label)
+        destination = Gtk.Box(spacing=2, valign=Gtk.Align.CENTER)
+        destination.get_style_context().add_class("quick-destination")
+        destination.add(Gtk.Image.new_from_icon_name("markveil-inbox-symbolic", Gtk.IconSize.MENU))
         self.project = Gtk.ComboBoxText()
         self.project.get_accessible().set_name("Project")
         self.project.get_cells()[0].set_property("ellipsize", Pango.EllipsizeMode.END)
-        destination_label.set_mnemonic_widget(self.project)
-        destination.pack_start(self.project, True, True, 0)
-        layout.add(destination)
+        self.project.get_cells()[0].set_property("max-width-chars", 16)
+        self.project.set_tooltip_text("Choose where to save this note")
+        destination.add(self.project)
+        header.pack_end(destination)
 
-        self.editor = Gtk.TextView(left_margin=14, right_margin=14, top_margin=12, bottom_margin=12,
-                                   pixels_above_lines=3, pixels_inside_wrap=2)
+        self.editor = Gtk.TextView(left_margin=16, right_margin=16, top_margin=13, bottom_margin=16,
+                                   pixels_above_lines=3, pixels_inside_wrap=4)
+        self._title_tag = self.editor.get_buffer().create_tag(
+            "note-title", size_points=16.0, weight=Pango.Weight.SEMIBOLD,
+        )
         self.editor.get_style_context().add_class("capture-editor")
         self.editor.get_accessible().set_name("Note text")
         self.editor.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         scroll = Gtk.ScrolledWindow()
         scroll.add(self.editor)
-        composer = Gtk.Frame(shadow_type=Gtk.ShadowType.NONE)
+        composer = Gtk.Box()
         composer.get_style_context().add_class("capture-composer")
         writing_area = Gtk.Overlay()
         writing_area.add(scroll)
-        composer.add(writing_area)
-        self.placeholder = Gtk.Label(label="Write a note…", margin_start=14, margin_top=15,
+        composer.pack_start(writing_area, True, True, 0)
+        self.placeholder = Gtk.Label(label="Write a note…", margin_start=16, margin_top=16,
                                      halign=Gtk.Align.START, valign=Gtk.Align.START)
         self.placeholder.get_style_context().add_class("capture-placeholder")
         self.placeholder.get_accessible().set_role(Atk.Role.REDUNDANT_OBJECT)
@@ -74,7 +86,10 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         footer = Gtk.Box(spacing=10)
         footer.get_style_context().add_class("capture-footer")
         layout.pack_start(footer, False, False, 0)
-        self.status = Gtk.Label(label="Ctrl+Enter to save", xalign=0, wrap=True,
+        self.status_icon = Gtk.Image.new_from_icon_name("markveil-save-symbolic", Gtk.IconSize.MENU)
+        self.status_icon.get_style_context().add_class("capture-state")
+        footer.add(self.status_icon)
+        self.status = Gtk.Label(label="Autosave on", xalign=0, wrap=True,
                                 wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=38)
         self.status.get_style_context().add_class("capture-status")
         self.status.get_accessible().set_role(Atk.Role.STATUSBAR)
@@ -87,6 +102,9 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self.view_earlier.set_no_show_all(True)
         self.view_earlier.connect("clicked", self._view_earlier)
         footer.pack_start(self.view_earlier, False, False, 0)
+        self.save_hint = Gtk.Label(label="Ctrl + Enter", valign=Gtk.Align.CENTER)
+        self.save_hint.get_style_context().add_class("capture-key")
+        footer.add(self.save_hint)
         done = Gtk.Button.new_with_label("Done")
         done.get_style_context().add_class("suggested-action")
         done.set_tooltip_text("Save and close (Ctrl+Enter or Escape)")
@@ -96,10 +114,23 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self.connect("delete-event", self._delete_event)
         self.connect("key-press-event", self._key_press)
         self.connect("destroy", self._destroy)
+        self.status.connect("notify::label", self._update_status_icon)
+        self.view_earlier.connect("notify::visible", self._update_status_icon)
         self._populate_projects()
         self.project.connect("changed", self._change_project)
 
-    def _editor_focus(self, editor: Gtk.TextView, _property, composer: Gtk.Frame) -> None:
+    def _update_status_icon(self, *_args) -> None:
+        status = self.status.get_text()
+        if status == "Saved":
+            icon = "object-select-symbolic"
+        elif status in ("Unsaved", "Autosave on"):
+            icon = "markveil-save-symbolic"
+        else:
+            icon = "dialog-warning-symbolic"
+        self.status_icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
+        self.save_hint.set_visible(icon != "dialog-warning-symbolic" and not self.view_earlier.get_visible())
+
+    def _editor_focus(self, editor: Gtk.TextView, _property, composer: Gtk.Box) -> None:
         style = composer.get_style_context()
         if editor.has_focus():
             style.add_class("capture-composer-focused")
@@ -158,10 +189,17 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
 
     def _changed(self, buffer: Gtk.TextBuffer) -> None:
         self.placeholder.set_visible(buffer.get_char_count() == 0)
-        self.binding.edit(buffer.get_text(*buffer.get_bounds(), True))
+        body = buffer.get_text(*buffer.get_bounds(), True)
+        # Notes uses the first nonblank line as the title. Keep a pasted paragraph at body size.
+        buffer.remove_tag(self._title_tag, *buffer.get_bounds())
+        title = re.search(r"(?m)^[^\S\n]*\S[^\n]*", body)
+        if title and len(title[0]) <= 100:
+            buffer.apply_tag(self._title_tag, buffer.get_iter_at_offset(title.start()),
+                             buffer.get_iter_at_offset(title.end()))
+        self.binding.edit(body)
 
     def _status_changed(self, binding: NoteBinding, text: str) -> None:
-        self.status.set_text(text or "Ctrl+Enter to save")
+        self.status.set_text(text or "Autosave on")
         self.retry.set_visible(binding.error is not None)
         if text == "Saved" and binding.note:
             self._suggest(binding)

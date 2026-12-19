@@ -22,7 +22,7 @@ from mdviewer.session import SessionSnapshot, SessionStore, TabSnapshot
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer import APP_ID, clipboard as _clipboard_mod  # noqa: E402
 from mdviewer.appearance import ThemeMenu  # noqa: E402
@@ -65,6 +65,7 @@ _VIEW_MODE_CYCLE = ("preview", "split", "edit")
 _CONFIG_SAVE_DEBOUNCE_MS = 300
 _RAIL_WIDTH = 820
 _WORKSPACES = (
+    ("home", "Home", "markveil-home-symbolic"),
     ("documents", "Documents", "markveil-documents-symbolic"),
     ("boards", "Message Boards", "markveil-boards-symbolic"),
     ("clipboard", "Live Clipboard", "markveil-clipboard-symbolic"),
@@ -173,12 +174,13 @@ class _ViewModeSelector(Gtk.Box):
             ("split", "Split", "markveil-split-symbolic"),
             ("edit", "Edit", "markveil-edit-symbolic"),
         )
-        for index, (mode, name, icon) in enumerate(choices, 1):
+        for index, (mode, name, icon) in enumerate(choices):
             button = Gtk.RadioButton.new_from_widget(group)
             group = button
             button.set_mode(False)
             button.set_focus_on_click(False)
-            button.set_tooltip_text(f"{name} (Alt+{index})" if workspace else f"{name} view (Ctrl+E to cycle)")
+            shortcut = "Home" if mode == "home" else str(index)
+            button.set_tooltip_text(f"{name} (Alt+{shortcut})" if workspace else f"{name} view (Ctrl+E to cycle)")
             button.get_accessible().set_name(name if workspace else f"{name} view")
             content = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
             size = Gtk.IconSize.LARGE_TOOLBAR if workspace else Gtk.IconSize.MENU
@@ -199,6 +201,9 @@ class _ViewModeSelector(Gtk.Box):
 
     def set_active_id(self, mode: str) -> None:
         self._buttons[mode].set_active(True)
+
+    def set_home_visible(self, visible: bool) -> None:
+        self._buttons["home"].set_visible(visible)
 
     def set_compact(self, compact: bool) -> None:
         for label in self._labels:
@@ -335,6 +340,7 @@ class MarkdownViewerApp(Gtk.Application):
     def _build_window(self) -> None:
         win = Gtk.ApplicationWindow(application=self)
         win.get_style_context().add_class("markveil-window")
+        win.get_style_context().add_class("studio")
         win.set_default_size(self.config.window_width, self.config.window_height)
         win.set_position(Gtk.WindowPosition.CENTER)
         icons = register_icons()
@@ -405,7 +411,9 @@ class MarkdownViewerApp(Gtk.Application):
         self.sidebar.hide()
 
         self._content_stack = Gtk.Stack()
+        self._content_stack.get_style_context().add_class("sheets")
         self._content_stack.set_hhomogeneous(False)
+        self._content_stack.set_vhomogeneous(False)
         self._content_stack.set_transition_type(Gtk.StackTransitionType.NONE)
 
         self.notebook = Gtk.Notebook()
@@ -419,12 +427,16 @@ class MarkdownViewerApp(Gtk.Application):
         self._content_stack.add_named(self.notebook, "tabs")
 
         self._main_paned.pack1(self.sidebar, False, False)
-        self._main_paned.pack2(self._content_stack, True, False)
+        self._sheet = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._sheet.get_style_context().add_class("document-sheet")
+        self._sheet.pack_start(self._content_stack, True, True, 0)
+        self._main_paned.pack2(self._sheet, True, False)
         self._workspaces = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
         self._workspaces.add_named(self._main_paned, "documents")
         body = Gtk.Box()
         body.pack_start(self._build_workspace_rail(), False, False, 0)
         body.pack_start(self._workspaces, True, True, 0)
+        body.get_style_context().add_class("workspace-body")
         root.pack_start(body, True, True, 0)
 
         # Bottom StatusBar
@@ -437,6 +449,8 @@ class MarkdownViewerApp(Gtk.Application):
         if self.welcome_view is None:
             self.welcome_view = WelcomeView(
                 recent_files=self.config.recent_files,
+                theme=self.resolved_theme,
+                on_quick_note=self.action_quick_note,
                 on_open_file=self.action_open_file,
                 on_new_document=self.action_new_tab,
                 on_open_clipboard=self.action_open_clipboard,
@@ -456,6 +470,7 @@ class MarkdownViewerApp(Gtk.Application):
         rail = self._rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         rail.get_style_context().add_class("workspace-rail")
         self._workspace_tabs = _ViewModeSelector(self._show_workspace, workspace=True)
+        self._workspace_tabs.set_active_id("documents")
         self._workspace_tabs.set_compact(True)
         rail.add(self._workspace_tabs)
         rule = Gtk.Separator()
@@ -482,8 +497,10 @@ class MarkdownViewerApp(Gtk.Application):
         hb.set_has_subtitle(False)
         self._workspace_jump = ActionMenu("Switch workspace")
         self._workspace_jump.get_style_context().add_class("workspace-jump")
-        path = Path(__file__).resolve().parents[1] / "assets" / "icons" / "markveil.svg"
-        logo = Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 25, 25, True))
+        logo = Gtk.Image.new_from_icon_name("markveil-emblem-symbolic", Gtk.IconSize.MENU)
+        logo.set_pixel_size(19)
+        logo.set_valign(Gtk.Align.CENTER)
+        logo.get_style_context().add_class("emblem")
         self._workspace_jump.remove(self._workspace_jump.get_child())
         brand = Gtk.Box(spacing=2)
         brand.add(logo)
@@ -491,8 +508,13 @@ class MarkdownViewerApp(Gtk.Application):
         self._workspace_chevron.set_pixel_size(12)
         brand.add(self._workspace_chevron)
         self._workspace_jump.add(brand)
-        for index, (key, name, _icon) in enumerate(_WORKSPACES, 1):
-            self._workspace_jump.action(f"{name}    Alt+{index}", lambda key=key: self._show_workspace(key))
+        for index, (key, name, _icon) in enumerate(_WORKSPACES):
+            shortcut = "Home" if key == "home" else str(index)
+            entry = self._workspace_jump.action(
+                f"{name}    Alt+{shortcut}", lambda key=key: self._show_workspace(key)
+            )
+            if key == "home":
+                self._menu_home = entry
         self._workspace_jump.items.add(Gtk.Separator(visible=True))
         self._workspace_jump.action("Quick Note", self.action_quick_note)
         self._workspace_jump.action("Find Notes", self.action_find_notes)
@@ -500,8 +522,21 @@ class MarkdownViewerApp(Gtk.Application):
         self._workspace_title = Gtk.Label(xalign=0, margin_start=4, ellipsize=Pango.EllipsizeMode.END)
         self._workspace_title.get_style_context().add_class("brand-label")
         hb.pack_start(self._workspace_title)
+        self._return_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self._return_button.set_focus_on_click(False)
+        back = Gtk.Box(spacing=6)
+        back.add(Gtk.Image.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.MENU))
+        self._return_name = Gtk.Label(ellipsize=Pango.EllipsizeMode.MIDDLE, max_width_chars=30)
+        back.add(self._return_name)
+        self._return_button.add(back)
+        self._return_button.get_accessible().set_name("Return to open document")
+        self._return_button.connect("clicked", lambda *_: self._show_workspace("documents"))
+        hb.pack_start(self._return_button)
 
-        self._location = Gtk.Label(label="Workspace", margin_start=8, margin_end=6)
+        self._directory = Gtk.Label(xalign=0, max_width_chars=17, margin_start=8)
+        self._directory.get_style_context().add_class("location-folder")
+        self._directory.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        self._location = Gtk.Label(label="Workspace", margin_start=5, margin_end=6)
         self._location.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self._location.set_max_width_chars(24)
         self._location.get_style_context().add_class("location")
@@ -526,7 +561,10 @@ class MarkdownViewerApp(Gtk.Application):
         self._save_btn.set_tooltip_text("Save (Ctrl+S)")
         self._save_btn.connect("clicked", lambda _b: self.action_save())
         hb.pack_start(self._save_btn)
-        hb.pack_start(self._location)
+        address = Gtk.Box()
+        address.add(self._directory)
+        address.add(self._location)
+        hb.pack_start(address)
 
         self._mode_selector = _ViewModeSelector(self._on_mode_changed)
         self._compact_header = self.config.window_width < 860
@@ -791,7 +829,7 @@ class MarkdownViewerApp(Gtk.Application):
 
         self._reading_stats = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         bar.pack_start(self._reading_stats, False, False, 0)
-        self._cursor_lbl = Gtk.Label(label="")
+        self._cursor_lbl = Gtk.Label(label="", ellipsize=Pango.EllipsizeMode.END)
         bar.pack_start(self._cursor_lbl, False, False, 0)
 
         self._toast_lbl = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
@@ -1252,8 +1290,9 @@ class MarkdownViewerApp(Gtk.Application):
         self._return_to_document()
 
     def _document_label(self, tab: DocumentTab) -> Gtk.Box:
-        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         icon = Gtk.Image.new_from_icon_name("markveil-file-symbolic", Gtk.IconSize.MENU)
+        icon.get_style_context().add_class("open-document-icon")
         box.pack_start(icon, False, False, 0)
         title = Gtk.Label(xalign=0)
         title.set_ellipsize(Pango.EllipsizeMode.END)
@@ -1304,6 +1343,7 @@ class MarkdownViewerApp(Gtk.Application):
 
     def _update_notebook_tab_bar(self) -> None:
         if self.notebook is not None:
+            self.sidebar.set_document_count(self.notebook.get_n_pages())
             use_strip = self.quick_mode or not self.sidebar.get_visible()
             pages = self.notebook.get_n_pages()
             # At compact sizes even one file needs a visible name and dirty dot.
@@ -1671,6 +1711,9 @@ class MarkdownViewerApp(Gtk.Application):
         try:
             self._css_provider.load_from_data(css.encode("utf-8"))
             self._theme_btn.set_active_id(self.config.theme)
+            if self.welcome_view is not None:
+                self.welcome_view.horizon.theme_id = self.resolved_theme
+                self.welcome_view.horizon.queue_draw()
             for window in Gtk.Window.list_toplevels():
                 if isinstance(window, AskAgentDialog) and window.get_transient_for() is self.window:
                     window.apply_theme(self.resolved_theme)
@@ -1718,9 +1761,11 @@ class MarkdownViewerApp(Gtk.Application):
     # Chrome & State Synchronization
     # ------------------------------------------------------------------
     def _show_workspace(self, name: str) -> None:
+        if name == "home" and not self.get_active_tab():
+            name = "documents"
         if name == self._workspace:
             return
-        if name != "documents" and name not in self._tools:
+        if name not in ("home", "documents") and name not in self._tools:
             if name == "boards":
                 from mdviewer.board_host import open_store
                 from mdviewer.board_window import BoardPage
@@ -1736,9 +1781,15 @@ class MarkdownViewerApp(Gtk.Application):
         if self._workspace != "clipboard":
             self._workspace_focus[self._workspace] = self.window.get_focus()
         self._workspace = name
-        self._workspaces.set_visible_child_name(name)
+        # Home uses the same library as a no-file launch. Leave the notebook
+        # and every tab's focus, cursors, history and selection intact.
+        if name == "home":
+            self._show_welcome()
+        elif name == "documents" and self.get_active_tab():
+            self._content_stack.set_visible_child_name("tabs")
+        self._workspaces.set_visible_child_name("documents" if name == "home" else name)
         self._workspace_tabs.set_active_id(name)
-        if name != "documents":
+        if name in self._tools:
             self._tool_actions.set_visible_child_name(name)
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
@@ -1767,9 +1818,20 @@ class MarkdownViewerApp(Gtk.Application):
         name = next(label for key, label, _icon in _WORKSPACES if self._workspace == key)
         self._workspace_jump.set_tooltip_text(f"{name} · Switch workspace")
         self._workspace_title.set_text("Markveil" if documents else name)
-        self._workspace_title.set_visible(not active and (documents or width >= 620))
+        home = self._workspace == "home"
+        has_document = self.get_active_tab() is not None
+        self._workspace_tabs.set_home_visible(has_document)
+        self._menu_home.set_visible(has_document)
+        self._workspace_title.set_visible(not active and not home and (documents or width >= 620))
+        self._return_button.set_visible(home and has_document)
+        if home and has_document:
+            filename = self._tab_title(self.get_active_tab())
+            self._return_button.set_tooltip_text(f"Return to {filename} (Esc)")
+            self._return_name.set_text(filename if width > 600 else "Back")
         self._open_btn.set_visible(active and width >= 520)
         header.props.spacing = 1 if width < 370 else 2 if width < 520 else 4
+        self._directory.set_visible(active and width >= 1100 * text_scale(header)
+                                    and bool(tab.current_file) and not self.quick_mode)
         self._location.set_visible(active and width >= 720)
         can_save = active and not tab.readonly and not self.quick_mode
         can_watch = active and not self.quick_mode and bool(tab.current_file)
@@ -1802,7 +1864,18 @@ class MarkdownViewerApp(Gtk.Application):
         try:
             self._sidebar_btn.set_active(visible)
             self.sidebar.set_visible(visible)
-            self._content_stack.set_visible(not (compact and visible))
+            self._sheet.set_visible(not (compact and visible))
+            # Preserve the full reading width on small windows. On desktop,
+            # round the outer sheet independently of WebKit's own surface.
+            framed = width >= 760
+            self._sheet.set_margin_start(0 if not framed or visible else 8)
+            self._sheet.set_margin_end(9 if framed else 0)
+            self._sheet.set_margin_bottom(0 if not framed or (
+                active and self.config.status_bar_visible and not self.quick_mode
+            ) else 9)
+            self._content_stack.set_margin_top(8 if framed else 0)
+            self._content_stack.set_margin_bottom(8 if framed else 0)
+
         finally:
             self._adjusting_sidebar = False
         self._update_notebook_tab_bar()
@@ -1814,7 +1887,7 @@ class MarkdownViewerApp(Gtk.Application):
 
     def _sync_chrome_visibility(self) -> None:
         document = self._workspace == "documents"
-        self._tool_actions.set_visible(not document)
+        self._tool_actions.set_visible(self._workspace in self._tools)
         tab = self.get_active_tab() if document else None
         has_tab = tab is not None
         editing_controls = has_tab and not self.quick_mode and not tab.readonly
@@ -1866,7 +1939,7 @@ class MarkdownViewerApp(Gtk.Application):
 
     def _sync_ui_for_active_tab(self) -> None:
         if self._workspace != "documents":
-            name = "Message Boards" if self._workspace == "boards" else "Live Clipboard"
+            name = next(label for key, label, _ in _WORKSPACES if key == self._workspace)
             self.window.set_title(f"{name} — Markveil")
             return
         tab = self.get_active_tab()
@@ -1874,6 +1947,7 @@ class MarkdownViewerApp(Gtk.Application):
         try:
             if tab is None:
                 self.window.set_title("Markveil")
+                self._directory.set_text("")
                 self._location.set_text("Workspace")
                 self._reading_stats.set_text("")
                 self._location.set_tooltip_text(None)
@@ -1892,8 +1966,13 @@ class MarkdownViewerApp(Gtk.Application):
             title = self._tab_title(tab) + (" (read-only)" if tab.readonly else "")
             window_title = f"{title} (unsaved)" if tab.dirty else title
             self.window.set_title(f"{window_title} — Markveil")
-            self._location.set_text(title)
             location = tab.current_file
+            parent = Path(location).parent if location else None
+            self._directory.set_text(f"{parent.name}   /" if (
+                parent and parent.name and title == tab.display_name
+            ) else "")
+            self._directory.set_tooltip_text(str(parent) if parent else None)
+            self._location.set_text(title)
             if tab.note_binding:
                 location = f"Inbox · Imported from Sublime: {tab.import_source}" if tab.import_source else "Inbox"
             self._location.set_tooltip_text(location)
@@ -2908,6 +2987,19 @@ class MarkdownViewerApp(Gtk.Application):
         keyval = event.keyval
         key_lower = Gdk.keyval_to_lower(keyval)
 
+        if state == Gdk.ModifierType.MOD1_MASK and keyval == Gdk.KEY_Home:
+            self._show_workspace("home")
+            return True
+        if self._workspace == "home":
+            if keyval == Gdk.KEY_Escape and not state:
+                self._show_workspace("documents")
+                return True
+            if ctrl and not alt and shift and key_lower in (Gdk.KEY_f, Gdk.KEY_v):
+                (self.action_find_notes if key_lower == Gdk.KEY_f else self.action_open_clipboard)()
+                return True
+            if keyval == Gdk.KEY_F1 and not state:
+                self.action_shortcuts()
+                return True
         if self._temporary_sidebar and keyval == Gdk.KEY_Escape and not state:
             self._return_to_document()
             return True

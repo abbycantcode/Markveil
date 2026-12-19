@@ -61,8 +61,19 @@ function stamp(seconds) {
 }
 
 function avatar(parent, person) {
-  add(parent, "span", [...person.name][0].toLocaleUpperCase(), "avatar " + person.kind)
-    .setAttribute("aria-hidden", "true");
+  // Use the same CRC32 palette and paper folds as native board identities.
+  const identityText = [person.source, person.name, person.instance].join("/");
+  let sum = -1;
+  for (const byte of new TextEncoder().encode(identityText)) {
+    sum ^= byte;
+    for (let bit = 0; bit < 8; bit++) sum = (sum >>> 1) ^ (sum & 1 ? 0xedb88320 : 0);
+  }
+  const key = ~sum;
+  const fold = person.kind === "human" ? "human" : "fold-" + ((key >>> 16) % 6);
+  const image = add(parent, "span", "", "avatar " + fold + " ink-" + ((key >>> 8) % 6));
+  image.title = [person.name, person.instance, person.kind, person.source].join(" · ");
+  image.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 4; i++) add(image, "i");
 }
 
 function setReply(row, restoreFocus = true) {
@@ -97,7 +108,7 @@ function appendMessage(row) {
   const by = add(content, "div", "", "by");
   add(by, "strong", row.name);
   const sender = row.instance + " · " + row.source;
-  add(by, "span", sender).title = sender;
+  add(by, "span", row.instance, "instance").title = sender;
   if (row.state) add(by, "span", statusName(row.state), "state " + row.state);
   const date = new Date(row.sent * 1000);
   const time = add(by, "time", stamp(row.sent));
@@ -166,6 +177,7 @@ function fit() {
   const showActivity = narrow.matches ? narrowActivity : desktopActivity;
   el("board").classList.toggle("activity-hidden", !showActivity);
   el("activity").hidden = !showActivity;
+  el("divider").hidden = !showActivity || narrow.matches;
   const wasHidden = el("conversation").hidden;
   el("conversation").hidden = narrow.matches && showActivity;
   el("activity-toggle").setAttribute("aria-expanded", String(showActivity));
@@ -242,15 +254,19 @@ function updateRoster(members) {
   const counts = el("counts");
   counts.replaceChildren();
   counts.hidden = !members.length;
-  for (const [status, symbol] of [["working", "◆"], ["blocked", "■"], ["done", "✓"]]) {
+  for (const status of ["working", "blocked", "done"]) {
     const stat = add(counts, "div", "", "state " + status);
     const total = add(stat, "div", "", "stat-total");
-    add(total, "span", symbol).setAttribute("aria-hidden", "true");
+
     add(total, "strong", members.filter(member => member.state === status).length);
     add(stat, "small", statusName(status));
   }
 
   const roster = el("roster");
+  const expanded = new Set([...roster.querySelectorAll("details[open]")].map(node => node.dataset.identity));
+  const focused = document.activeElement?.closest(".member")?.dataset.identity;
+  const names = new Map();
+  for (const member of members) names.set(member.name, (names.get(member.name) || 0) + 1);
   roster.replaceChildren();
   const groups = new Map();
   for (const member of members) {
@@ -260,18 +276,25 @@ function updateRoster(members) {
   for (const [name, entries] of groups) {
     add(roster, "h3", name || "Participants");
     for (const member of entries) {
-      const item = add(roster, "div", "", "member");
-      avatar(item, member);
-      const content = add(item, "div");
+      const item = add(roster, "details", "", "member");
+      const id = identity(member);
+      item.dataset.identity = id;
+      item.open = expanded.has(id);
+      const summary = add(item, "summary");
+      avatar(summary, member);
+      const content = add(summary, "div");
       const title = add(content, "div", "", "member-heading");
       add(title, "strong", member.name);
       if (member.state) add(title, "span", statusName(member.state), "state " + member.state);
-      add(content, "p", [member.instance, member.kind, member.source].join(" · "), "member-meta");
+      if (names.get(member.name) > 1) add(content, "p", member.instance + " · " + member.source, "member-meta");
       const task = member.task || member.text;
       add(content, "p", task, "member-text").title = task;
-      if (member.reply_to) add(content, "p", "↳ " + member.reply_name + " · " + member.reply_instance, "member-meta");
+      const meta = add(item, "div", "", "member-details");
+      add(meta, "p", [member.instance, member.kind, member.source].join(" · "), "member-meta");
+      if (member.reply_to) add(meta, "p", "↳ " + member.reply_name + " · " + member.reply_instance, "member-meta");
       const count = member.total === 1 ? "1 post" : member.total + " posts";
-      add(content, "p", stamp(member.updated || member.sent) + " · " + count, "member-meta");
+      add(meta, "p", stamp(member.updated || member.sent) + " · " + count, "member-meta");
+      if (focused === id) summary.focus({preventScroll: true});
     }
   }
 }
@@ -287,7 +310,8 @@ function setTrace() {
   for (const {source, name, instance} of participants.values()) {
     const text = name + " · " + instance;
     const duplicate = [...participants.values()].filter(row => row.name === name && row.instance === instance).length > 1;
-    add(el("lanes"), "span", duplicate ? text + " · " + source : text).title = text + " · " + source;
+    const unique = [...participants.values()].filter(row => row.name === name).length === 1;
+    add(el("lanes"), "span", unique ? name : duplicate ? text + " · " + source : text).title = text + " · " + source;
   }
   const pinned = selectionPinned && posts.find(row => row.id === selected);
   selectPost(pinned || posts.at(-1), Boolean(pinned));
@@ -297,6 +321,8 @@ function selectPost(row, pin) {
   selectionPinned = pin;
   selected = row.id;
   el("detail-name").textContent = row.name;
+  const current = lanes.indexOf(identity(row));
+  [...el("lanes").children].forEach((node, i) => node.classList.toggle("current", i === current));
   el("detail-meta").textContent = [statusName(row.state), stamp(row.sent), row.instance, row.source].join(" · ");
   el("detail-reply").hidden = !row.reply_to;
   el("detail-reply").textContent = row.reply_to ? "↳ Reply to " + row.reply_name + " · " + row.reply_instance : "";
@@ -328,7 +354,8 @@ function drawTrace() {
   const color = name => css.getPropertyValue("--" + name).trim();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  ctx.strokeStyle = color("rule");
+  ctx.strokeStyle = color("strong-rule");
+  ctx.setLineDash([1, 3]);
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let lane = 0; lane < lanes.length; lane++) {
@@ -337,6 +364,7 @@ function drawTrace() {
     ctx.lineTo(width, y);
   }
   ctx.stroke();
+  ctx.setLineDash([]);
 
   const points = positions();
   for (const row of posts) {
@@ -367,30 +395,39 @@ function drawTrace() {
       ctx.fill();
       ctx.stroke();
     }
-    ctx.fillStyle = color(["working", "blocked", "done"].includes(row.state) ? row.state : "muted");
+    const ink = color(["working", "blocked", "done"].includes(row.state) ? row.state : "muted");
+    const radius = Math.max(3.4, Math.min(5.5, (width - 18) / Math.max(1, posts.length - 1) * .35));
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(radius, radius);
     ctx.beginPath();
-    if (row.state === "working") {
-      ctx.moveTo(x, y - 4.5);
-      ctx.lineTo(x + 4.5, y);
-      ctx.lineTo(x, y + 4.5);
-      ctx.lineTo(x - 4.5, y);
-      ctx.closePath();
-    } else if (row.state === "blocked") {
-      ctx.rect(x - 3.5, y - 3.5, 7, 7);
-    } else if (row.state === "done") {
-      ctx.moveTo(x - 3.4, y);
-      ctx.lineTo(x - 1, y + 2.4);
-      ctx.lineTo(x + 4, y - 3);
-    } else {
-      ctx.arc(x, y, 3.5, 0, 2 * Math.PI);
-    }
-    if (row.state === "idle" || row.state === "done") {
-      ctx.strokeStyle = ctx.fillStyle;
-      ctx.lineWidth = 1.7;
+    ctx.arc(0, 0, 1.17, 0, Math.PI * 2);
+    ctx.fillStyle = color("surface");
+    ctx.fill();
+    ctx.strokeStyle = ctx.fillStyle = ink;
+    ctx.lineWidth = .29;
+    ctx.beginPath();
+    if (row.state === "done") {
+      ctx.moveTo(-.92, -.06);
+      ctx.lineTo(-.25, .61);
+      ctx.lineTo(.95, -.68);
       ctx.stroke();
+    } else if (["working", "blocked", "idle"].includes(row.state)) {
+      ctx.arc(0, 0, .84, 0, Math.PI * 2);
+      ctx.stroke();
+      if (row.state === "working") {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, .55, -.5 * Math.PI, .7 * Math.PI);
+        ctx.fill();
+      } else if (row.state === "blocked") {
+        ctx.fillRect(-.48, -.14, .96, .28);
+      }
     } else {
+      ctx.arc(0, 0, .72, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
   }
 }
 
@@ -414,6 +451,79 @@ function updateDraft() {
   el("send").disabled = posting || !editor.value.trim();
 }
 
+function installActivityDivider() {
+  const board = el("board"), divider = el("divider");
+  const widthKey = "markveil.board.activityWidth";
+  const minimum = 252;
+  let preferred, drag, width, maximum;
+  try {
+    const saved = Number(localStorage.getItem(widthKey));
+    if (saved >= minimum && saved <= 520) preferred = saved;
+  } catch { /* Storage is optional. */ }
+
+  function layout() {
+    if (!board.clientWidth || narrow.matches) return;
+    maximum = Math.max(minimum, Math.min(520, board.clientWidth - 444));
+    const initial = Math.max(280, Math.min(354, board.clientWidth * .285));
+    width = Math.round(Math.min(maximum, Math.max(minimum, preferred ?? initial)));
+    board.style.setProperty("--activity-width", width + "px");
+    divider.setAttribute("aria-valuemax", maximum);
+    divider.setAttribute("aria-valuenow", width);
+    divider.setAttribute("aria-valuetext", width + " pixels");
+  }
+
+  function remember() {
+    try {
+      if (preferred === undefined) localStorage.removeItem(widthKey);
+      else localStorage.setItem(widthKey, preferred);
+    } catch { /* Retain this window's width without storage. */ }
+  }
+
+  divider.addEventListener("pointerdown", event => {
+    if (event.button || drag) return;
+    layout();
+    drag = {x: event.clientX, width, saved: preferred, pointer: event.pointerId};
+    divider.setPointerCapture(event.pointerId);
+    divider.focus();
+    divider.classList.add("dragging");
+    event.preventDefault();
+  });
+  divider.addEventListener("pointermove", event => {
+    if (event.pointerId !== drag?.pointer) return;
+    preferred = Math.round(Math.max(minimum, Math.min(maximum, drag.width + drag.x - event.clientX)));
+    layout();
+  });
+  function finish(cancelled) {
+    if (!drag) return;
+    const start = drag;
+    drag = undefined;
+    divider.classList.remove("dragging");
+    if (divider.hasPointerCapture(start.pointer)) divider.releasePointerCapture(start.pointer);
+    if (cancelled) {
+      preferred = start.saved;
+      layout();
+    } else remember();
+  }
+  divider.addEventListener("pointerup", () => finish(false));
+  divider.addEventListener("lostpointercapture", () => finish(true));
+  divider.addEventListener("dblclick", () => { preferred = undefined; layout(); remember(); });
+  divider.addEventListener("keydown", event => {
+    if (event.key === "Escape" && drag) {
+      finish(true);
+      event.preventDefault();
+      return;
+    }
+    const step = event.shiftKey ? 1 : 12;
+    const targets = {ArrowLeft: width + step, ArrowRight: width - step, Home: minimum, End: maximum};
+    if (drag || !Object.hasOwn(targets, event.key)) return;
+    event.preventDefault();
+    preferred = Math.min(maximum, Math.max(minimum, targets[event.key]));
+    layout();
+    remember();
+  });
+  new ResizeObserver(layout).observe(board);
+}
+
 function initializeTheme() {
   const theme = el("theme");
   theme.value = root.dataset.theme;
@@ -435,6 +545,7 @@ document.addEventListener("DOMContentLoaded", () => {
   editor = el("text");
   graph = el("graph");
   initializeTheme();
+  installActivityDivider();
 
   el("join").addEventListener("submit", async event => {
     event.preventDefault();

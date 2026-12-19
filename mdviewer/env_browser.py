@@ -213,9 +213,11 @@ class AgenticEnvBrowser(Gtk.Box):
         self._title.set_visible(self._compact or self._environment is not None)
         if self._scrolled.get_propagate_natural_height():
             self._scrolled.set_max_content_height(260 if self._environment else -1)
-        self._title.set_text(
-            _environment_name(self._environment) if self._environment else "Agent environments"
-        )
+        title = "Environments" if self._compact else "Agent environments"
+        if self._environment:
+            title = _environment_name(self._environment)
+        self._title.set_text(title)
+        self._title.set_tooltip_text(title)
 
         scope = self._scope.get_active_id() or "all"
         kind = self._kind.get_active_id() or "all"

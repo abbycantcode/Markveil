@@ -178,8 +178,11 @@ a > code { color: inherit; }
 .table-wrapper {
     margin: 1.35em 0;
     overflow-x: auto;
-    border-block: 1px solid var(--border-color);
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
 }
+/* WebKit rounds fractional cell widths outward on some split dividers. */
+.table-wrapper > table { width: calc(100% - 1px); }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; line-height: 1.46; }
 th, td { padding: .66em .84em; text-align: left; vertical-align: top; }
 th { color: var(--heading-color); font-weight: 640; background: var(--surface-bg); }
@@ -557,7 +560,7 @@ ins.diff-word { background: var(--diff-add-word-bg); text-underline-offset: .16e
     body .markdown-container { max-width: none !important; margin: 0; padding: 0 !important; }
     .heading-anchor, .mdv-comment-pill, .code-copy-btn, .mermaid-toolbar { display: none !important; }
     .table-wrapper, pre, .highlight, .mermaid-viewport, .katex-block { overflow: visible !important; }
-    .table-wrapper table { table-layout: fixed; }
+    .table-wrapper table { table-layout: fixed; width: 100%; }
     .table-wrapper :is(th, td) { white-space: normal; overflow-wrap: anywhere; padding-inline: .5em; }
     pre, pre code, .mdv-code-line { white-space: pre-wrap; overflow-wrap: anywhere; }
     /* Reset screen zoom but retain Mermaid's intrinsic width limit for small graphs. */

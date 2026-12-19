@@ -47,6 +47,7 @@ class TestConfig:
             sidebar_visible=True,
             sidebar_tab="context",
             sidebar_width=310,
+            clipboard_list_width=373,
             split_ratio=0.6,
             vim_navigation=False,
             allow_remote_images=True,

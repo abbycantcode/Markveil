@@ -6,13 +6,14 @@ import json
 from dataclasses import asdict
 from types import SimpleNamespace
 
-from gi.repository import Gio, GLib, Gtk, Pango
+from gi.repository import Gio, GLib, Gtk
 
 from mdviewer import clipboard
-from mdviewer.controls import icon_button
+from mdviewer.clip_views import ClipPreview
+from mdviewer.controls import text_scale
 from mdviewer.history import History, HistoryEntry, HistoryLimits, HistoryPreferences, _preview, picker_id
 from mdviewer.history_ipc import INTERFACE, launch, object_path
-from mdviewer.history_picker import HistoryContent, _clip_metadata
+from mdviewer.history_picker import HistoryContent
 from mdviewer.history_studio import markveil_peer
 
 
@@ -85,6 +86,7 @@ class HistoryClient:
         self.page.refresh()
         self.page.pages.set_sensitive(False)
         self.page.actions.set_sensitive(False)
+        self.page.empty_title.set_text("Clipboard history")
         self.page.empty.set_text(message)
         self.page.notice_panel.hide()
 
@@ -244,41 +246,14 @@ class ClipboardPage(HistoryContent, Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.app = HistoryClient(studio, self)
         self._fit_source = 0
-        self._preview_position_set = False
         self.get_style_context().add_class("clipboard-picker")
         self.get_style_context().add_class("clipboard-workspace")
         self._build_content()
-        self.detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=16)
-        self.detail.get_style_context().add_class("clipboard-reading")
+        self.detail = ClipPreview(self, split=True)
+        self.detail_text = self.detail.text
         self.history_panes.pack2(self.detail, resize=True, shrink=True)
-        heading = Gtk.Box(spacing=8)
-        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        title = Gtk.Label(label="Clip preview", xalign=0)
-        title.get_style_context().add_class("clipboard-pane-title")
-        details.add(title)
-        self.detail_title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
-        self.detail_title.get_style_context().add_class("clipboard-count")
-        details.add(self.detail_title)
-        heading.pack_start(details, True, True, 0)
-        open_document = icon_button("markveil-folder-symbolic", "Open in Documents")
-        open_document.connect("clicked", lambda _: self._open_selected())
-        heading.add(open_document)
-        copy = Gtk.Button(label="Copy clip", valign=Gtk.Align.CENTER)
-        copy.get_style_context().add_class("suggested-action")
-        copy.connect("clicked", lambda _: self._restore_selected())
-        heading.add(copy)
-        self.detail.add(heading)
-        self.detail_text = Gtk.TextView(
-            editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
-            left_margin=18, right_margin=18, top_margin=14, bottom_margin=14,
-            pixels_above_lines=2, pixels_below_lines=2,
-        )
-        self.detail_text.get_accessible().set_name("Selected clip")
-        self.detail_text.get_style_context().add_class("clipboard-preview")
-        scroll = Gtk.ScrolledWindow()
-        scroll.get_style_context().add_class("clipboard-preview-frame")
-        scroll.add(self.detail_text)
-        self.detail.pack_start(scroll, True, True, 0)
+        self.history_panes.preferred = studio.config.clipboard_list_width
+        self.history_panes.connect("notify::position", self._remember_width)
         self.connect("size-allocate", self._queue_fit)
         self.connect("map", self.app.start)
         self.connect("unmap", self.app.stop)
@@ -301,18 +276,23 @@ class ClipboardPage(HistoryContent, Gtk.Box):
     def _fit(self):
         self._fit_source = 0
         width = self.get_allocated_width()
-        visible = width >= 740 and self._selected() is not None
+        visible = width >= max(740, 440 * text_scale(self) + 36) and self._selected() is not None
         self.detail.set_visible(visible)
-        if visible and not self._preview_position_set:
-            self.history_panes.set_position(max(284, min(420, round(width * 0.39))))
-            self._preview_position_set = True
         return GLib.SOURCE_REMOVE
+
+    def _remember_width(self, panes, _spec):
+        if panes.allocating or not self.detail.get_mapped():
+            return
+        width = panes.fit_width(panes.get_position(), panes.get_allocated_width())
+        if width is not None and width != panes.preferred:
+            studio = self.app.studio
+            panes.preferred = studio.config.clipboard_list_width = width
+            studio._schedule_config_save()
 
     def _selection_changed(self, selection):
         super()._selection_changed(selection)
         entry = self._selected()
         if entry is not getattr(self, "_shown", None):
             self._shown = entry
-            self.detail_title.set_text(_clip_metadata(entry) if entry else "")
-            self.detail_text.get_buffer().set_text(entry.text if entry else "")
+            self.detail.display(entry)
         self._queue_fit()

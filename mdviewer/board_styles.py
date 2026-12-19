@@ -6,167 +6,194 @@ from mdviewer.themes import ThemeSpec
 
 
 def build_board_css(t: ThemeSpec) -> str:
-    return f"""
-.boards, .boards .board-conversation,
+    paper = (t.important_fg, t.caution_fg, t.warning_fg, t.tip_fg, t.accent, t.note_fg)
+    avatars = "".join(
+        f".boards .board-avatar.paper-{i} {{ color: {ink}; background-color: alpha({ink}, .14); }}\n"
+        for i, ink in enumerate(paper)
+    )
+    return avatars + f"""
+.boards, .boards .board-side, .boards .board-side viewport {{
+    background-color: {t.surface};
+    color: {t.text};
+}}
+.boards .board-conversation {{
+    background-color: {t.bg};
+    border-radius: 12px;
+    margin-bottom: 8px;
+    box-shadow: 0 0 0 1px alpha({t.text}, .055);
+}}
 .boards .board-feed, .boards .board-conversation viewport {{
     background-color: {t.bg};
     color: {t.text};
 }}
-.boards .board-side, .boards .board-side viewport {{
-    background-color: {t.surface};
-    color: {t.text};
-}}
-.boards .board-divider {{
-    background-image: linear-gradient(to right,
-        transparent 4px, {t.border} 4px, {t.border} 5px, transparent 5px);
-}}
-.boards .board-divider:hover, .boards .board-divider:focus {{
-    background-image: linear-gradient(to right,
-        transparent 3px, {t.accent} 3px, {t.accent} 6px, transparent 6px);
-}}
 .boards .board-panel-header {{
-    min-height: 25px;
-    padding: 10px 13px;
-    border-bottom: 1px solid {t.border};
+    min-height: 27px;
+    padding: 15px 14px 10px;
 }}
 .boards .board-panel-title {{
     color: {t.heading};
-    font-size: 11.25pt;
+    font-size: 12pt;
     font-weight: 600;
+    letter-spacing: -.35px;
+}}
+.boards .board-count {{
+    background-color: alpha({t.muted}, .10);
+    border-radius: 7px;
+    font-weight: 600;
+    padding: 2px 6px;
+    min-width: 9px;
 }}
 .boards .board-feed {{
-    padding-top: 8px;
-    padding-bottom: 4px;
+    padding: 7px 0;
 }}
 .boards .board-intro {{
-    padding: 16px 21px 13px;
-    border-bottom: 1px solid {t.border};
+    margin: 0 22px;
+    padding: 10px 0 14px;
+    border-bottom: 1px solid alpha({t.muted}, .16);
 }}
-.boards .board-heading {{
+.boards .board-compact .board-intro {{
+    margin: 0 14px;
+}}
+.boards .board-heading, .boards .board-empty-title {{
     color: {t.heading};
-    font-size: 18.75pt;
+    font-size: 18pt;
+    letter-spacing: -.7px;
     font-weight: 600;
 }}
-.boards .board-section, .boards .board-type {{
-    color: {t.muted};
-    font-size: 9pt;
+.boards .board-compact .board-heading {{
+    font-size: 15pt;
+}}
+.boards .board-section {{
+    color: {t.heading};
+    font-size: 10pt;
     font-weight: 600;
 }}
 .boards .board-nav-section {{
-    padding: 0 7px 2px;
-}}
-.boards .board-meta, .boards .board-placeholder {{
     color: {t.muted};
+    padding: 0 8px 4px;
+    font-size: 9.25pt;
+}}
+.boards .board-meta, .boards .board-placeholder, .boards .board-type {{
+    color: {t.muted};
+    font-size: 9.25pt;
+    font-weight: 400;
+}}
+.boards .board-type {{
     font-size: 9pt;
     font-weight: 500;
 }}
 .boards .board-placeholder {{
-    font-size: 10.5pt;
+    font-size: 10.75pt;
 }}
 .boards .board-topic-icon {{
-    font-size: 10.5pt;
     color: {t.muted};
 }}
 .boards .board-author {{
     color: {t.heading};
-    font-size: 9.75pt;
+    font-size: 10.5pt;
     font-weight: 600;
 }}
 .boards .board-message {{
-    padding: 11px 19px 11px 21px;
+    padding: 11px 13px 11px 20px;
     border-left: 2px solid transparent;
+}}
+.boards .board-compact .board-message {{
+    padding: 11px 6px 11px 11px;
 }}
 .boards .board-message.board-highlighted {{
     background-color: {t.accent_soft};
     border-left-color: {t.accent};
 }}
 .boards .board-message-text, .boards .board-composer textview {{
-    font-size: 10.5pt;
+    font-size: 10.75pt;
     color: {t.text};
 }}
 .boards .board-avatar {{
-    border-radius: 8px;
-    background-color: {t.important_bg};
-    color: {t.important_fg};
-    font-size: 9.75pt;
-    font-weight: 600;
+    border-radius: 10px;
 }}
 .boards .board-avatar.human {{
-    background-color: {t.accent_soft};
-    color: {t.accent};
-}}
-.boards .board-avatar.bot {{
-    background-color: {t.warning_bg};
-    color: {t.warning_fg};
+    border-radius: 50%;
 }}
 .boards .board-quote {{
-    border: 0;
-    border-left: 2px solid {t.accent_border};
+    border: none;
     background: transparent;
-    border-radius: 0 4px 4px 0;
-    padding: 3px 7px;
+    border-radius: 6px;
+    padding: 1px 0;
     min-height: 0;
     color: {t.muted};
-    font-size: 9pt;
+    font-size: 9.25pt;
+    font-weight: 400;
     box-shadow: none;
 }}
 .boards .board-quote:hover, .boards .board-quote:focus {{
-    border-left-color: {t.accent};
     color: {t.accent};
     background-color: {t.accent_soft};
 }}
 .boards .board-empty {{
-    padding: 23px 22px;
+    padding: 24px;
 }}
-.boards .board-empty .board-quiet {{
+.boards .board-empty .board-art {{
     color: {t.accent};
-    margin-top: 4px;
+    margin-bottom: 8px;
+}}
+.boards .board-empty .board-meta {{
+    font-size: 10.5pt;
 }}
 .boards .board-archive {{
     border-top: 1px solid {t.border};
     padding: 12px 21px;
     color: {t.muted};
-    font-size: 9pt;
+    font-size: 9.5pt;
     font-weight: 600;
 }}
 .boards .board-composer {{
-    border: 1px solid {t.border_strong};
-    border-radius: 11px;
-    background-color: {t.surface};
+    border: 1px solid alpha({t.muted}, .32);
+    border-radius: 13px;
+    background-color: mix({t.bg}, {t.heading}, .03);
+    box-shadow: 0 2px 6px alpha(black, .05);
 }}
 .boards .board-composer.board-composer-focused {{
-    border-color: {t.accent};
+    border-color: {t.accent_border};
+    box-shadow: 0 0 0 2px alpha({t.accent}, .1);
 }}
-.boards .board-composer textview, .boards .board-composer textview text {{
-    background-color: transparent;
+.boards .board-composer textview, .boards .board-composer textview.view text {{
+    background: transparent;
 }}
 .boards .board-reply-bar {{
-    margin: 6px 8px 0;
+    margin: 8px 8px 0;
     padding: 1px 3px 1px 7px;
     border-left: 2px solid {t.accent};
     background-color: {t.accent_soft};
-    border-radius: 0 5px 5px 0;
+    border-radius: 0 6px 6px 0;
 }}
 .boards .board-compose-footer {{
-    padding: 0 6px 6px 9px;
+    padding: 0 8px 8px;
 }}
-.boards .board-send {{
-    min-width: 47px;
+.boards .board-shortcut {{
+    margin-right: 5px;
+    font-size: 8.75pt;
+}}
+.boards button.board-send {{
+    min-width: 22px;
     min-height: 26px;
-    padding: 2px 9px;
-    border-radius: 6px;
+    padding: 3px 11px;
+    border-radius: 8px;
     font-weight: 600;
+}}
+.boards button.board-send:disabled {{
+    background-color: {t.accent_soft};
+    color: {t.accent};
 }}
 .boards button.board-quiet, .board-tools > button {{
     border: 1px solid transparent;
     background: transparent;
     color: {t.muted};
     box-shadow: none;
-    border-radius: 6px;
-    padding: 3px 8px;
+    border-radius: 8px;
+    padding: 3px 7px;
     min-width: 0;
-    min-height: 23px;
-    font-size: 9pt;
+    min-height: 24px;
+    font-size: 9.5pt;
 }}
 .boards button.board-quiet:hover, .board-tools > button:hover {{
     background-color: {t.surface_alt};
@@ -176,19 +203,24 @@ def build_board_css(t: ThemeSpec) -> str:
     border-color: {t.accent};
 }}
 .boards button.board-icon, .board-tools > button.board-icon {{
-    min-width: 23px;
+    min-width: 22px;
     padding: 2px 3px;
+}}
+.boards button.board-message-options {{
+    min-height: 19px;
+    padding: 0 3px;
 }}
 .board-tools > button:checked, .boards button.selected-board {{
     background-color: {t.accent_soft};
     color: {t.accent};
 }}
 .boards button.board-link {{
-    padding: 4px 7px;
+    padding: 5px 8px;
     color: {t.text};
-    font-size: 9.75pt;
+    font-size: 10.25pt;
+    font-weight: 400;
 }}
-.boards button.selected-board label, .boards .board-unread {{
+.boards button.selected-board label, .boards button.selected-board image, .boards .board-unread {{
     color: {t.accent};
     font-weight: 600;
 }}
@@ -200,42 +232,77 @@ def build_board_css(t: ThemeSpec) -> str:
     color: {t.accent};
     margin: 3px 0;
 }}
-.boards .board-activity {{
-    padding: 4px 0;
-}}
-.boards .board-team-summary {{
-    padding: 0 0 9px;
-    border-bottom: 1px solid {t.border};
-}}
-.boards .board-stat-count {{
-    font-size: 13.5pt;
+.boards .board-empty button.suggested-action {{
+    background-color: {t.accent};
+    color: {t.accent_contrast};
+    margin-top: 10px;
+    padding: 6px 14px;
     font-weight: 600;
 }}
-.boards .working .board-stat-count, .boards .working .board-status-symbol, .boards .work-state.working {{
+.boards .board-empty button.suggested-action:hover {{
+    background-color: {t.accent_hover};
+}}
+.boards .board-team-summary {{
+    padding: 0 0 14px;
+    margin-bottom: 5px;
+    border-bottom: 1px solid alpha({t.muted}, .16);
+}}
+.boards .board-stat-count {{
+    color: {t.heading};
+    font-size: 15pt;
+    font-weight: 600;
+}}
+.boards .board-stat-label {{
+    color: {t.muted};
+    font-size: 8.75pt;
+}}
+.boards .board-status-symbol.working, .boards .work-state.working, .boards .board-state-menu.working {{
     color: {t.note_fg};
 }}
-.boards .blocked .board-stat-count, .boards .blocked .board-status-symbol, .boards .work-state.blocked {{
+.boards .board-status-symbol.blocked, .boards .work-state.blocked, .boards .board-state-menu.blocked {{
     color: {t.caution_fg};
 }}
-.boards .done .board-stat-count, .boards .done .board-status-symbol, .boards .work-state.done {{
+.boards .board-status-symbol.done, .boards .work-state.done, .boards .board-state-menu.done {{
     color: {t.tip_fg};
 }}
 .boards .board-trace-detail {{
-    padding: 7px 9px 9px;
-    border-radius: 7px;
-    background-color: {t.surface_alt};
+    padding: 6px 10px 11px;
+    border-radius: 10px;
+    background-color: {t.bg};
 }}
-.boards .board-trace-text, .boards .board-member {{
+.boards .board-trace-text {{
     font-size: 9.75pt;
+    font-weight: 400;
     color: {t.text};
 }}
-.boards .board-member {{
-    padding: 3px 0 7px;
+.boards .board-team-name {{
+    padding: 0 3px 5px;
+    border-bottom: 1px solid alpha({t.muted}, .14);
+}}
+.boards .board-current-lane {{
+    color: {t.accent};
+    font-weight: 600;
+}}
+.boards button.board-member {{
+    padding: 8px 3px;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: {t.text};
+}}
+.boards button.board-member:checked, .boards button.board-member:hover {{
+    background-color: {t.bg};
+}}
+.boards button.board-member:checked .board-author {{
+    color: {t.heading};
+}}
+.boards button.board-member:checked .board-meta, .boards button.board-member:checked .board-topic-icon {{
+    color: {t.muted};
 }}
 .boards .work-state {{
     color: {t.muted};
-    font-size: 8.25pt;
-    font-weight: 600;
+    font-size: 8.75pt;
+    font-weight: 500;
 }}
 .boards .board-warning {{
     margin: 0;

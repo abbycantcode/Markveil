@@ -211,7 +211,8 @@ def _at_end(page):
     return adj.get_value() > 0 and adj.get_value() >= adj.get_upper() - adj.get_page_size() - 1
 
 
-def _drag(handle, distance):
+def _drag(handle, distance, *, cancel=False):
+    original = handle.width
     for signal, kind, x in [
         ("button-press-event", Gdk.EventType.BUTTON_PRESS, 300),
         ("motion-notify-event", Gdk.EventType.MOTION_NOTIFY, 300 + distance),
@@ -223,6 +224,9 @@ def _drag(handle, distance):
             event.button = 1
         event.x_root = x
         assert handle.emit(signal, event)
+        if cancel and kind == Gdk.EventType.MOTION_NOTIFY:
+            assert handle.width != original
+            _arrow(handle, Gdk.KEY_Escape)
 
 
 def _arrow(handle, key, shift=False):
@@ -283,6 +287,34 @@ def test_resizing_and_automatic_fold_preserve_layout(workspace, tmp_path):
     reset = next(b for b in page.menu.items.get_children() if b.get_label() == "Reset layout")
     reset.clicked()
     _pump(lambda: widths() == (210, 667, 305))
+
+
+def test_dividers_support_cancel_limits_and_independent_reset(workspace, tmp_path):
+    from mdviewer.config import BOARD_LIST_MIN, BOARD_TEAM_MIN, load_config
+
+    panes = workspace.panes
+    left, right = panes.left_handle, panes.right_handle
+    _drag(left, 44)
+    _drag(right, -52)
+    saved = load_config(tmp_path / "config.json")
+    assert (saved.board_list_width, saved.board_team_width) == (254, 357)
+    for handle, other, low, normal in ((left, right, BOARD_LIST_MIN, 210), (right, left, BOARD_TEAM_MIN, 305)):
+        width, opposite = handle.width, other.width
+        _drag(handle, 24, cancel=True)
+        assert handle.width == width and other.width == opposite
+        assert saved == load_config(tmp_path / "config.json")
+        _arrow(handle, Gdk.KEY_Home)
+        assert handle.width == low
+        _arrow(handle, Gdk.KEY_End)
+        _pump(lambda: workspace.chat.get_allocated_width() == 440)
+        assert handle.width > width and other.width == opposite
+        event = Gdk.Event.new(Gdk.EventType.DOUBLE_BUTTON_PRESS)
+        event.window = handle.get_window()
+        event.button = 1
+        assert handle.emit("button-press-event", event)
+        assert handle.width == normal and other.width == opposite
+        saved = load_config(tmp_path / "config.json")
+        assert (saved.board_list_width, saved.board_team_width) == (left.width, right.width)
 
 
 def test_reading_anchor_unread_and_board_focus(workspace):
@@ -530,9 +562,18 @@ def test_board_typography_and_controls_at_large_text_size(workspace):
         byline = page.feed.get_children()[-1].message_text.get_parent().get_children()[0]
         assert byline.who.get_orientation() == Gtk.Orientation.VERTICAL
         assert all(not label.get_layout().is_ellipsized() for label in byline.who.get_children())
+        # A byline can switch to two lines during allocation. Neither the
+        # instance nor the timestamp may overlap the following message.
+        message = page.feed.get_children()[-1].message_text
+        for group in (byline.who, byline.when):
+            last = group.get_children()[-1]
+            assert last.translate_coordinates(message, 0, 0)[1] + last.get_allocated_height() <= 0
+        window.resize(320, 720)
+        _pump(lambda: page.chat.get_allocated_width() == 320 and not page.send_label.get_mapped())
+        assert page.send.get_accessible().get_name() == "Send"
         for widget in (page.editor, page.work, page.send, page.copy_id):
             left, _ = widget.translate_coordinates(page, 0, 0)
-            assert 0 <= left < left + widget.get_allocated_width() <= 400
+            assert 0 <= left < left + widget.get_allocated_width() <= 320
 
         page.team_button.clicked()
         _pump(lambda: page.team.get_mapped() and not page.chat.get_mapped())
@@ -546,3 +587,44 @@ def test_board_typography_and_controls_at_large_text_size(workspace):
     finally:
         settings.set_property("gtk-xft-dpi", default_dpi)
         Gtk.StyleContext.remove_provider_for_screen(screen, provider)
+
+
+def test_participant_details_keep_focus_and_disclosure_across_updates(workspace):
+    page = workspace
+    board = page.active
+    member = Sender("Codex", "review", team="QA")
+    page.store.post(board, member, "Benchmarks complete", state="done", reply_to=page.rows[-1]["id"])
+    page._tick()
+
+    def participant():
+        return next(widget for widget in page.panel.roster.get_children()
+                    if isinstance(widget, Gtk.ToggleButton) and widget.identity == ("local", "Codex", "review"))
+
+    def text(widget):
+        if widget.get_mapped():
+            if isinstance(widget, Gtk.Label):
+                yield widget.get_text()
+            elif isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from text(child)
+
+    row = participant()
+    assert row.get_can_focus()
+    assert "Benchmarks complete" in set(text(row))
+    assert "review · local" in set(text(row))  # duplicate names need a visible session
+    assert "review · agent · local" not in set(text(row))
+    row.grab_focus()
+    row.activate()
+    _pump(row.get_active)
+    assert "review · agent · local" in set(text(row))
+    assert any(line.startswith("Reply to Codex") for line in text(row))
+    assert any(line.endswith("1 post") for line in text(row))
+
+    page.store.post(board, member, "Has this reached production?")
+    page._tick()
+    row = participant()
+    assert row.is_focus() and row.get_active()
+    assert any(line.endswith("2 posts") for line in text(row))
+    assert "Benchmarks complete" in set(text(row))  # ordinary messages keep the last task
+    row.clicked()
+    assert "review · agent · local" not in set(text(row))
