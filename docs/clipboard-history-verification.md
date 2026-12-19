@@ -7,6 +7,12 @@ The [v2.4.0 picker screenshot](screenshots/clipboard-history.png) shows **All ca
 
 The GTK picker test in `tests/test_history_picker_projects.py` checks the pause notice and the disabled recording controls. The service tests in `tests/test_clipboard_projects.py` cover pending copies, resuming with history disabled or paused, and closing a project while paused. These checks use an isolated session and simulated clipboard events.
 
+## GNOME Wayland unlock regression
+
+In a disposable GNOME 46 session, copy a sample line and open the picker. Lock the session, unlock it, then copy a second line. Press `Super+V` and verify that both lines appear and that restoring the first line works. Repeat with **Pause all capture** selected and verify that capture stays paused after unlock.
+
+The headless GNOME 46 check simulated both the session mode and the screen shield. Leave `unlock-dialog` while the shield is still locked, then emit the shield's `locked-changed` signal after clearing its lock. Repeat with the two unlock events reversed. In both orders the picker stayed closed and capture stayed suspended until both states cleared. Copies made while locked were skipped. Changing session mode alone misses the delayed unlock case.
+
 ## Collecting earlier clips
 
 Use five sample clips and a separate clipboard project. Pause recording, choose **Select clips** in the picker menu, filter the list and select all five across different searches. Check that **Review** shows the oldest first. Move one with `Alt+↑`, choose **Bullets** and compare the preview with the text delivered to the paused project. A single Undo should remove the batch. Recording should remain paused.
