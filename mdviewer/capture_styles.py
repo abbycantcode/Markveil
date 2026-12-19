@@ -16,7 +16,7 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 }}
 .clipboard-picker label.clipboard-window-title {{
     color: {t.heading};
-    font-size: 14px;
+    font-size: 10.5pt;
     font-weight: 600;
 }}
 .clipboard-picker .clipboard-layout {{
@@ -26,7 +26,7 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 .clipboard-picker label.clipboard-pane-title,
 .clip-batch label.capture-pane-title {{
     color: {t.heading};
-    font-size: 16px;
+    font-size: 12pt;
     font-weight: 600;
 }}
 .clipboard-picker label.clipboard-section-title,
@@ -34,7 +34,7 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 .quick-note label.capture-field-name,
 .capture-dialog label.capture-field-name {{
     color: {t.heading};
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
 }}
 .clipboard-picker label.clipboard-section-title {{
@@ -66,7 +66,7 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 .clip-batch treeview.capture-table.view {{
     background-color: {t.surface};
     color: {t.text};
-    font-size: 13px;
+    font-size: 9.75pt;
     font-weight: 500;
     outline-color: {t.accent};
 }}
@@ -84,12 +84,12 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 .clip-batch label.capture-status,
 .quick-note label.capture-status {{
     color: {t.muted};
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
 }}
 .clipboard-picker label.clipboard-search-hint {{
     color: {t.muted};
-    font-size: 13px;
+    font-size: 9.75pt;
 }}
 .clipboard-picker label.clipboard-shortcut {{
     font-weight: 500;
@@ -106,7 +106,7 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 }}
 .clipboard-picker .clipboard-status label {{
     color: {t.muted};
-    font-size: 13px;
+    font-size: 9.75pt;
 }}
 .clipboard-picker .clipboard-status-paused,
 .clipboard-picker .clipboard-status-paused label {{
@@ -121,7 +121,7 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 }}
 .clipboard-picker label.clipboard-empty-text {{
     color: {t.muted};
-    font-size: 14px;
+    font-size: 10.5pt;
 }}
 .clipboard-picker .clipboard-project-row {{
     padding: 2px 3px;
@@ -133,7 +133,7 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 }}
 .clipboard-picker label.clipboard-project-state {{
     color: {t.muted};
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
 }}
 .clipboard-picker label.clipboard-project-state.project-recording,
@@ -179,7 +179,7 @@ window.markveil-window headerbar.main-headerbar.capture-header {{
 .capture-dialog textview.capture-note-preview text {{
     background-color: {t.surface};
     color: {t.text};
-    font-size: 14px;
+    font-size: 10.5pt;
 }}
 .clipboard-picker textview.clipboard-preview text selection,
 .clip-batch textview.clipboard-preview text selection,
@@ -207,11 +207,11 @@ window.quick-note textview.capture-editor,
 window.quick-note textview.capture-editor text {{
     background-color: {t.surface};
     color: {t.text};
-    font-size: 15px;
+    font-size: 11.25pt;
 }}
 .quick-note label.capture-placeholder {{
     color: {t.muted};
-    font-size: 15px;
+    font-size: 11.25pt;
 }}
 .quick-note .capture-footer,
 .clip-batch .capture-footer {{
@@ -225,7 +225,7 @@ window.quick-note textview.capture-editor text {{
 }}
 .capture-dialog label.capture-dialog-help {{
     color: {t.muted};
-    font-size: 13px;
+    font-size: 9.75pt;
 }}
 .capture-dialog label.capture-dialog-error {{
     color: {t.caution_fg};

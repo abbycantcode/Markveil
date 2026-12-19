@@ -6,6 +6,7 @@ from datetime import datetime
 
 import gi
 
+from mdviewer.controls import fit_dialog_width
 from mdviewer.gtk_styles import install_note_header
 
 gi.require_version("Gtk", "3.0")
@@ -23,6 +24,7 @@ class ParkDocumentsDialog(Gtk.Dialog):
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
         self.confirm = self.add_button("Park", Gtk.ResponseType.ACCEPT)
         self.confirm.get_style_context().add_class("suggested-action")
+        fit_dialog_width(self)
         self.set_default_response(Gtk.ResponseType.ACCEPT)
         self.rows = []
         self._unavailable_reason = unavailable_reason
@@ -42,7 +44,7 @@ class ParkDocumentsDialog(Gtk.Dialog):
         help_text.get_style_context().add_class("library-meta")
         heading.add(help_text)
         area.pack_start(heading, False, False, 0)
-        scroll = Gtk.ScrolledWindow()
+        scroll = Gtk.ScrolledWindow(overlay_scrolling=False)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.get_style_context().add_class("library-fields")
         self.documents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -94,12 +96,16 @@ class ParkDocumentsDialog(Gtk.Dialog):
         checkbox.set_active(not reason)
         checkbox.set_tooltip_text(f"{name}\n{detail}")
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        for value in (name, detail):
-            label = Gtk.Label(label=value, xalign=0)
-            label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-            if value == detail:
-                label.get_style_context().add_class("library-meta")
-            text.add(label)
+        title = Gtk.Label(label=name, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+        text.add(title)
+        caption = Gtk.Label(label=detail, xalign=0)
+        if reason:
+            caption.set_line_wrap(True)
+            caption.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        else:
+            caption.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        caption.get_style_context().add_class("library-meta")
+        text.add(caption)
         checkbox.add(text)
         row.pack_start(checkbox, True, True, 0)
         if reason:

@@ -122,6 +122,7 @@ class NotesPicker(Gtk.Window):
         self.scopes = {}
         for label in (("Inbox",) if inbox_only else ("Inbox", "This window", "Selected folders")):
             toggle = Gtk.CheckButton.new_with_label(label)
+            toggle.get_child().set_line_wrap(True)
             toggle.set_active(True)
             controls.pack_start(toggle, False, False, 0)
             self.scopes[label] = toggle

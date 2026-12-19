@@ -6,7 +6,7 @@ import json
 from dataclasses import asdict
 from types import SimpleNamespace
 
-from gi.repository import Gio, GLib, Gtk
+from gi.repository import Gio, GLib, Gtk, Pango
 
 from mdviewer import clipboard
 from mdviewer.controls import icon_button
@@ -250,13 +250,13 @@ class ClipboardPage(HistoryContent, Gtk.Box):
         self._build_content()
         self.detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=16)
         self.detail.get_style_context().add_class("clipboard-reading")
-        self.history_panes.pack2(self.detail, resize=True, shrink=False)
+        self.history_panes.pack2(self.detail, resize=True, shrink=True)
         heading = Gtk.Box(spacing=8)
         details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         title = Gtk.Label(label="Clip preview", xalign=0)
         title.get_style_context().add_class("clipboard-pane-title")
         details.add(title)
-        self.detail_title = Gtk.Label(xalign=0)
+        self.detail_title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.detail_title.get_style_context().add_class("clipboard-count")
         details.add(self.detail_title)
         heading.pack_start(details, True, True, 0)
@@ -283,8 +283,10 @@ class ClipboardPage(HistoryContent, Gtk.Box):
         self.connect("map", self.app.start)
         self.connect("unmap", self.app.stop)
         self.connect("destroy", self._cancel_fit)
-        self.show_all()
+        self.detail.show_all()
+        self.detail.set_no_show_all(True)
         self.detail.hide()
+        self.show_all()
 
     def _queue_fit(self, *_):
         # Let GTK finish allocating both panes before changing which ones it lays out.

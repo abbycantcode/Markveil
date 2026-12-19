@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import TextIO
 
 from mdviewer import __version__
-from mdviewer.themes import THEME_ORDER
+from mdviewer.themes import THEME_ORDER, theme_preference
 
 THEME_CHOICES = ("auto", *THEME_ORDER)
 
@@ -160,6 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--theme",
+        type=theme_preference,
         choices=THEME_CHOICES,
         default=None,
         help="Override configured color theme.",

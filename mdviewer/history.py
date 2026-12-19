@@ -76,6 +76,25 @@ class HistoryEntry:
     preview: str
     key: str = field(default_factory=lambda: secrets.token_hex(12), repr=False)
 
+    def excerpt(self, query: str) -> str:
+        """A single safe display line near the match, even in a long clip."""
+        preview = self.preview
+        if query:
+            folded = self.text.casefold()
+            offset = folded.find(query.casefold())
+            if offset >= 0:
+                if len(folded) != len(self.text):
+                    # A folded character such as ß can take two positions.
+                    remaining = offset
+                    for offset, char in enumerate(self.text):
+                        remaining -= len(char.casefold())
+                        if remaining < 0:
+                            break
+                line = self.text.rfind("\n", 0, offset) + 1
+                start = max(line, offset - 16)
+                preview = ("…" if start > line else "") + _preview(self.text[start:start + 181])
+        return next((line.strip() for line in preview.splitlines() if line.strip()), "(blank)")
+
 
 class History:
     def __init__(self, limits: HistoryLimits = HistoryLimits()) -> None:

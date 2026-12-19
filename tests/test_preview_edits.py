@@ -10,7 +10,7 @@ def test_successive_paragraph_edits_match_complete_render(hard_breaks):
     blocks = [heading, "First **paragraph**.", heading, "Same text.", "Same text."]
 
     def render(source):
-        return render_document(source, theme="paper", hard_breaks=hard_breaks,
+        return render_document(source, theme="nord", hard_breaks=hard_breaks,
                                literal_domain_wildcards=hard_breaks)
 
     initial = "\n\n".join(blocks)
@@ -24,7 +24,7 @@ def test_successive_paragraph_edits_match_complete_render(hard_breaks):
         [heading, *blocks[2:], "Added at the end."],
     ], 1):
         source = "\n\n\n".join(updated) + "\n"
-        edit = preview.update(source, previous, theme="paper", hard_breaks=hard_breaks)
+        edit = preview.update(source, previous, theme="nord", hard_breaks=hard_breaks)
         assert edit is not None
         complete = render(source)
         assert edit.result.body_markup == complete.body_markup

@@ -11,11 +11,10 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Atk", "1.0")
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from mdviewer.config import load_config  # noqa: E402
-from mdviewer.gtk_styles import build_gtk_css, detect_system_dark, install_note_header  # noqa: E402
+from mdviewer.controls import fit_dialog_width  # noqa: E402
+from mdviewer.gtk_styles import CaptureAppearance, install_note_header  # noqa: E402
 from mdviewer.note_binding import NoteBinding  # noqa: E402
 from mdviewer.notes_store import NoteConflict, NoteStore  # noqa: E402
-from mdviewer.themes import resolve_theme_id  # noqa: E402
 
 
 class QuickNoteWindow(Gtk.ApplicationWindow):
@@ -23,13 +22,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         super().__init__(application=application, title="Quick Note")
         self.get_style_context().add_class("markveil-window")
         self.get_style_context().add_class("quick-note")
-        selection = load_config().theme
-        theme = resolve_theme_id(selection, system_dark=selection == "auto" and detect_system_dark())
-        css = Gtk.CssProvider()
-        css.load_from_data(build_gtk_css(theme).encode())
-        screen = self.get_screen()
-        Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
-        self.connect("destroy", lambda _window: Gtk.StyleContext.remove_provider_for_screen(screen, css))
+        self._appearance = CaptureAppearance(self)
         install_note_header(self).get_style_context().add_class("capture-header")
         self.set_default_size(500, 304)
         self.set_position(Gtk.WindowPosition.CENTER)
@@ -216,6 +209,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         dialog.add_button("Keep both", Gtk.ResponseType.REJECT)
         append = dialog.add_button("Append dated observation", Gtk.ResponseType.ACCEPT)
         append.get_style_context().add_class("suggested-action")
+        fit_dialog_width(dialog)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14)
         dialog.get_content_area().pack_start(content, True, True, 0)
         selector = Gtk.ComboBoxText()
@@ -288,6 +282,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         dialog.add_button("Restore saved text", Gtk.ResponseType.REJECT)
         trash = dialog.add_button("Move to Trash", Gtk.ResponseType.ACCEPT)
         trash.get_style_context().add_class("destructive-action")
+        fit_dialog_width(dialog)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
         try:
             choice = dialog.run()
@@ -314,6 +309,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         if old.body.strip():
             save = dialog.add_button("Save as a new note", Gtk.ResponseType.ACCEPT)
             save.get_style_context().add_class("suggested-action")
+        fit_dialog_width(dialog)
         try:
             choice = dialog.run()
         finally:

@@ -7,7 +7,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
-from mdviewer.controls import ActionMenu  # noqa: E402
+from mdviewer.controls import ActionMenu, fit_dialog_width  # noqa: E402
 from mdviewer.gtk_styles import install_note_header  # noqa: E402
 from mdviewer.notes_store import Note, NoteStore  # noqa: E402
 
@@ -157,6 +157,7 @@ class TrashDialog(Gtk.Dialog):
         confirm.add_button("Cancel", Gtk.ResponseType.CANCEL)
         remove = confirm.add_button("Delete permanently", Gtk.ResponseType.ACCEPT)
         remove.get_style_context().add_class("destructive-action")
+        fit_dialog_width(confirm)
         confirm.set_default_response(Gtk.ResponseType.CANCEL)
         response = confirm.run()
         confirm.destroy()

@@ -8,23 +8,23 @@ def build_library_css(t: ThemeSpec) -> str:
 .library-window label.library-heading,
 .library-popover label.library-heading {{
     color: {t.heading};
-    font-size: 15px;
+    font-size: 11.25pt;
     font-weight: 600;
 }}
 .library-window label.library-label,
 .library-popover label.library-label {{
     color: {t.heading};
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
 }}
 .library-window label.library-meta,
 .library-popover label.library-meta {{
     color: {t.muted};
-    font-size: 12px;
+    font-size: 9pt;
 }}
 .library-window label.library-error {{
     color: {t.caution_fg};
-    font-size: 13px;
+    font-size: 9.75pt;
 }}
 .library-window .library-search {{
     background-color: {t.surface};
@@ -48,10 +48,10 @@ def build_library_css(t: ThemeSpec) -> str:
 .library-window textview.library-text text {{
     background-color: {t.surface};
     color: {t.text};
-    font-size: 13px;
+    font-size: 9.75pt;
 }}
 .library-window textview.library-text text {{
-    font-size: 14px;
+    font-size: 10.5pt;
 }}
 .library-window treeview.library-table.view:hover {{
     background-color: {t.surface_alt};

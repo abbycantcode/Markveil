@@ -22,6 +22,7 @@ from markdown.util import AtomicString
 from pygments import highlight as pygments_highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import get_lexer_by_name
+from pygments.style import Style
 import yaml
 
 from mdviewer.client_js import get_client_js
@@ -42,9 +43,13 @@ try:
 except Exception:
     GLib = None  # type: ignore[assignment]
 
-@lru_cache(maxsize=16)
-def _get_pygments_css(pygments_style: str) -> str:
-    return HtmlFormatter(style=pygments_style).get_style_defs(".highlight")
+
+@lru_cache(maxsize=8)
+def _get_pygments_css(pygments_style: type[Style]) -> str:
+    # Pygments' full stylesheet also resets line-height and backgrounds.
+    # Only add syntax rules. Print and user styles retain control of the page.
+    formatter = HtmlFormatter(style=pygments_style)
+    return "@media screen {\n" + "\n".join(formatter.get_token_style_defs(".highlight")) + "\n}"
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +186,7 @@ def _get_cached_lexer(lang_name: str):
 
 
 @lru_cache(maxsize=128)
-def _get_cached_code_formatter(lang_str: str, pygments_style: str) -> CustomHtmlFormatter:
+def _get_cached_code_formatter(lang_str: str, pygments_style: type[Style]) -> CustomHtmlFormatter:
     return CustomHtmlFormatter(
         lang_str=lang_str,
         cssclass="highlight",
@@ -190,7 +195,7 @@ def _get_cached_code_formatter(lang_str: str, pygments_style: str) -> CustomHtml
 
 
 @lru_cache(maxsize=256)
-def _highlight_fenced_code_cached(code: str, lang: str, pygments_style: str) -> str | None:
+def _highlight_fenced_code_cached(code: str, lang: str, pygments_style: type[Style]) -> str | None:
     lexer = _get_cached_lexer(lang)
     if lexer is None:
         return None
@@ -201,7 +206,7 @@ def _highlight_fenced_code_cached(code: str, lang: str, pygments_style: str) -> 
 def _make_code_block_container(
     code: str,
     lang: str,
-    pygments_style: str,
+    pygments_style: type[Style],
     changed: bool = False,
 ) -> str:
     """Highlight a fenced code block with cached Pygments lexer/formatter (no lang guessing)."""
@@ -835,7 +840,7 @@ def _preprocess_code_first(
     body: str,
     line_offset: int = 0,
     changed_lines: set[int] | None = None,
-    pygments_style: str | None = None,
+    pygments_style: type[Style] | None = None,
 ) -> _PreprocessContext:
     """Protect 3+ backtick/tilde fences first, then inline code, then math."""
     token_prefix = f"XMDPX{secrets.token_hex(4).upper()}"
@@ -1501,7 +1506,7 @@ def _render_json_tree_html(
 def _highlight_code(
     text: str,
     lexer_name: str,
-    pygments_style: str,
+    pygments_style: type[Style],
     *,
     changed_lines: set[int] | None = None,
 ) -> str:
@@ -1521,7 +1526,7 @@ def _highlight_code(
 def _render_structured_document(
     text: str,
     kind: str,
-    pygments_style: str,
+    pygments_style: type[Style],
     changed_lines: set[int] | None = None,
 ) -> str:
     label = kind.upper()
@@ -1813,7 +1818,7 @@ _MD_THREAD_LOCAL = threading.local()
 
 
 def _get_markdown_converter(
-    pygments_style: str,
+    pygments_style: type[Style],
     hard_breaks: bool,
     literal_domain_wildcards: bool = False,
 ) -> tuple[markdown.Markdown, TaskListExtension]:
@@ -1918,7 +1923,7 @@ def _build_vendor_asset_tags(nonce: str, paths: tuple[Path, ...]) -> str:
 
 def _convert_markdown(
     ctx: _PreprocessContext,
-    pygments_style: str,
+    pygments_style: type[Style],
     task_source_lines: list[int],
     *,
     hard_breaks: bool,

@@ -123,7 +123,11 @@ def test_editor_syntax_and_state_contrast() -> None:
         ink, background = colors(scheme, "text")
         _, current_line = colors(scheme, "current-line")
         backgrounds = (rgb(background), rgb(current_line))
-        assert backgrounds[0] != backgrounds[1], f"{theme_id}: current line must be visible"
+        # Keep the line perceptible but close to the page, including on a
+        # dark desktop using Folio. A white band must not silently return.
+        line_ratio = _contrast(*backgrounds)
+        assert 1.06 <= line_ratio <= 1.35, f"{theme_id}: current line contrast {line_ratio:.2f}"
+        assert min(_contrast(rgb(ink), bg) for bg in backgrounds) >= 7.0
         syntax_names = {
             node.attrib["name"]
             for node in ElementTree.parse(styles_dir / f"{theme_id}.xml").getroot().iter("style")

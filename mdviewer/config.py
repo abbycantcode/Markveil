@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
-from mdviewer.themes import THEME_ORDER
+from mdviewer.themes import THEME_ORDER, theme_preference
 
 VALID_THEMES = ("auto", *THEME_ORDER)
 MAX_RECENT_FILES = 15
@@ -101,6 +101,7 @@ def _normalize_recent_files(items: Any, max_items: int = MAX_RECENT_FILES) -> li
 def _config_from_dict(raw: dict[str, Any]) -> AppConfig:
     defaults = AppConfig()
     theme = raw.get("theme", defaults.theme)
+    theme = theme_preference(theme) if isinstance(theme, str) else "auto"
     if theme not in VALID_THEMES:
         theme = "auto"
 

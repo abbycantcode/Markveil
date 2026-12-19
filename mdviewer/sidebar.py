@@ -63,7 +63,7 @@ class DocumentSidebar(Gtk.Box):
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.get_style_context().add_class("mdv-sidebar")
-        self.set_size_request(210, -1)
+        self.set_size_request(180, -1)
 
         self._on_heading_clicked = on_heading_clicked
         self._on_section_clicked = on_section_clicked
@@ -104,19 +104,33 @@ class DocumentSidebar(Gtk.Box):
             new.get_accessible().set_name("New document")
             new.connect("clicked", lambda _button: on_new_document())
             heading.pack_end(new, False, False, 0)
-        self.pack_start(heading, False, False, 0)
+        self._sections = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, wide_handle=True)
+        self._sections.get_style_context().add_class("section-divider")
+        self._sections.get_accessible().set_name("Documents and inspector")
+        self.pack_start(self._sections, True, True, 0)
+        documents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._sections.pack1(documents, False, False)
+        documents.add(heading)
         self.documents = Gtk.ListBox()
         self.documents.get_style_context().add_class("open-documents")
         self.documents.set_selection_mode(Gtk.SelectionMode.SINGLE)
         files = Gtk.ScrolledWindow()
         files.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        files.set_max_content_height(170)
+        files.set_min_content_height(43)
+        files.set_max_content_height(186)
         files.set_propagate_natural_height(True)
         files.add(self.documents)
-        self.pack_start(files, False, False, 0)
+        documents.pack_start(files, True, True, 0)
+        self._auto_height = None
+        self._sections.connect("size-allocate", self._fit_documents)
+        inspector = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._sections.pack2(inspector, True, False)
 
         self.stack = Gtk.Stack()
-        self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.stack.set_hhomogeneous(False)
+        self.stack.set_vhomogeneous(False)
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(115)
         self.stack.connect("notify::visible-child-name", self._handle_stack_changed)
 
         self.switcher = Gtk.StackSwitcher()
@@ -124,7 +138,8 @@ class DocumentSidebar(Gtk.Box):
         self.switcher.set_homogeneous(False)
         self.switcher.set_spacing(2)
         self.switcher.get_style_context().add_class("sidebar-tabs")
-        self.pack_start(self.switcher, False, False, 0)
+        inspector.add(self.switcher)
+        self._tab_captions = {}
 
         # Build the 4 tabs
         self._build_outline_tab()
@@ -135,26 +150,53 @@ class DocumentSidebar(Gtk.Box):
         )
         self.stack.add_titled(self.env_browser, "env", "Agents")
 
-        self.pack_start(self.stack, True, True, 0)
+        inspector.pack_start(self.stack, True, True, 0)
         # GtkStackSwitcher creates its final labels when each page becomes visible.
         self.stack.show_all()
-        for button, icon in zip(self.switcher.get_children(), (
-            "view-list-bullet-symbolic", "markveil-context-symbolic",
-            "markveil-comments-symbolic", "utilities-terminal-symbolic",
-        )):
+        for button, key, icon in zip(
+            self.switcher.get_children(), ("outline", "context", "comments", "env"),
+            ("markveil-outline-symbolic", "markveil-context-symbolic",
+             "markveil-comments-symbolic", "markveil-agent-symbolic"),
+        ):
             button.set_hexpand(True)
             label = button.get_child()
             if not isinstance(label, Gtk.Label):
                 continue
             name = label.get_text()
             button.remove(label)
-            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            content = Gtk.Box(spacing=5, halign=Gtk.Align.CENTER)
             content.add(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU))
+            label.set_no_show_all(True)
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            self._tab_captions[key] = label
             content.add(label)
             button.add(content)
             button.get_accessible().set_name("Agent environments" if name == "Agents" else name)
-            if name == "Agents":
-                button.set_tooltip_text("Browse agent environments")
+            button.set_tooltip_text("Browse agent environments" if name == "Agents" else name)
+        self._fit_captions()
+
+    def do_size_allocate(self, allocation) -> None:
+        # Update captions before allocating the row. GTK ignores a resize
+        # queued from the switcher's own size-allocate callback.
+        self._fit_captions(allocation.width)
+        Gtk.Box.do_size_allocate(self, allocation)
+
+    def _fit_documents(self, paned, allocation) -> None:
+        # The default GtkPaned allocation uses the scroll view's minimum.
+        # Fit the list to its rows until the user chooses a height.
+        if self._auto_height is not None and paned.get_position() != self._auto_height:
+            return
+        height = paned.get_child1().get_preferred_height()[1]
+        target = min(height, max(96, int(allocation.height * 0.46)))
+        if target != self._auto_height:
+            self._auto_height = target
+            paned.set_position(target)
+
+    def _fit_captions(self, width: int | None = None) -> None:
+        if width is None:
+            width = self.get_allocated_width()
+        for name, label in self._tab_captions.items():
+            label.set_visible(self.get_active_tab() == name and width >= 225)
 
     # ------------------------------------------------------------------
     # Tab Builders
@@ -198,7 +240,9 @@ class DocumentSidebar(Gtk.Box):
         self._context_refresh_id = 0
         self._context_box.connect("map", self._show_context)
         self._context_box.connect("unmap", self._cancel_context_refresh)
-        self._context_box.set_margin_top(6)
+        self._context_box.set_margin_start(13)
+        self._context_box.set_margin_end(13)
+        self._context_box.set_margin_top(2)
         self._context_box.set_margin_bottom(10)
         scrolled.add(self._context_box)
 
@@ -260,6 +304,7 @@ class DocumentSidebar(Gtk.Box):
 
     def _handle_stack_changed(self, stack: Gtk.Stack, _pspec: object) -> None:
         name = stack.get_visible_child_name()
+        self._fit_captions()
         if name and self._on_tab_changed:
             self._on_tab_changed(name)
 
@@ -501,11 +546,12 @@ class DocumentSidebar(Gtk.Box):
             sec_hdr = Gtk.Label(label="Tokens by section")
             sec_hdr.get_style_context().add_class("sidebar-section-title")
             sec_hdr.set_xalign(0.0)
-            sec_hdr.set_margin_start(16)
+            sec_hdr.set_margin_start(3)
             sec_hdr.set_margin_top(4)
             self._context_box.pack_start(sec_hdr, False, False, 0)
 
             sec_list = Gtk.ListBox()
+            sec_list.get_style_context().add_class("token-sections")
             sec_list.set_selection_mode(Gtk.SelectionMode.NONE)
             sec_list.set_activate_on_single_click(True)
             sec_list.connect("row-activated", self._handle_section_activated)
@@ -653,6 +699,7 @@ class DocumentSidebar(Gtk.Box):
             if comment.resolved:
                 done = Gtk.Image.new_from_icon_name("emblem-ok-symbolic", Gtk.IconSize.MENU)
                 done.get_accessible().set_name("Resolved")
+                done.get_style_context().add_class("resolved")
                 done.set_tooltip_text("Resolved")
                 hdr.add(done)
             heading_lbl = Gtk.Label(label=comment.heading)
@@ -683,12 +730,14 @@ class DocumentSidebar(Gtk.Box):
                 quote_lbl.get_style_context().add_class("muted-label")
                 quote_lbl.set_xalign(0.0)
                 quote_lbl.set_line_wrap(True)
+                quote_lbl.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
                 quote_lbl.set_max_width_chars(28)
                 card.pack_start(quote_lbl, False, False, 0)
 
             fb_lbl = Gtk.Label(label=comment.feedback)
             fb_lbl.set_xalign(0.0)
             fb_lbl.set_line_wrap(True)
+            fb_lbl.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
             fb_lbl.set_max_width_chars(28)
             card.pack_start(fb_lbl, False, False, 0)
 

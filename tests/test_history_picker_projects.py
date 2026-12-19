@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -96,6 +97,18 @@ def project_picker(tmp_path, monkeypatch, picker_application):
     picker.destroy()
 
 
+@pytest.fixture
+def large_text(picker_application):
+    _app, Gtk = picker_application
+    settings = Gtk.Settings.get_default()
+    original_dpi = settings.get_property("gtk-xft-dpi")
+    settings.set_property("gtk-xft-dpi", 144 * 1024)
+    try:
+        yield
+    finally:
+        settings.set_property("gtk-xft-dpi", original_dpi)
+
+
 def descendants(widget):
     yield widget
     if hasattr(widget, "get_children"):
@@ -107,6 +120,53 @@ def accessible(widget, name, widget_type=None):
     return next((child for child in descendants(widget)
                  if (widget_type is None or isinstance(child, widget_type))
                  and child.get_accessible().get_name() == name), None)
+
+
+def test_open_capture_windows_follow_saved_and_system_themes(project_picker, tmp_path, monkeypatch):
+    from mdviewer.config import AppConfig, save_config
+    from mdviewer.notes_store import NoteStore
+    from mdviewer.quick_note import QuickNoteWindow
+
+    app, picker, Gtk = project_picker
+    note = QuickNoteWindow(app, NoteStore(tmp_path / "capture.db"))
+    note.show_all()
+    windows = (picker, note)
+
+    def wait_for(theme):
+        end = time.monotonic() + 3.0
+        while time.monotonic() < end:
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            if all(window._appearance.theme_id == theme for window in windows):
+                return
+            time.sleep(0.01)
+        assert [w._appearance.theme_id for w in windows] == [theme, theme]
+
+    try:
+        # Each save atomically replaces the file, including the very first save.
+        for theme in ("kanagawa", "folio", "nord"):
+            save_config(AppConfig(theme=theme))
+            wait_for(theme)
+        monkeypatch.setattr("mdviewer.gtk_styles.detect_system_dark", lambda: True)
+        save_config(AppConfig(theme="auto"))
+        wait_for("tokyo-night")
+        monkeypatch.setattr("mdviewer.gtk_styles.detect_system_dark", lambda: False)
+        Gtk.Settings.get_default().notify("gtk-theme-name")
+        wait_for("folio")
+    finally:
+        note.destroy()
+
+
+def test_history_search_shows_matching_text_even_when_results_do_not_change(project_picker):
+    app, picker, _gtk = project_picker
+    original = "First line\nSecond <idea>\n" + "x" * 240 + "\nStraße\u202e"
+    app.history.add(original)
+    picker.refresh()
+    for query, excerpt in (("idea", "Second &lt;idea&gt;"), ("STRASSE", "Straße\\u202e"), ("", "First line")):
+        picker.search.set_text(query)
+        picker.refresh()
+        assert excerpt in picker.rows[0][0]
+        assert picker._selected().text == original
 
 
 def test_add_project_requires_a_name_and_counts_pending_projects(project_picker):
@@ -320,25 +380,61 @@ def test_select_five_filter_reorder_and_keep_the_preview(batch_picker):
     assert not app.actions
 
 
-def test_batch_review_fits_narrow_windows_without_resetting_selection(batch_picker):
+def test_batch_review_fits_narrow_windows_without_resetting_selection(large_text, batch_picker):
     from gi.repository import Gtk
     from test_gui_smoke import _wait_for
 
-    _, _, batch, _ = batch_picker
+    _, _, batch, store = batch_picker
+    note = store.create("pilot", "Pilot survey observations")
     batch.search.emit("activate")
     batch.confirm.clicked()
+    batch.destination.set_active_id("append")
+    batch.target.set_active_id(note.id)
     markdown = batch.markdown
     focus = batch.get_focus()
 
-    batch.resize(840, 500)
+    batch.resize(820, 500)
     _wait_for(lambda: batch.review_panes.get_orientation() == Gtk.Orientation.HORIZONTAL, "wide clip review")
-    batch.resize(400, 500)
+    assert batch.destination_controls.get_orientation() == Gtk.Orientation.HORIZONTAL
+    assert batch.preview_controls.get_orientation() == Gtk.Orientation.HORIZONTAL
+    batch.resize(400, 560)
     _wait_for(
-        lambda: batch.get_size()[0] == 400 and batch.review_panes.get_orientation() == Gtk.Orientation.VERTICAL,
+        lambda: batch.get_size()[0] == 400
+        and batch.review_panes.get_orientation() == Gtk.Orientation.VERTICAL
+        and batch.target.get_allocated_width() > 180,
         "narrow clip review",
     )
+    assert batch.destination_controls.get_orientation() == Gtk.Orientation.VERTICAL
+    assert batch.preview_controls.get_orientation() == Gtk.Orientation.VERTICAL
+    assert batch.target.get_active_id() == note.id
     assert batch.markdown == markdown
     assert batch.get_focus() is focus
+    batch.annotation.set_expanded(True)
+    adjustment = batch.review_scroll.get_vadjustment()
+    _wait_for(lambda: adjustment.get_upper() > adjustment.get_page_size(), "scrollable clip review")
+    assert tuple(batch.get_size()) == (400, 560)
+    assert batch.confirm.get_mapped() and batch.confirm.get_sensitive()
+    batch.target.grab_focus()
+    _wait_for(lambda: adjustment.get_value() > 0, "focused destination scrolls into view")
+
+
+def test_clipboard_confirmation_wraps_inside_narrow_window(large_text, project_picker):
+    from test_gui_smoke import _wait_for
+
+    _app, picker, Gtk = project_picker
+    detail = "Clipboard history is held in memory. If you disable capture, this session’s entries will be cleared."
+    picker.resize(400, 500)
+    _wait_for(lambda: picker.get_size()[0] == 400, "narrow clipboard picker")
+    picker._confirmation("Disable background capture?", detail, "Disable and Clear", lambda: None)
+    dialog = next(window for window in Gtk.Window.list_toplevels() if window.get_transient_for() is picker)
+    try:
+        _wait_for(lambda: dialog.get_mapped() and dialog.get_size()[0] == 400, "narrow confirmation")
+        secondary = next(label for label in dialog.get_message_area().get_children()
+                         if isinstance(label, Gtk.Label) and label.get_text() == detail)
+        assert secondary.get_layout().get_line_count() > 1
+        assert not secondary.get_layout().is_ellipsized()
+    finally:
+        dialog.response(Gtk.ResponseType.CANCEL)
 
 
 def test_long_clip_previews_wrap_without_widening_the_windows(batch_picker):

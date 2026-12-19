@@ -17,7 +17,7 @@ from mdviewer.board_layout import BoardPanes  # noqa: E402
 from mdviewer.board_host import OwnerClient  # noqa: E402
 from mdviewer.boards import BoardStore, MAX_TEXT, PAGE, Sender, STATES  # noqa: E402
 from mdviewer.board_team import TeamPanel, avatar, badge, caption, identity_label, label, styled, timestamp  # noqa: E402
-from mdviewer.controls import ActionMenu, ActionPopover, icon_button  # noqa: E402
+from mdviewer.controls import ActionMenu, ActionPopover, icon_button, text_scale  # noqa: E402
 from mdviewer.gtk_styles import install_note_header  # noqa: E402
 from mdviewer.themes import THEMES  # noqa: E402
 
@@ -50,6 +50,36 @@ def _panel(title, content):
     panel.add(heading)
     panel.pack_start(_scroll(content), True, True, 0)
     return panel, back, count
+
+
+class _Byline(Gtk.Box):
+    """Keep the sender and instance distinguishable in a narrow conversation."""
+
+    def __init__(self, row):
+        super().__init__(spacing=8)
+        self.who = Gtk.Box(spacing=8)
+        self.when = Gtk.Box(spacing=8, valign=Gtk.Align.START)
+        self.pack_start(self.who, True, True, 0)
+        self.add(self.when)
+        self.who.add(caption(row["name"], "board-author", max_width_chars=24))
+        instance = row["instance"]
+        if row["source"] != "local":
+            instance = row["source"] + " · " + instance
+        self.who.pack_start(identity_label(instance), True, True, 0)
+        if row["state"]:
+            state = badge(row["state"])
+            state.set_halign(Gtk.Align.END)
+            self.when.add(state)
+        self.when.add(label(timestamp(row["sent"]), "board-meta", xalign=1))
+
+    def do_size_allocate(self, allocation):
+        compact = allocation.width < 234 * text_scale(self)
+        orientation = Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL
+        if self.who.get_orientation() != orientation:
+            for group in (self.who, self.when):
+                group.set_orientation(orientation)
+                group.set_spacing(1 if compact else 8)
+        Gtk.Box.do_size_allocate(self, allocation)
 
 
 class BoardPage(Gtk.Box):
@@ -622,16 +652,7 @@ class BoardPage(Gtk.Box):
         line.add(avatar(row["name"], row["kind"]))
         content = _column(5)
         line.pack_start(content, True, True, 0)
-        sender = Gtk.Box(spacing=8)
-        sender.pack_start(caption(row["name"], "board-author", max_width_chars=16), False, False, 0)
-        identity = row["instance"]
-        if row["source"] != "local":
-            identity = row["source"] + " · " + identity
-        sender.pack_start(identity_label(identity), True, True, 0)
-        if row["state"]:
-            sender.add(badge(row["state"]))
-        sender.add(label(timestamp(row["sent"]), "board-meta"))
-        content.add(sender)
+        content.add(_Byline(row))
         if row["reply_to"]:
             reply = styled(Gtk.Button(relief=Gtk.ReliefStyle.NONE), "board-quote")
             preview = Gtk.Box(spacing=6)

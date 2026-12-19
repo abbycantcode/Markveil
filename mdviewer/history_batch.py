@@ -106,7 +106,11 @@ class ClipBatchWindow(Gtk.Window):
 
     def _build_review(self):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self.pages.add_named(page, "review")
+        self.review_scroll = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER, overlay_scrolling=False,
+        )
+        self.review_scroll.add(page)
+        self.pages.add_named(self.review_scroll, "review")
         self.review_panes = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, wide_handle=True)
         page.pack_start(self.review_panes, True, True, 0)
 
@@ -128,13 +132,15 @@ class ClipBatchWindow(Gtk.Window):
 
         preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.review_panes.pack2(preview, resize=True, shrink=False)
-        controls = Gtk.Box(spacing=8)
-        preview.pack_start(controls, False, False, 0)
-        preview_label = Gtk.Label(label="Markdown preview", xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.preview_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        preview.pack_start(self.preview_controls, False, False, 0)
+        preview_label = Gtk.Label(label="Markdown preview", xalign=0, wrap=True)
         preview_label.get_style_context().add_class("capture-pane-title")
-        controls.pack_start(preview_label, True, True, 0)
+        self.preview_controls.pack_start(preview_label, True, True, 0)
         self.style = _selector("Clip format", FORMATS)
-        controls.add(self.style)
+        self.style.get_cells()[0].set_property("ellipsize", Pango.EllipsizeMode.END)
+        self.style.set_valign(Gtk.Align.CENTER)
+        self.preview_controls.pack_start(self.style, False, False, 0)
         self.preview = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
                                     top_margin=10, bottom_margin=10, left_margin=12, right_margin=12,
                                     pixels_above_lines=2, pixels_below_lines=2)
@@ -142,11 +148,11 @@ class ClipBatchWindow(Gtk.Window):
         self.preview.get_style_context().add_class("clipboard-preview")
         preview.pack_start(_scroll(self.preview, preview=True), True, True, 0)
 
-        details = Gtk.Expander(label="Source and annotation")
+        self.annotation = Gtk.Expander(label="Source and annotation")
         fields = Gtk.Grid(row_spacing=6, column_spacing=10, margin_top=8)
         fields.get_style_context().add_class("capture-fields")
-        details.add(fields)
-        page.pack_start(details, False, False, 0)
+        self.annotation.add(fields)
+        page.pack_start(self.annotation, False, False, 0)
         self.details = {}
         for row, (key, label) in enumerate((
             ("title", "Source title"), ("url", "Source URL"), ("annotation", "Annotation"),
@@ -163,17 +169,22 @@ class ClipBatchWindow(Gtk.Window):
 
         destination = Gtk.Box(spacing=8)
         page.pack_start(destination, False, False, 0)
-        destination_label = Gtk.Label(label="Destination", xalign=0)
+        destination_label = Gtk.Label(label="Destination", xalign=0, valign=Gtk.Align.START)
         destination_label.get_style_context().add_class("capture-field-name")
-        destination.add(destination_label)
+        destination_label.set_margin_top(7)
+        destination.pack_start(destination_label, False, False, 0)
+        self.destination_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        destination.pack_start(self.destination_controls, True, True, 0)
         self.destination = _selector("Destination", {
             "new": "New note", "append": "Append to note", "project": "Send to project",
         })
+        self.destination.get_cells()[0].set_property("ellipsize", Pango.EllipsizeMode.END)
         destination_label.set_mnemonic_widget(self.destination)
-        destination.add(self.destination)
+        self.destination_controls.pack_start(self.destination, False, False, 0)
         self.target = Gtk.ComboBoxText()
         self.target.get_cells()[0].set_property("ellipsize", Pango.EllipsizeMode.END)
-        destination.pack_start(self.target, True, True, 0)
+        self.target.set_no_show_all(True)
+        self.destination_controls.pack_start(self.target, True, True, 0)
         self.target.connect("changed", self._ready)
         self.destination.connect("changed", self._targets)
         self.style.connect("changed", self._render)
@@ -187,7 +198,10 @@ class ClipBatchWindow(Gtk.Window):
         wide = self.get_size()[0] >= 660
         if wide != self._review_wide:
             self._review_wide = wide
-            self.review_panes.set_orientation(Gtk.Orientation.HORIZONTAL if wide else Gtk.Orientation.VERTICAL)
+            orientation = Gtk.Orientation.HORIZONTAL if wide else Gtk.Orientation.VERTICAL
+            self.review_panes.set_orientation(orientation)
+            self.preview_controls.set_orientation(orientation)
+            self.destination_controls.set_orientation(orientation)
             self.review_panes.set_position(242 if wide else 156)
         return GLib.SOURCE_REMOVE
 
@@ -309,6 +323,7 @@ class ClipBatchWindow(Gtk.Window):
         self.header.set_title("Review clips")
         self.back.show()
         self.pages.set_visible_child_name("review")
+        self.review_scroll.get_vadjustment().set_value(0)
         self._order_rows(0)
         self._render()
         self._targets()
@@ -386,6 +401,7 @@ class ClipBatchWindow(Gtk.Window):
         self._ready()
 
     def _ready(self, *_):
+        self.target.set_tooltip_text(self.target.get_active_text())
         target = self.destination.get_active_id() == "new" or self.target.get_active_id()
         self.confirm.set_sensitive(bool(self.markdown and target))
 

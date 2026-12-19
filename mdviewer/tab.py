@@ -43,7 +43,7 @@ from mdviewer.clipboard import (  # noqa: E402
     write_clipboard_text,
 )
 from mdviewer.context_inspector import DocumentContextReport, analyze_document  # noqa: E402
-from mdviewer.controls import ActionMenu, icon_button  # noqa: E402
+from mdviewer.controls import ActionMenu, icon_button, text_scale  # noqa: E402
 from mdviewer.dialogs import (  # noqa: E402
     CommentEditorDialog,
     clipboard_history_button,
@@ -154,6 +154,82 @@ class _ReviewVersion:
         return f"Revision {self.revision}" if self.revision is not None else "Unsaved edits"
 
 
+class _DocumentNotice(Gtk.InfoBar):
+    """Place actions under the message when there is no room beside it."""
+
+    def __init__(self, message_type, breakpoint):
+        super().__init__(message_type=message_type)
+        self.breakpoint = breakpoint
+        self.layout = Gtk.Box(spacing=6)
+        self.get_content_area().pack_start(self.layout, True, True, 0)
+        self.get_action_area().set_no_show_all(True)
+        self.get_action_area().hide()
+        self.message = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+        self.layout.pack_start(self.message, True, True, 0)
+        self.actions = Gtk.Box(spacing=4, halign=Gtk.Align.END)
+        self.actions.get_style_context().add_class("notice-actions")
+        self.layout.add(self.actions)
+
+    def action(self, label, response):
+        button = Gtk.Button(label=label)
+        button.get_child().set_line_wrap(True)
+        button.get_child().set_justify(Gtk.Justification.CENTER)
+        button.connect("clicked", lambda _button: self.response(response))
+        self.actions.add(button)
+        return button
+
+    def fit(self, width):
+        compact = width < self.breakpoint
+        direction = Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL
+        if self.layout.get_orientation() != direction:
+            self.layout.set_orientation(direction)
+            self.message.set_width_chars(18 if compact else 12)
+            self.queue_resize()
+
+
+class _DocumentSplit(Gtk.Paned):
+    """Keep the chosen split across mode changes and tiny temporary allocations."""
+
+    def __init__(self, tab):
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, wide_handle=True)
+        self.tab = tab
+        self._extent = None
+        self._allocating = False
+        self.get_accessible().set_name("Editor and preview")
+        self.get_style_context().add_class("editor-divider")
+        self.connect("notify::position", self._remember_position)
+
+    def do_size_allocate(self, allocation):
+        split = self.tab.view_mode == "split" and not self.tab.diff_active
+        vertical = split and allocation.width < 680
+        direction = Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL
+        extent = (allocation.height if vertical else allocation.width) - 7
+        self._allocating = True
+        try:
+            if self.get_orientation() != direction:
+                self.set_orientation(direction)
+            size = (direction, extent) if split and extent > 0 else None
+            # GtkPaned scales the old handle position as it allocates. After
+            # changing axis that old extent belonged to the other dimension.
+            Gtk.Paned.do_size_allocate(self, allocation)
+            if size and self._extent != size:
+                self.set_position(round(extent * self.tab.split_ratio))
+            self._extent = size
+        finally:
+            self._allocating = False
+
+    def _remember_position(self, *_args):
+        if self._allocating or not self._extent or not self.get_mapped():
+            return
+        extent = self._extent[1]
+        if self.get_position() == round(extent * self.tab.split_ratio):
+            return
+        ratio = max(0.15, min(0.85, self.get_position() / extent))
+        self.tab.split_ratio = ratio
+        if self.tab._on_split_resized:
+            self.tab._on_split_resized(ratio)
+
+
 class DocumentTab(Gtk.Box):
     """Self-contained document studio tab with Preview, Split, Edit, Watch Mode, Diff, and Search."""
 
@@ -163,7 +239,7 @@ class DocumentTab(Gtk.Box):
         file_path: str | None = None,
         initial_text: str | None = None,
         display_name: str | None = None,
-        theme_id: str = "paper",
+        theme_id: str = "folio",
         zoom_level: float = 1.0,
         view_mode: str = "preview",
         readonly: bool = False,
@@ -181,6 +257,7 @@ class DocumentTab(Gtk.Box):
         restored: TabSnapshot | None = None,
         on_state_changed: Callable[[DocumentTab], None] | None = None,
         on_split_edit: Callable[[DocumentTab], None] | None = None,
+        on_split_resized: Callable[[float], None] | None = None,
         on_heading_changed: Callable[[DocumentTab], None] | None = None,
         on_cursor_changed: Callable[[DocumentTab], None] | None = None,
         on_open_file_request: Callable[[str, bool, str | None], None] | None = None,
@@ -290,7 +367,7 @@ class DocumentTab(Gtk.Box):
         self._full_preview_delay_ms = _SPLIT_DEBOUNCE_MS
         self._expected_base_uri: str = "about:blank"
         self._replace_mode: bool = False
-        self._pending_split_ratio: bool = False
+        self._on_split_resized = on_split_resized
         self._cleaned_up: bool = False
         self._selection_pane: str | None = None
         self._ctx_actions: list[Gio.SimpleAction] = []
@@ -311,6 +388,7 @@ class DocumentTab(Gtk.Box):
         self._on_document_replaced = on_document_replaced
 
         # Build UI components
+        self._tool_captions: list[tuple[int, Gtk.Label, Gtk.Image]] = []
         self._build_infobars()
         self._build_clipboard_bar(clipboard_was_html)
         self._build_watch_bar()
@@ -334,6 +412,10 @@ class DocumentTab(Gtk.Box):
                     text = disk.text
         self._record_revision(text)
         self._set_buffer_text(text, mark_clean=True)
+        if self.current_file and restored is None:
+            # New files open at the top. Anchors and restored cursors below
+            # can then move both the editor and its status to the requested line.
+            self.source_buffer.place_cursor(self.source_buffer.get_start_iter())
         if restored is not None and restored.dirty:
             self.dirty = True
             self.source_buffer.set_modified(True)
@@ -374,22 +456,50 @@ class DocumentTab(Gtk.Box):
     # ------------------------------------------------------------------
     # UI Construction
     # ------------------------------------------------------------------
+    def _responsive_action(self, button, icon, minimum, name=None):
+        """Keep one action and accelerator, changing only its presentation."""
+        label = button.get_child()
+        button.get_accessible().set_name(name or label.get_text())
+        button.remove(label)
+        image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU)
+        content = Gtk.Box(halign=Gtk.Align.CENTER)
+        for child in (label, image):
+            child.set_no_show_all(True)
+            content.add(child)
+        image.show()
+        content.show()
+        button.add(content)
+        self._tool_captions.append((minimum, label, image))
+
+    def do_get_preferred_width(self):
+        # Keep hidden tabs and wide toolbar labels from locking the whole
+        # notebook to the size of a desktop layout.
+        minimum, natural = Gtk.Box.do_get_preferred_width(self)
+        return min(minimum, 240), natural
+
+    def do_get_preferred_width_for_height(self, _height):
+        return self.do_get_preferred_width()
+
+    def do_size_allocate(self, allocation):
+        width = allocation.width / text_scale(self)
+        for minimum, label, icon in self._tool_captions:
+            label.set_visible(width >= minimum)
+            icon.set_visible(width < minimum)
+        self._conflict_infobar.fit(width)
+        self._remote_img_infobar.fit(width)
+        Gtk.Box.do_size_allocate(self, allocation)
+
     def _build_infobars(self) -> None:
         # 1. Conflict InfoBar (dirty + file changed externally)
-        self._conflict_infobar = Gtk.InfoBar()
-        self._conflict_infobar.set_message_type(Gtk.MessageType.WARNING)
-        self._conflict_label = Gtk.Label()
-        self._conflict_label.set_xalign(0.0)
-        self._conflict_label.set_line_wrap(True)
-        self._conflict_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self._conflict_infobar.get_content_area().pack_start(
-            self._conflict_label, True, True, 0
-        )
-        self._conflict_infobar.add_button("Discard & reload", 1)
-        self._conflict_infobar.add_button("Compare", 2)
-        self._keep_edits_btn = self._conflict_infobar.add_button("Allow overwrite", 3)
+        self._conflict_infobar = _DocumentNotice(Gtk.MessageType.WARNING, 675)
+        self._conflict_label = self._conflict_infobar.message
+        discard = self._conflict_infobar.action("Discard edits", 1)
+        discard.set_tooltip_text("Discard local edits and reload the version on disk")
+        compare = self._conflict_infobar.action("Compare", 2)
+        compare.set_tooltip_text("Compare your edits with the version on disk")
+        self._keep_edits_btn = self._conflict_infobar.action("Allow overwrite", 3)
         self._keep_edits_btn.set_tooltip_text("Allow your next save to replace this version on disk")
-        self._cancel_reload_btn = self._conflict_infobar.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        self._cancel_reload_btn = self._conflict_infobar.action("Cancel", Gtk.ResponseType.CANCEL)
         self._conflict_infobar.connect("response", self._on_conflict_response)
         self._conflict_infobar.show_all()
         self._conflict_infobar.set_no_show_all(True)
@@ -397,19 +507,13 @@ class DocumentTab(Gtk.Box):
         self.pack_start(self._conflict_infobar, False, False, 0)
 
         # 2. Remote Images Blocked InfoBar
-        self._remote_img_infobar = Gtk.InfoBar()
-        self._remote_img_infobar.set_message_type(Gtk.MessageType.INFO)
+        self._remote_img_infobar = _DocumentNotice(Gtk.MessageType.INFO, 510)
         self._remote_img_infobar.set_show_close_button(True)
-        self._remote_img_label = Gtk.Label(label="Remote images blocked for privacy.")
-        self._remote_img_label.set_xalign(0.0)
-        self._remote_img_label.set_line_wrap(True)
-        self._remote_img_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self._remote_img_infobar.get_content_area().pack_start(
-            self._remote_img_label, True, True, 0
-        )
+        self._remote_img_label = self._remote_img_infobar.message
+        self._remote_img_label.set_text("Remote images blocked for privacy.")
         self._remote_img_allow_buttons = (
-            self._remote_img_infobar.add_button("Load images", 1),
-            self._remote_img_infobar.add_button("Always allow", 2),
+            self._remote_img_infobar.action("Load images", 1),
+            self._remote_img_infobar.action("Always allow", 2),
         )
         self._remote_img_infobar.connect("response", self._on_remote_img_response)
         self._remote_img_infobar.show_all()
@@ -424,6 +528,7 @@ class DocumentTab(Gtk.Box):
         self._notice_label = Gtk.Label(label="")
         self._notice_label.set_xalign(0.0)
         self._notice_label.set_line_wrap(True)
+        self._notice_label.set_width_chars(13)
         self._notice_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self._notice_infobar.get_content_area().pack_start(
             self._notice_label, True, True, 0
@@ -471,6 +576,12 @@ class DocumentTab(Gtk.Box):
         copy_md_btn.connect("clicked", self._on_copy_markdown_clicked)
         self._clipboard_bar.pack_start(copy_md_btn, False, False, 0)
 
+        self._responsive_action(paste_btn, "edit-paste-symbolic", 300, "Paste as Markdown")
+        self._responsive_action(paste_plain_btn, "insert-text-symbolic", 515, "Paste as plain text")
+        self._responsive_action(self._clip_history_btn, "markveil-history-symbolic", 465, "Clipboard history")
+        self._responsive_action(self._keep_markdown, "markveil-note-symbolic", 385)
+        self._responsive_action(copy_md_btn, "edit-copy-symbolic", 435, "Copy Markdown")
+        self._keep_markdown.get_style_context().add_class("tool-action")
         self._clipboard_bar.show_all()
         self._clipboard_bar.set_no_show_all(True)
         if not self.clipboard_mode:
@@ -498,6 +609,8 @@ class DocumentTab(Gtk.Box):
             button.set_no_show_all(True)
             self._watch_bar.add(button)
 
+        self._responsive_action(self._watch_mark_btn, "object-select-symbolic", 295)
+        self._responsive_action(self._watch_since_btn, "markveil-split-symbolic", 295)
         self._watch_menu = ActionMenu("Watch options")
         self._watch_diff_btn = self._watch_menu.action("Last revision", self.show_last_revision_diff)
         self._watch_replace_mark = self._watch_menu.action("Mark reviewed", self.mark_reviewed)
@@ -540,6 +653,9 @@ class DocumentTab(Gtk.Box):
             action.get_style_context().add_class("review-action")
             action.set_no_show_all(True)
             self._diff_bar.add(action)
+        self._responsive_action(self._diff_mark, "object-select-symbolic", 340)
+        self._responsive_action(self._review_update, "view-refresh-symbolic", 340,
+                                "New revision available. Refresh diff")
         close = icon_button("window-close-symbolic", "Close diff")
         close.connect("clicked", lambda _: self.hide_diff_overlay())
         self._diff_bar.add(close)
@@ -561,7 +677,7 @@ class DocumentTab(Gtk.Box):
         self._search_entry = Gtk.Entry()
         self._search_entry.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "edit-find-symbolic")
         self._search_entry.set_placeholder_text("Find…")
-        self._search_entry.set_width_chars(8)
+        self._search_entry.set_width_chars(5)
         self._search_entry.set_size_request(100, -1)
         self._search_entry.get_accessible().set_name("Find in document")
         self._search_entry.connect("changed", self._on_search_changed)
@@ -604,7 +720,7 @@ class DocumentTab(Gtk.Box):
 
         self._replace_entry = Gtk.Entry()
         self._replace_entry.set_placeholder_text("Replace with…")
-        self._replace_entry.set_width_chars(8)
+        self._replace_entry.set_width_chars(6)
         self._replace_entry.get_accessible().set_name("Replace with")
         self._replace_entry.connect("activate", lambda _e: self.replace_current())
         self._replace_entry.connect("key-press-event", self._on_search_key_press)
@@ -620,6 +736,10 @@ class DocumentTab(Gtk.Box):
         rep_all_btn.connect("clicked", lambda _b: self.replace_all())
         self._replace_row.pack_start(rep_all_btn, False, False, 0)
 
+        rep_btn.set_tooltip_text("Replace the current match")
+        rep_all_btn.set_tooltip_text("Replace all matches")
+        self._responsive_action(rep_btn, "edit-find-replace-symbolic", 330)
+        self._responsive_action(rep_all_btn, "edit-select-all-symbolic", 260)
         self._replace_row.show_all()
         self._replace_row.set_no_show_all(True)
         self._replace_row.hide()
@@ -628,9 +748,7 @@ class DocumentTab(Gtk.Box):
         self.pack_start(self._search_revealer, False, False, 0)
 
     def _build_editor_and_preview(self) -> None:
-        self._paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
-        self._paned.connect("notify::position", self._on_paned_position_changed)
-        self._paned.connect("size-allocate", self._on_paned_size_allocate)
+        self._paned = _DocumentSplit(self)
 
         # Source editor (GtkSourceView)
         self.source_buffer = GtkSource.Buffer()
@@ -660,10 +778,10 @@ class DocumentTab(Gtk.Box):
         self.source_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         self.source_view.set_left_margin(16)
         self.source_view.set_right_margin(16)
-        self.source_view.set_top_margin(18)
+        self.source_view.set_top_margin(24)
         self.source_view.set_bottom_margin(18)
-        self.source_view.set_pixels_above_lines(1)
-        self.source_view.set_pixels_below_lines(1)
+        self.source_view.set_pixels_above_lines(2)
+        self.source_view.set_pixels_below_lines(2)
         self.source_view.set_pixels_inside_wrap(2)
         self.source_view.set_editable(not self.readonly)
         self.source_view.set_cursor_visible(not self.readonly)
@@ -721,6 +839,7 @@ class DocumentTab(Gtk.Box):
     def _on_source_context_menu(self, _view: GtkSource.View, menu: Gtk.Widget) -> None:
         if not isinstance(menu, Gtk.Menu):
             return
+        menu.get_style_context().add_class("markveil-menu")
 
         def add(label: str, action: Callable[[], None]) -> None:
             item = Gtk.MenuItem(label=label)
@@ -1460,14 +1579,12 @@ class DocumentTab(Gtk.Box):
             self._preview_scrolled.show_all()
             self._preview_scrolled.show()
             self._replace_row.hide()
-            self._pending_split_ratio = False
             if should_render:
                 self.render_preview(initial_scroll_ratio=self.scroll_ratio, local_edit=True)
         elif mode == "edit":
             self._preview_scrolled.hide()
             self._source_scrolled.show_all()
             self._source_scrolled.show()
-            self._pending_split_ratio = False
             if self._replace_mode and not self.readonly:
                 self._replace_row.show_all()
                 self._replace_row.show()
@@ -1480,12 +1597,6 @@ class DocumentTab(Gtk.Box):
             if self._replace_mode and not self.readonly:
                 self._replace_row.show_all()
                 self._replace_row.show()
-            alloc = self._paned.get_allocation()
-            if alloc.width > 100:
-                self._pending_split_ratio = False
-                self._paned.set_position(int(alloc.width * self.split_ratio))
-            else:
-                self._pending_split_ratio = True
             if should_render:
                 self.render_preview(initial_scroll_ratio=self.scroll_ratio, local_edit=True)
 
@@ -1493,20 +1604,6 @@ class DocumentTab(Gtk.Box):
             self._run_search_query()
         if notify:
             self._notify_state_changed()
-
-    def _on_paned_size_allocate(
-        self, paned: Gtk.Paned, allocation: Gdk.Rectangle
-    ) -> None:
-        if self._pending_split_ratio and self.view_mode == "split" and allocation.width > 100:
-            self._pending_split_ratio = False
-            paned.set_position(int(allocation.width * self.split_ratio))
-
-    def _on_paned_position_changed(self, paned: Gtk.Paned, _pspec: object) -> None:
-        if self.view_mode == "split" and not self._pending_split_ratio:
-            alloc = paned.get_allocation()
-            if alloc.width > 100:
-                ratio = paned.get_position() / float(alloc.width)
-                self.split_ratio = max(0.15, min(0.85, ratio))
 
     # ------------------------------------------------------------------
     # Editor Signals & Split Sync
@@ -2661,7 +2758,7 @@ class DocumentTab(Gtk.Box):
         self._conflict_label.set_text(
             "Reloading will discard your unsaved edits."
             if manual_reload else
-            "File changed on disk. Save a copy with Ctrl+Shift+S or choose which version to keep."
+            "File changed on disk. Save a copy with Ctrl+Shift+S."
         )
         self._keep_edits_btn.set_visible(not manual_reload)
         self._cancel_reload_btn.set_visible(manual_reload)

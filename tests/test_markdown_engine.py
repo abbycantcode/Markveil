@@ -341,7 +341,7 @@ def test_render_markdown_compat_and_body_html_override() -> None:
     wrapped = render_document(
         "",
         file_kind="diff",
-        theme="obsidian",
+        theme="tokyo-night",
         body_html_override='<div class="diff-report"><ins>added</ins><script>bad()</script></div>',
     )
     assert '<div class="diff-report"><ins>added</ins></div>' in wrapped.html
@@ -597,7 +597,7 @@ def test_client_js_helpers_and_theme_css_invariants() -> None:
     assert "mdv-line-highlight" in js
     assert "(preamble)" in js
 
-    for theme_id in ("folio", "paper", "obsidian", "sepia", "nordic"):
+    for theme_id in themes.THEME_ORDER:
         css = themes.get_document_css(theme_id)
         for cls in (
             ".mdv-agentic-strip",
@@ -611,16 +611,11 @@ def test_client_js_helpers_and_theme_css_invariants() -> None:
             assert cls in css, f"Missing {cls} in theme {theme_id}"
         copy_btn_block = css.split(".code-copy-btn {")[1].split("}")[0]
         assert "user-select: none;" in copy_btn_block
-        assert "Bitstream Charter" in css
-        assert "IBM Plex Sans" in css
-        assert "JetBrains Mono" in css
-
-    # Verify sacred theme backgrounds are untouched.
-    assert themes.THEMES["folio"].bg == "#FAFAF2"
-    assert themes.THEMES["paper"].bg == "#FCFCFA"
-    assert themes.THEMES["obsidian"].bg == "#0E1116"
-    assert themes.THEMES["sepia"].bg == "#F8F3E6"
-    assert themes.THEMES["nordic"].bg == "#1A1F29"
+        spec = themes.THEMES[theme_id]
+        assert f"--bg-color: {spec.bg};" in css
+        assert f"--text-color: {spec.text};" in css
+        assert f"--accent-color: {spec.accent};" in css
+        assert "Inter" in css and "JetBrains Mono" in css
 
 
 def test_duplicate_headings_fast_slugs_match_toc_parity() -> None:

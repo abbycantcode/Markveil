@@ -2,12 +2,55 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
 
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import Gtk, Pango  # noqa: E402
+
+
+def text_scale(widget: Gtk.Widget) -> float:
+    """Adjust caption breakpoints for the desktop's larger text setting."""
+    return max(1.0, widget.get_settings().get_property("gtk-xft-dpi") / (96 * 1024))
+
+
+def fit_dialog_width(dialog: Gtk.Dialog, *, max_width: int = 560) -> None:
+    """Fit the initial message and actions to the visible parent window."""
+    cancel = (dialog.get_widget_for_response(Gtk.ResponseType.CANCEL)
+              or dialog.get_widget_for_response(Gtk.ResponseType.CLOSE))
+    actions = cancel.get_parent() if cancel else None
+    if isinstance(actions, Gtk.ButtonBox):
+        for button in actions.get_children():
+            actions.set_child_non_homogeneous(button, True)
+    parent = dialog.get_transient_for()
+    if parent is None or not parent.get_mapped():
+        return
+    available = min(parent.get_size()[0], max_width)
+    default_width, default_height = dialog.get_default_size()
+    actions_width = actions.get_preferred_width()[0] + 32 if isinstance(actions, Gtk.ButtonBox) else 0
+    width = min(available, max(default_width, actions_width) if default_width > 0 else available)
+    if actions_width > width:
+        actions.set_orientation(Gtk.Orientation.VERTICAL)
+    if isinstance(dialog, Gtk.MessageDialog):
+        # Wrapping alone leaves GTK's natural width based on the entire message.
+        chars = max(10, int((width - 140) / (9 * text_scale(dialog))))
+        for label in dialog.get_message_area().get_children():
+            if isinstance(label, Gtk.Label):
+                label.set_line_wrap(True)
+                label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                label.set_max_width_chars(chars)
+    dialog.set_default_size(width, default_height)
+
+
+def register_icons() -> Path:
+    """Register the bundled symbolic artwork for all windows, even standalone pickers."""
+    icons = Path(__file__).resolve().parents[1] / "assets" / "icons"
+    theme = Gtk.IconTheme.get_default()
+    if theme is not None and str(icons) not in theme.get_search_path():
+        theme.append_search_path(str(icons))
+    return icons
 
 
 def icon_button(icon: str, name: str) -> Gtk.Button:

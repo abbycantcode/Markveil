@@ -11,6 +11,8 @@ from uuid import uuid4
 
 import pytest
 
+from mdviewer.themes import THEME_ORDER
+
 try:
     import gi
 
@@ -86,6 +88,13 @@ def _run_app_scenario(app, scenario: Callable[[object], None]) -> None:
 
     if errors:
         raise errors[0]
+
+
+def _widgets(widget):
+    yield widget
+    if isinstance(widget, Gtk.Container):
+        for child in widget.get_children():
+            yield from _widgets(child)
 
 
 def _relative_luminance(r: float, g: float, b: float) -> float:
@@ -210,7 +219,7 @@ def test_gui_studio_full_lifecycle(
         assert "xss-in-code-fence" in rendered_html
 
         # Theme switching across all curated themes
-        for theme_id in ("folio", "paper", "obsidian", "sepia", "nordic"):
+        for theme_id in THEME_ORDER:
             a.set_theme(theme_id)
             _pump_events(0.06)
             assert a.resolved_theme == theme_id
@@ -654,13 +663,6 @@ def test_launcher_resizes_and_reopens_recent_files(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     app = MarkdownViewerApp()
 
-    def labels(widget):
-        if isinstance(widget, Gtk.Label):
-            yield widget
-        elif isinstance(widget, Gtk.Container):
-            for child in widget.get_children():
-                yield from labels(child)
-
     def verify(a):
         launcher = a.welcome_view
         assert all(hint.get_mapped() for hint in launcher._shortcut_hints)
@@ -669,8 +671,9 @@ def test_launcher_resizes_and_reopens_recent_files(tmp_path, monkeypatch):
         assert a.window.get_size()[0] <= 400
         assert not any(hint.get_visible() for hint in launcher._shortcut_hints)
         actions = {"Open file…", "New document", "Open clipboard", "Resume work…", "Find Notes", "Inbox"}
-        assert actions <= {label.get_text() for label in labels(launcher)
-                           if label.get_mapped() and not label.get_layout().is_ellipsized()}
+        assert actions <= {label.get_text() for label in _widgets(launcher)
+                           if isinstance(label, Gtk.Label) and label.get_mapped()
+                           and not label.get_layout().is_ellipsized()}
         a.window.resize(980, 650)
         _pump_events()
         assert all(hint.get_mapped() for hint in launcher._shortcut_hints)
@@ -911,7 +914,7 @@ def test_editor_uses_readable_workspace_schemes(
     doc.write_text(
         "# Editor contrast\n\nPlain text and a [link](https://example.org).\n", encoding="utf-8"
     )
-    app = MarkdownViewerApp(LaunchOptions(files=[str(doc)], theme="paper"))
+    app = MarkdownViewerApp(LaunchOptions(files=[str(doc)], theme="folio"))
 
     def style_colors(scheme, name: str):
         tag = Gtk.TextTag()
@@ -921,7 +924,7 @@ def test_editor_uses_readable_workspace_schemes(
     def verify(a: MarkdownViewerApp) -> None:
         tab = a.get_active_tab()
         tab.set_view_mode("edit")
-        for theme_id in ("paper", "obsidian", "folio"):
+        for theme_id in THEME_ORDER:
             if a.resolved_theme != theme_id:
                 a.set_theme(theme_id)
             scheme = tab.source_buffer.get_style_scheme()
@@ -970,7 +973,7 @@ def test_dark_user_css_override_contrast_all_themes(
 
     from mdviewer.app import MarkdownViewerApp
     from mdviewer.cli import LaunchOptions
-    from mdviewer.themes import THEMES, THEME_ORDER
+    from mdviewer.themes import THEMES
 
     app = MarkdownViewerApp(LaunchOptions(files=[str(doc)]))
 
@@ -1214,6 +1217,12 @@ def test_agentic_env_sidebar_filtering_and_empty_clipboard(
         browser._list.emit("row-activated", last)
         assert a.get_active_tab().current_file == agents[-1].path
         assert a.get_active_tab().view_mode == "preview"
+        # A compact navigator gives the page the full window on activation.
+        # Discovery for the new project is deferred until we reopen it.
+        assert not a.sidebar.get_visible()
+        a.action_toggle_sidebar()
+        _pump_events(0.06)
+        assert browser.get_mapped()
         pending[-1](catalog)
         _pump_events(0.06)
 
@@ -1383,7 +1392,7 @@ def test_html_clipboard_history_badge_rendering(
             popover.emit("show")
             labels = [
                 child.get_label()
-                for child in popover.get_child().get_children()
+                for child in _widgets(popover)
                 if isinstance(child, Gtk.ModelButton)
             ]
             assert "[HTML → MD] # Converted Heading" in labels
@@ -2500,56 +2509,61 @@ def test_excerpt_selection_preserves_source_range_and_split_provenance():
         tab.source_view.grab_focus()
         buffer = tab.source_buffer
         # Keep both selections alive even under X11 PRIMARY ownership changes.
-        buffer.remove_selection_clipboard(Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY))
-        buffer.select_range(buffer.get_iter_at_line(5), buffer.get_iter_at_line(2))
-        menu = Gtk.Menu()
-        tab.source_view.emit("populate-popup", menu)
-        item, = [
-            child for child in menu.get_children()
-            if child.get_label() == "Add selection to note…"
-        ]
-        item.activate()
-        assert len(captured) == 1
-        source = captured.pop()
-        assert source.quote == "\tα  \n\n    β  \n"
-        assert (source.start_line, source.end_line) == (3, 5)
-        assert source.source_label == "My draft"
-        assert source.source_path is None
+        primary = Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY)
+        buffer.remove_selection_clipboard(primary)
+        try:
+            buffer.select_range(buffer.get_iter_at_line(5), buffer.get_iter_at_line(2))
+            menu = Gtk.Menu()
+            tab.source_view.emit("populate-popup", menu)
+            item, = [
+                child for child in menu.get_children()
+                if child.get_label() == "Add selection to note…"
+            ]
+            item.activate()
+            assert len(captured) == 1
+            source = captured.pop()
+            assert source.quote == "\tα  \n\n    β  \n"
+            assert (source.start_line, source.end_line) == (3, 5)
+            assert source.source_label == "My draft"
+            assert source.source_path is None
 
-        tab.webview.grab_focus()
-        selected = []
-        tab._eval_js(
-            """(() => {
-                const range = document.createRange();
-                range.selectNodeContents(document.querySelector('.markdown-container code'));
-                window.getSelection().addRange(range);
-                return window.getSelection().toString();
-            })()""",
-            selected.append,
-        )
-        _wait_for(lambda: selected, "WebKit did not return the selected code")
-        assert selected[0].startswith("α") and selected[0].endswith("\n")
-        assert buffer.get_has_selection()
-        studio.window.set_focus(None)
-        tab.request_add_excerpt()
-        _wait_for(lambda: captured, "menu action did not use the preview selection")
-        preview = captured.pop()
-        assert preview.quote == selected[0]
-        assert preview.heading == "Section"
-        assert preview.start_line is preview.end_line is None
+            tab.webview.grab_focus()
+            selected = []
+            tab._eval_js(
+                """(() => {
+                    const range = document.createRange();
+                    range.selectNodeContents(document.querySelector('.markdown-container code'));
+                    window.getSelection().addRange(range);
+                    return window.getSelection().toString();
+                })()""",
+                selected.append,
+            )
+            _wait_for(lambda: selected, "WebKit did not return the selected code")
+            assert selected[0].startswith("α") and selected[0].endswith("\n")
+            assert buffer.get_has_selection()
+            studio.window.set_focus(None)
+            tab.request_add_excerpt()
+            _wait_for(lambda: captured, "menu action did not use the preview selection")
+            preview = captured.pop()
+            assert preview.quote == selected[0]
+            assert preview.heading == "Section"
+            assert preview.start_line is preview.end_line is None
 
-        menu = WebKit2.ContextMenu.new()
-        hit_test = WebKit2.HitTestResult(context=WebKit2.HitTestResultContext.SELECTION)
-        event = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
-        tab.webview.emit("context-menu", menu, event, hit_test)
-        item, = [
-            child for child in menu.get_items()
-            if child.get_gaction() is not None
-            and child.get_gaction().get_name() == "add-selection-to-note"
-        ]
-        item.get_gaction().activate(None)
-        _wait_for(lambda: captured, "preview context-menu action did not collect the quote")
-        assert captured.pop() == preview
+            menu = WebKit2.ContextMenu.new()
+            hit_test = WebKit2.HitTestResult(context=WebKit2.HitTestResultContext.SELECTION)
+            event = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+            tab.webview.emit("context-menu", menu, event, hit_test)
+            item, = [
+                child for child in menu.get_items()
+                if child.get_gaction() is not None
+                and child.get_gaction().get_name() == "add-selection-to-note"
+            ]
+            item.get_gaction().activate(None)
+            _wait_for(lambda: captured, "preview context-menu action did not collect the quote")
+            assert captured.pop() == preview
+        finally:
+            # GtkTextView balances its own registration when it unrealizes.
+            buffer.add_selection_clipboard(primary)
 
     _run_app_scenario(app, verify)
 
@@ -2726,6 +2740,50 @@ def test_offline_math_and_diagram_render_in_webkit(tmp_path, monkeypatch):
         assert evaluate("!!document.querySelector('.katex-inline-math .katex')") == "true"
         assert evaluate("!!document.querySelector('.katex-display-math .katex-display')") == "true"
         assert evaluate("document.querySelector('a[href=\"guide.md\"]').title") == "Cost $n$"
+
+    _run_app_scenario(app, verify)
+
+
+def test_wide_diagram_reaches_its_native_scale_and_resets_after_resize(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    diagram = " --> ".join(f"N{i}[Step {i}]" for i in range(12))
+    path = tmp_path / "plan.md"
+    path.write_text(f"# Long diagram\n\n```mermaid\ngraph LR\n{diagram}\n```\n")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(path)]))
+    app.config.window_width = 410
+    app.config.sidebar_visible = False
+
+    def verify(studio):
+        tab = studio.get_active_tab()
+
+        def evaluate(script):
+            result = []
+            tab._eval_js(script, result.append)
+            _wait_for(lambda: bool(result), "No diagram evaluation")
+            return result[0]
+
+        _wait_for(lambda: evaluate("!!document.querySelector('.mermaid-toolbar')") == "true",
+                  "Diagram controls were not attached", timeout=15)
+        assert evaluate("""(() => {
+            const svg = document.querySelector('.mermaid svg');
+            const area = document.querySelector('.mermaid-viewport');
+            const buttons = document.querySelectorAll('.mermaid-toolbar-btn');
+            if (area.scrollWidth > area.clientWidth + 1 || svg.viewBox.baseVal.width < innerWidth * 3) return false;
+            for (let i = 0; i < 20; ++i) buttons[2].click();
+            return Math.abs(svg.getBoundingClientRect().width / svg.viewBox.baseVal.width - 2.5) < .01
+                && buttons[2].disabled && area.tabIndex === 0 && area.scrollWidth > area.clientWidth
+                && document.documentElement.scrollWidth <= innerWidth + 1;
+        })()""") == "true"
+        studio.window.resize(780, 620)
+        _pump_events(.25)
+        assert evaluate("""(() => {
+            document.querySelectorAll('.mermaid-toolbar-btn')[1].click();
+            const area = document.querySelector('.mermaid-viewport');
+            return area.clientWidth > 500 && area.scrollWidth <= area.clientWidth + 1 && area.tabIndex < 0;
+        })()""") == "true"
 
     _run_app_scenario(app, verify)
 
@@ -3003,3 +3061,279 @@ def test_boards_restore_reading_position_and_keyboard_focus(tmp_path, monkeypatc
         assert adj.get_value() == 210
 
     _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[], workspace="boards")), verify)
+
+
+def test_document_split_remembers_drag_across_compact_navigation(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    doc = tmp_path / "plan.md"
+    doc.write_text("# Plan\n\nText\n" * 35, encoding="utf-8")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(doc)], mode="split"))
+    app.config.sidebar_width = 284
+    app.config.sidebar_visible = True
+    app.config.window_width = 1250
+
+    def verify(a):
+        tab = a.get_active_tab()
+        assert tab.source_buffer.props.cursor_position == 0
+        assert tab._paned.get_orientation() == Gtk.Orientation.HORIZONTAL
+        tab._paned.set_position(328)
+        _pump_events()
+        saved = a.config.split_ratio
+        assert .3 < saved < .43
+        assert a.config.sidebar_width == 284
+        assert tab._source_scrolled.get_allocated_width() == 328
+
+        def assert_ratio(dimension):
+            first = dimension(tab._source_scrolled)
+            second = dimension(tab._preview_scrolled)
+            assert first / (first + second) == pytest.approx(saved, abs=.01)
+            assert a.config.split_ratio == pytest.approx(saved)
+            assert a.config.sidebar_width == 284
+
+        a.window.resize(540, 670)
+        _pump_events(.2)
+        assert tab._paned.get_orientation() == Gtk.Orientation.VERTICAL
+        assert_ratio(Gtk.Widget.get_allocated_height)
+        a.window.resize(400, 640)
+        _pump_events(.2)
+        assert a.window.get_size()[0] <= 400
+        assert not a.sidebar.get_visible() and a.config.sidebar_visible
+        assert_ratio(Gtk.Widget.get_allocated_height)
+        a.action_toggle_sidebar()
+        _pump_events()
+        assert a.sidebar.get_mapped()
+        assert not tab.get_mapped()
+        a.action_open_search()
+        _pump_events()
+        assert tab.get_mapped() and not a.sidebar.get_mapped()
+        a.action_toggle_sidebar()
+        a.open_file(str(doc))
+        _pump_events()
+        assert tab.get_mapped() and not a.sidebar.get_mapped()
+        a.window.resize(1250, 740)
+        _pump_events(.2)
+        assert a.sidebar.get_mapped() and a.sidebar.get_allocated_width() == 284
+        assert tab._paned.get_orientation() == Gtk.Orientation.HORIZONTAL
+        assert_ratio(Gtk.Widget.get_allocated_width)
+        for mode in ("preview", "edit", "split"):
+            tab.set_view_mode(mode)
+            _pump_events()
+        assert_ratio(Gtk.Widget.get_allocated_width)
+
+    _run_app_scenario(app, verify)
+
+
+def test_secondary_tools_do_not_lock_the_window_size(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    doc = tmp_path / "revision.md"
+    doc.write_text("# Review\n")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(doc)], mode="split", watch=True))
+    app.config.sidebar_visible = True
+    app.config.window_width = 1200
+
+    def verify(a):
+        def resize(width):
+            a.window.resize(width, 635)
+            _pump_events(.22)
+            assert a.window.get_size()[0] <= width
+            assert a.window.get_size()[1] <= 640
+            assert a.config.sidebar_width == 324
+
+        tab = a.get_active_tab()
+        a._main_paned.set_position(324)
+        tab.open_search(replace=True)
+        resize(400)
+        assert tab._search_entry.get_allocated_width() >= 100
+        assert tab._replace_row.get_mapped()
+        tab.source_buffer.insert_at_cursor("Local edit\n")
+        doc.write_text("# Changed on disk\n")
+        _wait_for(tab._keep_edits_btn.get_mapped, "Watch did not surface the incoming revision")
+        assert tab._conflict_infobar.get_mapped()
+        tab.reload_from_disk()
+        _pump_events(.12)
+        assert tab._cancel_reload_btn.get_mapped()
+        resize(1200)
+        assert a.sidebar.get_allocated_width() == 324
+        clip = a.open_text_tab(text="# Clip", display_name="Clipboard.md", clipboard_mode=True,
+                               clipboard_was_html=True)
+        resize(540)
+        assert clip._keep_markdown.get_mapped() and clip._clip_history_btn.get_mapped()
+        assert not clip._clipboard_status_lbl.get_layout().is_ellipsized()
+        remote = a.open_text_tab(text="![Photo](https://example.org/remote.png)", display_name="Remote.md")
+        resize(400)
+        assert remote._remote_img_infobar.get_mapped()
+        assert all(button.get_mapped() for button in remote._remote_img_allow_buttons)
+        resize(1260)
+        assert a.sidebar.get_allocated_width() == 324
+        assert tab.dirty and tab._conflict_infobar.get_visible()
+
+    _run_app_scenario(app, verify)
+
+
+def test_larger_text_reflows_dense_controls_and_clip_history(tmp_path, monkeypatch):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.clipboard import get_clipboard_history
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    doc = tmp_path / "changes.md"
+    doc.write_text("# Review\n")
+    history = get_clipboard_history()
+    settings = Gtk.Settings.get_default()
+    previous = settings.get_property("gtk-xft-dpi")
+
+    def verify(app):
+        def resize(width):
+            app.window.resize(width, 640)
+            _pump_events(.2)
+            assert app.window.get_size()[0] <= width
+
+        def assert_buttons_fit(bar):
+            spans = []
+            for widget in _widgets(bar):
+                if not isinstance(widget, Gtk.Button) or not widget.get_mapped():
+                    continue
+                x, y = widget.translate_coordinates(app.window, 0, 0)
+                end = x + widget.get_allocated_width()
+                assert 0 <= x < end <= app.window.get_allocated_width()
+                spans.append((y, x, end))
+            for (y, _, end), (next_y, start, _) in zip(sorted(spans), sorted(spans)[1:]):
+                assert y != next_y or end <= start
+
+        resize(400)
+        home = app.welcome_view
+        assert home._layout.get_orientation() == Gtk.Orientation.VERTICAL
+        assert home._layout.get_allocated_width() <= 400
+        tab = app.open_file(str(doc))
+        tab.set_view_mode("split")
+        tab.set_watch_enabled(True)
+        tab.source_buffer.insert_at_cursor("editing ")
+        resize(340)
+        assert_buttons_fit(app.window.get_titlebar())
+        assert app._menu_watch.get_visible() and app._menu_find.get_visible()
+        assert app._save_btn.get_mapped()
+        doc.write_text("# Updated\n")
+        _wait_for(tab._keep_edits_btn.get_mapped, "No external change notice")
+        _pump_events(.2)
+        assert_buttons_fit(tab._conflict_infobar)
+        resize(540)
+        assert not app.sidebar.get_visible()
+        assert_buttons_fit(tab._conflict_infobar)
+        clip = app.open_text_tab(text="Draft", display_name="Clipboard.md", clipboard_mode=True,
+                                 clipboard_was_html=True)
+        resize(400)
+        assert_buttons_fit(clip._clipboard_bar)
+        assert clip._preview_scrolled.get_allocated_width() <= 400
+        for index in range(10):
+            history.record(f"Review {index} " + "A long caption " * 15, was_html=index % 2 == 0)
+        clip._clip_history_btn.set_active(True)
+        _pump_events(.3)
+        popup = clip._clip_history_btn.get_popover()
+        assert popup.get_mapped() and popup.get_allocated_width() <= 400
+        scroll = popup.get_child()
+        assert scroll.get_vadjustment().get_upper() > scroll.get_vadjustment().get_page_size()
+        buttons = [child for child in _widgets(popup) if isinstance(child, Gtk.ModelButton)]
+        assert len(buttons) == 12 and buttons[-1].get_label() == "Clear History"
+        buttons[1].clicked()
+        assert clip.get_text().startswith("Review 9 ")
+
+    try:
+        history.clear()
+        settings.set_property("gtk-xft-dpi", 144 * 1024)
+        _run_app_scenario(MarkdownViewerApp(), verify)
+    finally:
+        history.clear()
+        settings.set_property("gtk-xft-dpi", previous)
+
+
+def test_compact_studio_dialogs_and_agent_answer_lifecycle(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from mdviewer import dialogs
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    agent = SimpleNamespace(id="example", name="Local agent")
+    monkeypatch.setattr(dialogs, "detect_installed_agents", lambda: [agent])
+    jobs = []
+    cancelled = []
+
+    def run_agent(**params):
+        jobs.append(params)
+        return SimpleNamespace(cancel=lambda: cancelled.append(params["question"]))
+
+    monkeypatch.setattr(dialogs, "run_agent_async", run_agent)
+    app = MarkdownViewerApp(LaunchOptions(files=[]))
+    app.config.window_width = 400
+    app.config.window_height = 680
+
+    def verify(a):
+        def fit(dialog):
+            _pump_events()
+            assert dialog.get_size()[0] <= 400
+            assert dialog.get_size()[1] <= 680
+
+        prefs = dialogs.PreferencesDialog(a.window, a.config)
+        try:
+            fit(prefs)
+            for theme in (*THEME_ORDER, "auto"):
+                prefs._theme_combo.set_active_id(theme)
+                assert prefs.get_values()["theme"] == theme
+            assert a.config.theme == "folio"
+        finally:
+            prefs.destroy()
+
+        keys = dialogs.ShortcutsDialog(a.window)
+        try:
+            fit(keys)
+            keys._filter.set_text("theme")
+            shown = [text for _, items in keys._commands for row, text in items if row.get_visible()]
+            assert len(shown) == 1 and "ctrl+t" in shown[0]
+            keys._filter.set_text("no such shortcut")
+            assert keys._empty.get_visible()
+        finally:
+            keys.destroy()
+
+        comment = dialogs.CommentEditorDialog(a.window, heading="Review", quote="sentence " * 400)
+        try:
+            fit(comment)
+            comment._split.set_position(175)
+            comment._textview.get_buffer().set_text("Updated")
+            _pump_events()
+            assert comment._split.get_position() == 175
+            assert comment.get_feedback() == "Updated"
+            assert comment.get_quote().count("sentence") == 400
+            assert comment._save_btn.get_sensitive() and not comment._validation_lbl.get_visible()
+        finally:
+            comment.destroy()
+
+        answers = []
+        ask = dialogs.AskAgentDialog(a.window, document_text="Example", file_path=None,
+                                      theme_id=a.resolved_theme,
+                                      on_open_in_tab=lambda name, answer: answers.append((name, answer)))
+        try:
+            fit(ask)
+            ask._question_entry.get_buffer().set_text("Summarize\nthis selection")
+            ask._ask_btn.clicked()
+            assert jobs[0]["question"] == "Summarize\nthis selection" and ask._cancel_btn.get_visible()
+            ask._cancel_btn.clicked()
+            assert cancelled == ["Summarize\nthis selection"] and ask._ask_btn.get_visible()
+            ask._on_preset_clicked("Review")
+            jobs[0]["dispatch"](lambda: jobs[0]["on_done"]("Stale"))
+            _pump_events()
+            assert not ask._last_answer
+            jobs[1]["on_done"]("## Result\n\nComplete")
+            a.set_theme("kanagawa")
+            assert ask._theme_id == "kanagawa" and ask._new_tab_btn.get_sensitive()
+            assert ask._answer_source == ask._last_answer
+            ask._new_tab_btn.clicked()
+            assert answers == [("document-agent.md", "## Result\n\nComplete")]
+        finally:
+            ask.destroy()
+
+    _run_app_scenario(app, verify)

@@ -7,14 +7,12 @@ from uuid import uuid4
 
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
-from mdviewer.config import load_config
-from mdviewer.controls import ActionMenu, icon_button
-from mdviewer.gtk_styles import build_gtk_css, detect_system_dark
+from mdviewer.controls import ActionMenu, fit_dialog_width, icon_button
+from mdviewer.gtk_styles import CaptureAppearance
 from mdviewer.history import MAX_PROJECTS, HistoryEntry, HistoryLimits
 from mdviewer.history_batch import ClipBatchWindow
 from mdviewer.history_shortcut import is_gnome, set_gnome_shortcut
 from mdviewer.notes_store import NoteStore
-from mdviewer.themes import resolve_theme_id
 
 if TYPE_CHECKING:
     from mdviewer.history_app import HistoryApplication
@@ -22,7 +20,10 @@ if TYPE_CHECKING:
 
 def _clip_metadata(entry: HistoryEntry) -> str:
     size = f"{entry.size:,} B" if entry.size < 1024 else f"{entry.size / 1024:,.1f} KiB"
-    return f"{entry.source}  ·  {size}"
+    breaks = entry.text.count("\n")
+    lines = breaks + int(not entry.text.endswith("\n"))
+    suffix = f"  ·  {lines:,} lines" if lines > 1 else ""
+    return f"{entry.source}  ·  {size}{suffix}"
 
 
 class _ProjectRow(Gtk.Box):
@@ -102,6 +103,7 @@ class HistoryContent:
     def _build_content(self) -> None:
         self.connect("destroy", self._cancel_refresh)
         self._refresh_source = 0
+        self._excerpt_query = ""
         self._preview_entry: HistoryEntry | None = None
         self._batch: ClipBatchWindow | None = None
 
@@ -220,8 +222,6 @@ class HistoryContent:
         self.state.get_style_context().add_class("clipboard-count")
         self.footer.pack_end(self.state, False, False, 0)
         layout.pack_end(self.footer, False, False, 0)
-        self._apply_theme()
-
     def _build_header(self) -> None:
         if self.embedded:
             self.actions = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
@@ -288,6 +288,9 @@ class HistoryContent:
         items.pack_start(Gtk.Separator(), False, False, 3)
         self._menu_action(items, "History limits…", self._show_limits)
         self.mirror_project_clips = Gtk.CheckButton(label="Also save project clips to clipboard history")
+        mirror_label = self.mirror_project_clips.get_child()
+        mirror_label.set_line_wrap(True)
+        mirror_label.set_max_width_chars(28)
         self.mirror_project_clips.set_tooltip_text("Applies while clipboard history capture is on and unpaused.")
         self.mirror_project_clips.connect("toggled", self._toggle_project_mirroring)
         items.pack_start(self.mirror_project_clips, False, False, 0)
@@ -339,20 +342,12 @@ class HistoryContent:
         preview.pack_start(scroll, True, True, 0)
         self.pages.add_named(preview, "preview")
 
-    def _apply_theme(self) -> None:
-        if self.embedded:
-            return
-        selection = load_config().theme
-        theme_id = resolve_theme_id(selection, system_dark=selection == "auto" and detect_system_dark())
-        if theme_id != self._theme_id:
-            self._css.load_from_data(build_gtk_css(theme_id).encode())
-            self._theme_id = theme_id
-
     def _search_hint_changed(self, *_args) -> None:
         self.search_hint.set_visible(self.search.has_focus() and not self.search.get_text())
 
     def focus_search(self) -> None:
-        self._apply_theme()
+        if not self.embedded:
+            self._appearance.refresh()
         if self._batch is not None:
             self._batch.present()
             return
@@ -379,19 +374,20 @@ class HistoryContent:
         if self._preview_entry is not None and self.app.history.find(self._preview_entry.text) is None:
             self._close_preview()
         prior = self._selected()
-        matches = self.app.history.search(self.search.get_text())
+        query = self.search.get_text()
+        matches = self.app.history.search(query)
         displayed = [row[2] for row in self.rows]
         if self.embedded and self._preview_entry is None and displayed and prior is displayed[0]:
             prior = None  # Follow new clips until the reader selects an older entry.
-        if displayed != matches:
+        if displayed != matches or query != self._excerpt_query:
             self.rows.clear()
             selected_path = None
+            self._excerpt_query = query
             for entry in matches:
-                excerpt = " ".join(entry.preview.split())
-                primary = GLib.markup_escape_text(excerpt)
+                primary = GLib.markup_escape_text(entry.excerpt(query))
                 metadata = GLib.markup_escape_text(_clip_metadata(entry))
-                markup = f'{primary}\n<span font="9">{metadata}</span>'
-                item = self.rows.append((markup, entry.source, entry))
+                markup = f'<span weight="semibold">{primary}</span>\n<span font="9">{metadata}</span>'
+                item = self.rows.append((markup, GLib.markup_escape_text(entry.source), entry))
                 if prior is not None and prior.text == entry.text:
                     selected_path = self.rows.get_path(item)
             if matches:
@@ -641,9 +637,11 @@ class HistoryContent:
         )
         dialog.get_style_context().add_class("markveil-window")
         dialog.get_style_context().add_class("capture-dialog")
+        dialog.set_default_size(448, -1)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         create = dialog.add_button("Create project", Gtk.ResponseType.OK)
         create.get_style_context().add_class("suggested-action")
+        fit_dialog_width(dialog)
         dialog.set_default_response(Gtk.ResponseType.OK)
         dialog.set_response_sensitive(Gtk.ResponseType.OK, False)
         form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
@@ -703,6 +701,7 @@ class HistoryContent:
         dialog.format_secondary_text(detail)
         confirm = dialog.add_button(label, Gtk.ResponseType.OK)
         confirm.get_style_context().add_class("destructive-action" if destructive else "suggested-action")
+        fit_dialog_width(dialog)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
 
         def respond(_dialog, response) -> None:
@@ -764,26 +763,30 @@ class HistoryContent:
         )
         dialog.get_style_context().add_class("markveil-window")
         dialog.get_style_context().add_class("capture-dialog")
+        dialog.set_default_size(448, 312)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         apply = dialog.add_button("Apply", Gtk.ResponseType.OK)
         apply.get_style_context().add_class("suggested-action")
+        fit_dialog_width(dialog)
         dialog.set_default_response(Gtk.ResponseType.OK)
         body = dialog.get_content_area()
-        grid = Gtk.Grid(row_spacing=10, column_spacing=12, margin=16)
-        body.add(grid)
+        form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
+        body.pack_start(form, False, False, 0)
         limits = self.app.history.limits
-        count = self._limit_field(grid, 0, "Entry count (1–1,000)", limits.count)
-        size = self._limit_field(grid, 1, "Item size in KiB (1–1,024)", limits.size_kib)
+        count = self._limit_field(form, "Entry count (1–1,000)", limits.count)
+        size = self._limit_field(form, "Item size in KiB (1–1,024)", limits.size_kib)
         budget = Gtk.Label(
             label="History keeps up to 16 MiB of text. Large entries can fill it before the count limit.",
             max_width_chars=40, wrap=True, xalign=0,
         )
         budget.get_style_context().add_class("capture-dialog-help")
-        grid.attach(budget, 0, 2, 2, 1)
+        form.pack_start(budget, False, False, 0)
         error = Gtk.Label(wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, xalign=0)
         error.get_style_context().add_class("capture-dialog-error")
         error.get_accessible().set_role(Atk.Role.STATUSBAR)
-        grid.attach(error, 0, 3, 2, 1)
+        error.set_no_show_all(True)
+        error.connect("notify::label", lambda label, _: label.set_visible(bool(label.get_text())))
+        form.pack_start(error, False, False, 0)
 
         def respond(_dialog, response) -> None:
             if response != Gtk.ResponseType.OK:
@@ -807,15 +810,17 @@ class HistoryContent:
         dialog.show_all()
 
     @staticmethod
-    def _limit_field(grid: Gtk.Grid, row: int, name: str, value: int) -> Gtk.Entry:
-        label = Gtk.Label(label=name, xalign=0)
+    def _limit_field(form: Gtk.Box, name: str, value: int) -> Gtk.Entry:
+        field = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        label = Gtk.Label(label=name, xalign=0, wrap=True)
         label.get_style_context().add_class("capture-field-name")
         entry = Gtk.Entry(text=str(value), input_purpose=Gtk.InputPurpose.DIGITS, max_length=8, width_chars=8)
         label.set_mnemonic_widget(entry)
         entry.get_accessible().set_name(name)
         entry.set_activates_default(True)
-        grid.attach(label, 0, row, 1, 1)
-        grid.attach(entry, 1, row, 1, 1)
+        field.pack_start(label, False, False, 0)
+        field.pack_start(entry, False, False, 0)
+        form.pack_start(field, False, False, 0)
         return entry
 
 
@@ -827,10 +832,6 @@ class Picker(HistoryContent, Gtk.ApplicationWindow):
         style = self.get_style_context()
         style.add_class("markveil-window")
         style.add_class("clipboard-picker")
-        self._theme_id = None
-        self._css = Gtk.CssProvider()
-        screen = self.get_screen()
-        Gtk.StyleContext.add_provider_for_screen(screen, self._css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
-        self.connect("destroy", lambda _window: Gtk.StyleContext.remove_provider_for_screen(screen, self._css))
+        self._appearance = CaptureAppearance(self)
         self.connect("key-press-event", self._window_key)
         self._build_content()

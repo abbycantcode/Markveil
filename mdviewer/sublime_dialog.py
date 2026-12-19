@@ -4,6 +4,7 @@ from pathlib import Path
 
 import gi
 
+from mdviewer.controls import fit_dialog_width
 from mdviewer.gtk_styles import install_note_header
 
 gi.require_version("Gtk", "3.0")
@@ -24,6 +25,7 @@ class SublimeImportDialog(Gtk.Dialog):
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
         accept = self.add_button("Import selected", Gtk.ResponseType.ACCEPT)
         accept.get_style_context().add_class("suggested-action")
+        fit_dialog_width(self, max_width=674)
         self.set_response_sensitive(Gtk.ResponseType.ACCEPT, False)
         box = self.get_content_area()
         box.set_border_width(14)
@@ -83,12 +85,14 @@ class SublimeImportDialog(Gtk.Dialog):
 
         if any(buffer.body is None for buffer in workspace.buffers):
             row = Gtk.Box(spacing=8)
-            help_text = Gtk.Label(label="File references can be searched in their original folder.",
+            help_text = Gtk.Label(label="Search file references with Find Notes.",
                                   wrap=True, xalign=0, max_width_chars=36)
             help_text.get_style_context().add_class("library-meta")
             row.pack_start(help_text, True, True, 0)
-            folder = Gtk.Button(label="Add folder to Find Notes…", relief=Gtk.ReliefStyle.NONE,
+            folder = Gtk.Button(label="Add folder…", relief=Gtk.ReliefStyle.NONE,
                                 valign=Gtk.Align.CENTER)
+            folder.set_tooltip_text("Add folder to Find Notes")
+            folder.get_accessible().set_name("Add folder to Find Notes")
             folder.connect("clicked", self._choose_folder, str(Path(workspace.identity).parent))
             row.add(folder)
             box.add(row)

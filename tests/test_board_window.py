@@ -527,6 +527,9 @@ def test_board_typography_and_controls_at_large_text_size(workspace):
         _pump(lambda: page.chat.get_allocated_width() == 400 and page.chat.get_mapped())
         assert not page.title_label.get_layout().is_ellipsized()
         assert not page.hint.get_layout().is_ellipsized()
+        byline = page.feed.get_children()[-1].message_text.get_parent().get_children()[0]
+        assert byline.who.get_orientation() == Gtk.Orientation.VERTICAL
+        assert all(not label.get_layout().is_ellipsized() for label in byline.who.get_children())
         for widget in (page.editor, page.work, page.send, page.copy_id):
             left, _ = widget.translate_coordinates(page, 0, 0)
             assert 0 <= left < left + widget.get_allocated_width() <= 400

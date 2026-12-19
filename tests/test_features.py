@@ -33,14 +33,14 @@ class TestConfig:
         legacy_path.write_text('{"theme": "nordic", "zoom_level": 1.4}\n', encoding="utf-8")
 
         loaded = config.load_config()
-        assert loaded.theme == "nordic"
+        assert loaded.theme == "nord"
         assert loaded.zoom_level == 1.4
         assert loaded.vim_editing is False
 
     def test_atomic_save_and_load_roundtrip(self, monkeypatch, tmp_path):
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
         cfg = config.AppConfig(
-            theme="obsidian",
+            theme="tokyo-night",
             zoom_level=1.25,
             window_width=1280,
             window_height=820,
@@ -66,7 +66,7 @@ class TestConfig:
         assert loaded == cfg
 
     def test_save_config_optional_fsync(self, tmp_path):
-        cfg = config.AppConfig(theme="paper")
+        cfg = config.AppConfig(theme="folio")
         target = tmp_path / "config.json"
 
         with mock.patch("mdviewer.config.os.fsync") as fsync_mock:
@@ -970,7 +970,7 @@ class TestCli:
         assert opts.readonly is True
         assert opts.line == 42
         assert opts.section == "Architecture"
-        assert opts.theme == "nordic"
+        assert opts.theme == "nord"
         assert opts.files == ["README.md", "PLAN.md"]
         assert opts.stdin_text is None
 
