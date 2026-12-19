@@ -200,11 +200,11 @@ Press `Ctrl+Shift+T` or choose **Workspace → Reopen closed tab** to reopen a s
 ## Watch and review demo
 
 <!-- markveil:demo -->
-In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edits side by side, marks the revision reviewed and resolves a comment. The pilot expands from 10% to 25% of readers and Sam takes the Friday handoff.
+In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edits side by side, marks the revision reviewed and opens a margin comment to resolve it. The pilot expands from 10% to 25% of readers and Sam takes the Friday handoff.
 
 <p align="center">
   <a href="docs/demo/markveil-watch-review.mp4">
-    <img src="docs/demo/markveil-watch-review.gif" alt="Watch highlights two saves. Since reviewed compares revisions 1 and 3 side by side. The reviewer marks revision 3 reviewed and resolves the handoff comment." width="100%" />
+    <img src="docs/demo/markveil-watch-review.gif" alt="Watch highlights two saves. Since reviewed compares revisions 1 and 3 side by side. The reviewer marks revision 3 reviewed and resolves the numbered handoff comment." width="100%" />
   </a>
 </p>
 
@@ -212,7 +212,7 @@ In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edit
 
 1. Open a file with `mdv -w PLAN.md` and choose **Mark reviewed**.
 2. Save a few edits in another editor. In Markveil, choose **Since reviewed**, then **Unified → Side by side**.
-3. Choose **Mark reviewed** to set the new starting point. If an edit answers a comment, open its **⋮** menu in **Comments** and choose **Resolve**.
+3. Choose **Mark reviewed** to set the new starting point. If an edit answers a comment, choose its number in the margin, then open its **⋮** menu in **Comments** and choose **Resolve**.
 
 ## Screenshots
 
@@ -229,8 +229,8 @@ In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edit
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/rose-pine-review-comments.png" alt="Two open comments and one resolved comment beside the search rollout plan in Rosé Pine" width="100%" />
-      <p><strong>Comments.</strong> Resolve feedback from each comment’s menu or export the review as a <code>*.review.md</code> file.</p>
+      <img src="docs/screenshots/rose-pine-review-comments.png" alt="Two numbered comments and a resolved comment beside the highlighted passage in Rosé Pine" width="100%" />
+      <p><strong>Comments.</strong> Choose a number in the margin to read a comment, resolve it from the menu or export the review as a <code>*.review.md</code> file.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/split-tokyo-night-editor.png" alt="Tokyo Night shows the Markdown source beside a live table and checklist, with the current line highlighted" width="100%" />

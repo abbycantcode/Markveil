@@ -9,6 +9,8 @@ navigation, and deterministic scroll/section/watch-follow restoration.
 from __future__ import annotations
 
 import json
+from functools import lru_cache
+from pathlib import Path
 
 from mdviewer.themes import get_mermaid_theme_vars, is_dark_theme, resolve_theme_id
 
@@ -16,6 +18,12 @@ from mdviewer.themes import get_mermaid_theme_vars, is_dark_theme, resolve_theme
 def _js_json(value: object) -> str:
     """Serialize a Python value as script-safe JSON (escaping </ sequences)."""
     return json.dumps(value, ensure_ascii=True).replace("</", "<\\/")
+
+
+@lru_cache(maxsize=1)
+def _review_script() -> str:
+    path = Path(__file__).resolve().parents[1] / "assets" / "scripts" / "review.js"
+    return path.read_text(encoding="utf-8")
 
 
 def get_client_js(
@@ -984,7 +992,23 @@ def get_client_js(
         }}
     }}
 
+    {_review_script()}
+    let reviews = null;
     window.__mdv = {{
+        reviewMarks: function(token, anchors) {{
+            if (token !== previewToken) return false;
+            if (!reviews && !anchors.length) return true;
+            if (!reviews) {{
+                reviews = reviewLayer(document.querySelector(".markdown-container"), function(id) {{
+                    postToGtk({{ type: "open-comment", token: previewToken, id: id }});
+                }});
+            }}
+            reviews.update(anchors);
+            return true;
+        }},
+        revealReview: function(token, id) {{
+            return token === previewToken && Boolean(reviews?.reveal(id));
+        }},
         setTheme: function(token, id, dark, background, css) {{
             const sheet = document.head.querySelector("style#markveil-theme");
             if (!sheet || token !== previewToken) return false;

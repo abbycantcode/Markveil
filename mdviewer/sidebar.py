@@ -439,7 +439,9 @@ class DocumentSidebar(Gtk.Box):
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
         self._comments_list = Gtk.ListBox()
-        self._comments_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self._comments_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self._comments_list.get_style_context().add_class("review-list")
+        self._comments_list.get_accessible().set_name("Review comments")
         self._comments_list.set_activate_on_single_click(True)
         self._comments_list.connect("row-activated", self._handle_comment_row_activated)
 
@@ -604,39 +606,50 @@ class DocumentSidebar(Gtk.Box):
             return
 
         metrics_card = self._add_context_card("Document metrics")
-        grid = Gtk.Grid(column_spacing=12, row_spacing=4)
-        rows_data = [
-            ("Words", f"{report.words:,}"),
-            ("Characters", f"{report.chars:,}"),
-            ("Size", _format_bytes(report.bytes_size)),
-            ("Lines", f"{report.lines:,}"),
-            (
-                "Reading time",
-                f"~{report.reading_minutes} min" if report.reading_minutes else "< 1 min",
-            ),
-        ]
-        for idx, (k, v) in enumerate(rows_data):
-            kl = Gtk.Label(label=k)
-            kl.set_line_wrap(True)
-            kl.get_style_context().add_class("muted-label")
-            kl.set_xalign(0.0)
-            vl = Gtk.Label(label=v)
-            vl.set_xalign(1.0)
-            vl.set_hexpand(True)
-            grid.attach(kl, 0, idx, 1, 1)
-            grid.attach(vl, 1, idx, 1, 1)
-        metrics_card.pack_start(grid, False, False, 0)
+        lead = Gtk.Box(spacing=8, homogeneous=True, margin_top=2, margin_bottom=4)
+        duration = f"~{report.reading_minutes} min" if report.reading_minutes else "< 1 min"
+        for name, value in (("Words", f"{report.words:,}"), ("Reading time", duration)):
+            metric = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            total = Gtk.Label(label=value, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            total.get_style_context().add_class("context-total")
+            total.set_tooltip_text(f"{name} · {value}")
+            caption = Gtk.Label(label=name, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+            caption.get_style_context().add_class("muted-label")
+            metric.add(total)
+            metric.add(caption)
+            lead.add(metric)
+        metrics_card.add(lead)
+
+        def metric_row(box, label, value, role=None):
+            row = Gtk.Box(spacing=8)
+            if role:
+                dot = Gtk.Label(label="●")
+                dot.get_style_context().add_class(role)
+                row.add(dot)
+            key = Gtk.Label(label=label, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+            key.get_style_context().add_class("muted-label")
+            row.pack_start(key, True, True, 0)
+            number = Gtk.Label(label=value, xalign=1)
+            number.get_style_context().add_class("context-number")
+            row.pack_end(number, False, False, 0)
+            box.add(row)
+
+        metric_row(metrics_card, "Characters", f"{report.chars:,}")
+        metric_row(metrics_card, "Size", _format_bytes(report.bytes_size))
+        metric_row(metrics_card, "Lines", f"{report.lines:,}")
 
         token_card = self._add_context_card("Estimated tokens")
-        for label, value in (
-            ("Total", report.est_tokens), ("Prose", report.prose_tokens), ("Code", report.code_tokens)
-        ):
-            row = Gtk.Box(spacing=8)
-            key = Gtk.Label(label=label)
-            key.get_style_context().add_class("muted-label")
-            row.pack_start(key, False, False, 0)
-            row.pack_end(Gtk.Label(label=f"{value:,}"), False, False, 0)
-            token_card.pack_start(row, False, False, 0)
+        metric_row(token_card, "Total", f"{report.est_tokens:,}")
+        total = report.prose_tokens + report.code_tokens
+        if total and report.code_tokens:
+            distribution = Gtk.ProgressBar(fraction=report.prose_tokens / total)
+            distribution.get_style_context().add_class("context-breakdown")
+            distribution.get_accessible().set_name("Prose share of estimated tokens")
+            distribution.set_tooltip_text(f"{report.prose_tokens / total:.0%} prose · "
+                                          f"{report.code_tokens / total:.0%} code")
+            token_card.add(distribution)
+        metric_row(token_card, "Prose", f"{report.prose_tokens:,}", "prose-key")
+        metric_row(token_card, "Code", f"{report.code_tokens:,}", "code-key")
 
         art = report.agentic_artifact
         if art is not None or report.is_skill_doc:
@@ -875,8 +888,10 @@ class DocumentSidebar(Gtk.Box):
         if not comments:
             return
 
-        for comment in comments:
+        for number, comment in enumerate(comments, 1):
             row = Gtk.ListBoxRow()
+            row.get_accessible().set_name(f"Comment {number}, {comment.heading}")
+            row.get_accessible().set_description(comment.feedback)
             row.comment_item = comment  # type: ignore[attr-defined]
             row.set_tooltip_text("Go to quoted passage" if comment.quote else "Go to section")
 
@@ -890,6 +905,11 @@ class DocumentSidebar(Gtk.Box):
                 done.get_style_context().add_class("resolved")
                 done.set_tooltip_text("Resolved")
                 hdr.add(done)
+            else:
+                marker = Gtk.Label(label=str(number), valign=Gtk.Align.CENTER)
+                marker.get_style_context().add_class("comment-index")
+                marker.set_tooltip_text(f"Open comment {number}")
+                hdr.add(marker)
             heading_lbl = Gtk.Label(label=comment.heading)
             heading_lbl.get_style_context().add_class("sidebar-section-title")
             heading_lbl.set_xalign(0.0)
@@ -933,6 +953,13 @@ class DocumentSidebar(Gtk.Box):
             self._comments_list.add(row)
 
         self._comments_list.show_all()
+
+    def focus_comment(self, comment_id: str) -> None:
+        for row in self._comments_list:
+            if row.comment_item.id == comment_id:
+                self._comments_list.select_row(row)
+                row.grab_focus()
+                return
 
     def _handle_add_comment(self, _btn: Gtk.Button) -> None:
         if self._on_add_comment:

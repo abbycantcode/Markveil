@@ -347,6 +347,25 @@ pre code, pre samp {
     background: var(--current-line);
     box-shadow: inset 3px 0 var(--accent-color);
 }
+/* Open review numbers stay in the page margin. The layer never changes the text
+   tree, copy/selection ranges or the scroll height. */
+.mdv-review-layer { position: absolute; inset: 0 0 auto; pointer-events: none; }
+.mdv-review-marker {
+    position: absolute;
+    pointer-events: auto;
+    border-radius: 50% 50% 50% 14%;
+    background: var(--accent-soft);
+    color: var(--accent-color);
+    padding: 0;
+    font: 650 11px/1 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+}
+.mdv-review-marker::before { content: attr(data-number); }
+.mdv-review-marker:hover, .mdv-review-marker.active, .mdv-review-marker:focus-visible {
+    background: var(--accent-color);
+    color: var(--accent-contrast);
+}
+::highlight(mdv-review-focus) { background: var(--mark-bg); color: var(--mark-text); }
 .mdv-comment-pill {
     display: none;
     position: fixed;
@@ -469,9 +488,34 @@ pre code, pre samp {
 details.diff-header { display: block; }
 .diff-labels { font-weight: 640; color: var(--heading-color); }
 .diff-stats { flex: none; font-variant-numeric: tabular-nums; }
-.diff-stat-add, .diff-stat-del { font-weight: 640; }
-.diff-stat-add { color: var(--diff-add-fg); }
-.diff-stat-del { color: var(--diff-del-fg); }
+div.diff-header .diff-stat-add, div.diff-header .diff-stat-del {
+    font-weight: 640;
+    border-radius: 5px;
+    padding: .08em .52em;
+    white-space: nowrap;
+}
+.diff-stat-add { color: var(--diff-add-fg); background: var(--diff-add-bg); }
+.diff-stat-del { color: var(--diff-del-fg); background: var(--diff-del-bg); }
+.diff-sides {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    background: var(--bg-color);
+}
+.diff-sides .diff-header { margin: 0; padding: .65em .8em; }
+.diff-sides .diff-header + .diff-header { border-left: 1px solid var(--border-color); }
+@media screen and (min-height: 330px) {
+    .diff-sides { position: sticky; top: 0; z-index: 2; border-bottom: 1px solid var(--border-color); }
+    .diff-hunk-heading { scroll-margin-top: 2.7rem; }
+    .diff-sides .diff-labels {
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+    }
+}
+@media (max-width: 580px) {
+    .diff-sides .diff-header { padding-inline: .35em; font-size: .81rem; gap: .3em; }
+}
 .diff-empty { color: var(--muted-color); margin: 15vh 0; text-align: center; }
 .diff-view > .diff-stats { padding-bottom: 1rem; }
 .diff-table, .diff-line {
@@ -528,6 +572,22 @@ details.diff-header { display: block; }
 del.diff-word { background: var(--diff-del-word-bg); }
 ins.diff-word { background: var(--diff-add-word-bg); text-underline-offset: .16em; }
 .diff-table .diff-line-ctx:hover td { background: var(--watch-bg-rest); }
+.diff-split .diff-line-del td.diff-ln:first-child,
+.diff-table:not(.diff-split) .diff-line-del td.diff-ln:first-child {
+    box-shadow: inset 2px 0 var(--diff-del-fg);
+}
+.diff-split .diff-line-add td.diff-ln:nth-child(3),
+.diff-table:not(.diff-split) .diff-line-add td.diff-ln:first-child {
+    box-shadow: inset 2px 0 var(--diff-add-fg);
+}
+
+/* A laptop can show a complete short section without reducing the reading size. */
+@media screen and (min-width: 620px) and (max-height: 770px) {
+    .markdown-container { padding-top: clamp(25px, 4vw, 40px); }
+    h2, h3, h4, h5, h6 { margin-block: 1.28em .48em; }
+    .table-wrapper { margin-block: 1.1em; }
+    th, td { padding-block: .57em; }
+}
 
 @media (max-width: 580px) {
     .diff-table { font-size: .8rem; line-height: 1.58; }
@@ -556,9 +616,10 @@ ins.diff-word { background: var(--diff-add-word-bg); text-underline-offset: .16e
     }
 }
 @media print {
+    ::highlight(mdv-review-focus) { background: transparent; color: inherit; }
     html, body { background: white !important; color-scheme: light !important; font-size: 11pt; }
     body .markdown-container { max-width: none !important; margin: 0; padding: 0 !important; }
-    .heading-anchor, .mdv-comment-pill, .code-copy-btn, .mermaid-toolbar { display: none !important; }
+    .mdv-review-layer, .heading-anchor, .mdv-comment-pill, .code-copy-btn, .mermaid-toolbar { display: none !important; }
     .table-wrapper, pre, .highlight, .mermaid-viewport, .katex-block { overflow: visible !important; }
     .table-wrapper table { table-layout: fixed; width: 100%; }
     .table-wrapper :is(th, td) { white-space: normal; overflow-wrap: anywhere; padding-inline: .5em; }

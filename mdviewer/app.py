@@ -1623,6 +1623,7 @@ class MarkdownViewerApp(Gtk.Application):
             on_open_file_request=self._on_tab_open_file_request,
             on_always_allow_remote=self._on_always_allow_remote,
             on_comment_added=self._on_tab_comment_added,
+            on_open_comment=None if self.quick_mode else self._open_review_marker,
             on_add_excerpt=self._review_excerpt,
             on_open_note=self.open_note,
             on_status_message=self.show_status_toast,
@@ -1941,8 +1942,15 @@ class MarkdownViewerApp(Gtk.Application):
             self._sheet.set_margin_bottom(0 if not framed or (
                 active and self.config.status_bar_visible and not self.quick_mode
             ) else 9)
-            self._content_stack.set_margin_top(8 if framed else 0)
-            self._content_stack.set_margin_bottom(8 if framed else 0)
+            tab = self.get_active_tab() if active else None
+            split = framed and tab and tab.view_mode == "split" and not tab.diff_active
+            style = self._sheet.get_style_context()
+            if split:
+                style.add_class("split-sheet")
+            else:
+                style.remove_class("split-sheet")
+            self._content_stack.set_margin_top(8 if framed and not split else 0)
+            self._content_stack.set_margin_bottom(8 if framed and not split else 0)
 
         finally:
             self._adjusting_sidebar = False
@@ -2087,6 +2095,7 @@ class MarkdownViewerApp(Gtk.Application):
 
             # Sidebar updates
             if self.sidebar is not None:
+                tab.sync_review_markers()
                 self.sidebar.update_outline(tab.headings, tab.current_file)
                 self.sidebar.set_active_heading(tab.active_heading_slug)
                 self.sidebar.update_context(tab.get_context_report)
@@ -2844,6 +2853,11 @@ class MarkdownViewerApp(Gtk.Application):
     def _on_always_allow_remote(self) -> None:
         self.config.allow_remote_images = True
         self._schedule_config_save()
+
+    def _open_review_marker(self, tab: DocumentTab, comment_id: str) -> None:
+        if self._workspace == "documents" and tab is self.get_active_tab():
+            self._on_tab_comment_added(tab)
+            self.sidebar.focus_comment(comment_id)
 
     def _on_tab_comment_added(self, _tab: DocumentTab) -> None:
         if not self.quick_mode and self.sidebar is not None:

@@ -557,12 +557,42 @@ label.markveil-tab-drag {
     border-bottom: 1px solid $border;
     padding: 7px 3px 12px;
 }
-.markveil-window .review-comment-card { padding: 8px 14px 12px; }
+.markveil-window .review-comment-card { padding: 7px 10px 12px; }
+.studio .review-list { padding: 2px 6px; }
+.studio .review-list row { border-radius: 8px; }
+.studio .review-list row:selected { color: $text; background: $bg; }
+.studio .review-list row:focus { outline-color: $accent_border; }
+.studio .review-list .comment-index {
+    background: $accent_soft;
+    color: $accent;
+    min-width: 20px;
+    min-height: 20px;
+    font-size: 8.5pt;
+    font-weight: 600;
+    border-radius: 10px 10px 10px 3px;
+    margin-right: 2px;
+}
+.studio .review-list row:selected .comment-index { background: $accent; color: $accent_contrast; }
 .markveil-window .review-quote {
     border-left: 2px solid $accent_border;
     padding: 1px 0 1px 9px;
     font-style: italic;
 }
+.studio .context-total {
+    color: $heading;
+    font-size: 14pt;
+    letter-spacing: -.55px;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+.studio .context-number { font-feature-settings: "tnum"; font-weight: 500; font-size: 9.5pt; }
+.studio .prose-key, .studio .code-key { color: $accent; font-size: 7pt; }
+.studio label.code-key { color: $syntax_keyword; }
+.studio .context-metric-card .context-breakdown trough { background: $syntax_keyword; }
+.studio .context-metric-card .context-breakdown progress { background: $accent; }
+.studio .context-metric-card .context-breakdown trough,
+.studio .context-metric-card .context-breakdown progress { border-radius: 2px; min-height: 6px; }
+.studio .token-sections progressbar trough, .studio .token-sections progressbar progress { border-radius: 2px; }
 .markveil-window .context-metric-card button { padding: 4px; font-size: 9.5pt; }
 
 /* Popovers are separate GTK windows. Never depend on the parent to set their ink. */
@@ -656,6 +686,31 @@ menu.markveil-menu, .markveil-window menu {
     background: linear-gradient($accent, $accent) center / 72px 3px no-repeat;
 }
 .markveil-window paned.editor-divider { background-color: $editor_bg; }
+/* In split view the two scroll surfaces meet the same margins as a single page.
+   The space between them is also the resize target. */
+.studio .document-sheet.split-sheet,
+.studio .split-sheet .sheets,
+.studio .split-sheet notebook, .studio .split-sheet notebook > stack,
+.studio .split-sheet paned.horizontal.editor-divider {
+    background: $surface;
+    box-shadow: none;
+}
+.studio .split-sheet .editor-divider .source-scrolled,
+.studio .split-sheet .editor-divider .preview-scrolled {
+    background: $bg;
+    border-radius: 12px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    box-shadow: 0 0 0 1px alpha($heading,.05), 0 2px 4px alpha(black,.04);
+}
+.studio .split-sheet .editor-divider .source-scrolled { background: $editor_bg; }
+.studio .split-sheet paned.horizontal.editor-divider > separator.wide {
+    background: linear-gradient(alpha($muted,.70), alpha($muted,.70)) center / 3px 30px no-repeat;
+}
+.studio .split-sheet paned.horizontal.editor-divider > separator.wide:hover,
+.studio .split-sheet paned.horizontal.editor-divider:focus > separator.wide {
+    background: linear-gradient($accent, $accent) center / 3px 72px no-repeat;
+}
 .markveil-window .token-sections row { padding: 7px 3px; }
 .markveil-window progressbar trough { background: $border; border: none; min-height: 4px; }
 .markveil-window progressbar progress { background: $accent; border: none; min-height: 4px; }

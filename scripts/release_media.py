@@ -154,7 +154,7 @@ def documents(current):
         (ROOT / README).read_text(),
         "demo",
         f"In this {SECONDS}-second recording of Markveil **v{current}**, the reviewer checks two edits "
-        "side by side, marks the revision reviewed and resolves a comment. The pilot expands from "
+        "side by side, marks the revision reviewed and opens a margin comment to resolve it. The pilot expands from "
         "10% to 25% of readers and Sam takes the Friday handoff.",
     )
     clipboard = caption(

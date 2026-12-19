@@ -286,6 +286,7 @@ class DocumentTab(Gtk.Box):
         on_open_file_request: Callable[[str, bool, str | None], None] | None = None,
         on_always_allow_remote: Callable[[], None] | None = None,
         on_comment_added: Callable[[DocumentTab], None] | None = None,
+        on_open_comment: Callable[[DocumentTab, str], None] | None = None,
         on_add_excerpt: Callable[[Excerpt], None] | None = None,
         on_open_note: Callable[[str], None] | None = None,
         on_status_message: Callable[[str], None] | None = None,
@@ -404,6 +405,8 @@ class DocumentTab(Gtk.Box):
         self._on_open_file_request = on_open_file_request
         self._on_always_allow_remote = on_always_allow_remote
         self._on_comment_added = on_comment_added
+        self._on_open_comment = on_open_comment
+        self._review_key = None
         self._on_add_excerpt = on_add_excerpt
         self._on_open_note = on_open_note
         self._on_status_message = on_status_message
@@ -1517,8 +1520,10 @@ class DocumentTab(Gtk.Box):
             if value != "true":
                 # A navigation or failed edit invalidates every dependent edit.
                 self.rerender_active_view()
-            elif method != "setTheme" and self.is_search_open() and self.view_mode == "preview":
-                self._run_search_query()
+            elif method != "setTheme":
+                self.sync_review_markers()
+                if self.is_search_open() and self.view_mode == "preview":
+                    self._run_search_query()
 
         self._eval_js(f"window.__mdv?.{method}(...{json.dumps(args)})", applied)
 
@@ -1957,6 +1962,13 @@ class DocumentTab(Gtk.Box):
                         "Copied to clipboard" if ok else "Failed to copy to clipboard"
                     )
 
+        elif msg_type == "open-comment":
+            item = payload.get("id")
+            if (self._on_open_comment and not self.diff_active and self._page_token()
+                    and payload.get("token") == self._page_token()
+                    and any(c.id == item and not c.resolved for c in self.review_session.list())):
+                self._on_open_comment(self, item)
+
         elif msg_type == "copy-heading":
             slug = str(payload.get("slug") or "")
             if slug:
@@ -2218,6 +2230,23 @@ class DocumentTab(Gtk.Box):
 
         self._request_selection(attach, pane=None)
 
+    def sync_review_markers(self) -> None:
+        """Send only unambiguous open anchors for the current page, never feedback."""
+        if (self._cleaned_up or not self._on_open_comment or self.diff_active or self.view_mode == "edit"
+                or not self.last_render_result or self.webview.is_loading()):
+            return
+        if not self._review_key and not len(self.review_session):
+            return
+        token = self.last_render_result.nonce
+        anchors = tuple((c.id, i, c.quote) for i, c in enumerate(self.review_session.list(), 1)
+                        if c.quote and not c.resolved)
+        if self._review_key == (token, anchors):
+            return
+        if self._review_key or anchors:
+            self._review_key = (token, anchors) if anchors else None
+            unique = [a for a in anchors if locate_quote(self._context_source or "", a[2]) is not None]
+            self._eval_js(f"window.__mdv?.reviewMarks(...{json.dumps([token, unique])})")
+
     def scroll_to_comment(self, comment: ReviewComment) -> None:
         """Scroll Preview and Editor to a review comment's anchored section/line."""
         if self.diff_active:
@@ -2228,7 +2257,18 @@ class DocumentTab(Gtk.Box):
             if line is None:
                 self.show_notice("Quote missing or repeated. Select a unique passage and choose Reattach.")
                 return
-            self.scroll_to_line(line, line + comment.quote.count("\n"))
+            end = line + comment.quote.count("\n")
+            if self.view_mode == "edit" or not self._review_key or comment.resolved:
+                self.scroll_to_line(line, end)
+                return
+            token = self._page_token()
+            self._position_source_range(line, end)
+
+            def revealed(value):
+                if value != "true" and self._page_token() == token and not self._cleaned_up:
+                    self.scroll_to_line(line, end)
+
+            self._eval_js(f"window.__mdv?.revealReview(...{json.dumps([token, comment.id])})", revealed)
             return
         if comment.line and comment.line > 0:
             self.scroll_to_line(comment.line)
@@ -3011,6 +3051,9 @@ class DocumentTab(Gtk.Box):
     def _on_preview_load_changed(
         self, _webview: WebKit2.WebView, event: WebKit2.LoadEvent
     ) -> None:
+        if event == WebKit2.LoadEvent.FINISHED:
+            self._review_key = None
+            self.sync_review_markers()
         if (
             event == WebKit2.LoadEvent.FINISHED
             and self.is_search_open()

@@ -310,7 +310,12 @@ def review(studio, plan, directory):
     second = REVIEW.replace("Confirm the on-call handoff", "Confirm the Friday handoff with Sam")
     plan.write_text(second)
     _wait_for(lambda: tab.revision_count == 2, "first file change")
-    visible_preview(tab, "document.body.innerText.includes('Friday handoff with Sam')")
+    visible_preview(tab, "document.body.innerText.includes('Friday handoff with Sam') && "
+                    "document.querySelectorAll('.mdv-review-marker:not([hidden])').length === 2")
+    tab._eval_js("document.querySelector('.mdv-review-marker').click()")
+    _wait_for(lambda: studio.sidebar._comments_list.get_selected_row() is not None,
+              "Review marker did not open the comment")
+    assert studio.sidebar._comments_list.get_selected_row().comment_item.heading == "Pilot group"
     assert studio.sidebar._comments_count_label.get_text() == "2 open"
     snapshot(studio.window, directory, "rose-pine-review-comments")
 
@@ -337,7 +342,8 @@ def review(studio, plan, directory):
     studio.set_theme("monokai")
     tab.show_since_reviewed("split")
     visible_preview(
-        tab, "!!document.querySelector('.diff-word') && document.body.innerText.includes('Rollback')"
+        tab, "!!document.querySelector('.diff-word') && document.body.innerText.includes('Rollback') && "
+        "document.querySelectorAll('.diff-sides .diff-labels').length === 2"
     )
     assert tab._diff_mode == "split" and tab.theme_id == "monokai"
     snapshot(studio.window, directory, "visual-diff-review")
