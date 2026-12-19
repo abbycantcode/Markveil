@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
 from itertools import groupby
 from threading import Thread
@@ -50,12 +51,72 @@ def _panel(title, content):
     heading = styled(Gtk.Box(spacing=8), "board-panel-header")
     back = styled(icon_button("go-previous-symbolic", "Back to conversation"), "board-quiet", "board-icon")
     heading.add(back)
-    heading.pack_start(caption(title, "board-panel-title"), True, True, 0)
+    panel.title = caption(title, "board-panel-title", max_width_chars=1)
+    heading.pack_start(panel.title, True, True, 0)
     count = label("", "board-meta", "board-count", valign=Gtk.Align.CENTER)
     heading.add(count)
     panel.add(heading)
     panel.pack_start(_scroll(content), True, True, 0)
     return panel, back, count
+
+
+def _popup_at(popover, button):
+    position = Gdk.Rectangle()
+    position.x, position.y = button.translate_coordinates(popover.get_relative_to(), 0, 0)
+    position.width = button.get_allocated_width()
+    position.height = button.get_allocated_height()
+    popover.set_pointing_to(position)
+    popover.popup()
+
+
+class _Replies(Gtk.Popover):
+    """Navigate the replies in the current page without losing a draft."""
+
+    def __init__(self, anchor, jump):
+        super().__init__(relative_to=anchor)
+        styled(self, "boards", "markveil-popover", "board-thread")
+        self._jump = jump
+        self.items = _column(2, margin=5)
+        self.scroll = _scroll(self.items)
+        self.scroll.set_propagate_natural_height(True)
+        self.add(self.scroll)
+
+    def open(self, button, parent, replies):
+        for child in self.items.get_children():
+            child.destroy()
+        bounds = button.get_toplevel().get_allocation()
+        self.scroll.set_max_content_height(max(120, min(350, bounds.height // 2 - 54)))
+        self.scroll.set_size_request(max(190, min(350, bounds.width - 82)), -1)
+        title = f'Replies to {parent["name"]} on this page'
+        self.get_accessible().set_name(title)
+        self.items.add(caption(title, "board-meta", margin=7, max_width_chars=1))
+        for row in replies:
+            action = styled(Gtk.Button(relief=Gtk.ReliefStyle.NONE), "board-quiet", "board-response")
+            line = Gtk.Box(spacing=9)
+            line.add(avatar(row, size=28))
+            content = _column(3)
+            byline = Gtk.Box(spacing=6)
+            byline.add(caption(row["name"], "board-author", max_width_chars=16))
+            byline.pack_start(identity_label(row["instance"], max_width_chars=1), True, True, 0)
+            byline.add(caption(timestamp(row["sent"]), "board-meta"))
+            content.add(byline)
+            body = caption(row["text"], wrap=True)
+            body.set_lines(2)
+            body.set_ellipsize(Pango.EllipsizeMode.END)
+            content.add(body)
+            line.pack_start(content, True, True, 0)
+            action.add(line)
+            action.set_tooltip_text(row["text"])
+            action.get_accessible().set_name(f'Show reply from {row["name"]} · {row["instance"]} · {row["text"]}')
+            action.connect("clicked", self._show_post, row["id"])
+            self.items.add(action)
+        self.scroll.show_all()
+        self.scroll.get_vadjustment().set_value(0)
+        _popup_at(self, button)
+
+    def _show_post(self, _button, message):
+        self.popdown()
+        self._jump(message)
 
 
 class _Byline(Gtk.Box):
@@ -76,9 +137,28 @@ class _Byline(Gtk.Box):
             state = badge(row["state"])
             state.set_halign(Gtk.Align.END)
             self.when.add(state)
+        self.posted = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        self.when.add(self.posted)
+        self.replies = None
         when = caption(timestamp(row["sent"]), "board-meta")
         when.set_xalign(1)
-        self.when.add(when)
+        self.posted.pack_end(when, False, False, 0)
+
+    def set_replies(self, row, count, open_replies):
+        if self.replies is None:
+            self.replies = styled(Gtk.Button(relief=Gtk.ReliefStyle.NONE), "board-replies")
+            self.replies.set_always_show_image(True)
+            icon = Gtk.Image.new_from_icon_name("markveil-comments-symbolic", Gtk.IconSize.MENU)
+            icon.set_pixel_size(13)
+            self.replies.set_image(icon)
+            self.replies.connect("clicked", open_replies, row)
+            self.posted.add(self.replies)
+        if self.replies.get_label() != str(count):
+            self.replies.set_label(str(count))
+            noun = "reply" if count == 1 else "replies"
+            hint = f'Show {count} {noun} to {row["name"]} on this page'
+            self.replies.get_accessible().set_name(hint)
+            self.replies.set_tooltip_text(hint)
 
     def do_get_request_mode(self):
         return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
@@ -162,11 +242,18 @@ class BoardPage(Gtk.Box):
         self.sidebar, boards_back, self.board_count = _panel("Boards", self.navigation)
         self.chat = styled(_column(), "board-conversation")
         self.panel = TeamPanel(self.theme, lambda message: self._jump_to_message(message, recent=True))
-        self.team, team_back, self.team_count = _panel("Team activity", self.panel)
+        self.team_body = Gtk.Box()
+        self.team_body.pack_start(self.panel, True, True, 0)
+        self.team, team_back, self.team_count = _panel("Team activity", self.team_body)
+        self.expand = styled(icon_button("markveil-expand-symbolic", "Expand team activity"),
+                             "board-quiet", "board-icon")
+        self.expand.connect("clicked", lambda *_: self.panes.focus_activity(True))
+        self.team_count.get_parent().add(self.expand)
+        self.expand.set_no_show_all(True)
         self.panes = BoardPanes(self.sidebar, self.chat, self.team, self.switcher, self.team_button,
-                                config, save_layout)
+                                config, save_layout, fit_content=self._fit_actions,
+                                focus_activity=self._focus_activity)
         self.panes.set_back_buttons(boards_back, team_back)
-        self.panes.connect("size-allocate", self._fit_actions)
         self.menu.action("Reset layout", self.panes.reset)
         self.pack_start(self.panes, True, True, 0)
 
@@ -199,6 +286,7 @@ class BoardPage(Gtk.Box):
         self.messages.add(self.feed)
         # A stable anchor keeps the popover accessible when message rows are replaced.
         self.message_actions = ActionPopover(self.feed)
+        self.replies = _Replies(self.feed, self._jump_to_message)
         self._message_target = None
         self._reply_action = self.message_actions.action("Reply", self._reply_to_message)
         self.message_actions.action("Copy text", self._copy_message)
@@ -270,7 +358,7 @@ class BoardPage(Gtk.Box):
         self.hint.set_ellipsize(Pango.EllipsizeMode.END)
         self.hint.set_lines(2)
         footer.pack_start(self.hint, True, True, 0)
-        self.shortcut = label("Ctrl + Enter", "board-meta", "board-shortcut")
+        self.shortcut = label("Ctrl + Enter", "board-meta", "board-shortcut", valign=Gtk.Align.CENTER)
         footer.add(self.shortcut)
         self.shortcut.set_no_show_all(True)
         self.work = styled(ActionMenu("Work state for this post", label="Message"), "board-quiet", "board-state-menu")
@@ -307,6 +395,7 @@ class BoardPage(Gtk.Box):
 
     def _stop(self, *_):
         self.message_actions.hide()
+        self.replies.hide()
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
@@ -327,8 +416,26 @@ class BoardPage(Gtk.Box):
         self.panes.show_chat()
         self.editor.grab_focus()
 
-    def _fit_actions(self, _panes, allocation):
-        self.panel.set_compact(allocation.height < 850 * text_scale(self))
+    def _focus_activity(self, expanded):
+        self.panel.set_expanded(expanded, self.team_body)
+        if expanded:
+            self.panel.graph.area.grab_focus()
+
+    def _fit_actions(self, allocation):
+        scale = text_scale(self)
+        self.expand.set_visible(not self.panes.expanded)
+        self.panel.set_compact(allocation.height < 850 * scale)
+        width = self.team.get_size_request()[0] if self.chat.get_visible() else allocation.width
+        title = "Activity" if width < 205 * scale else "Team activity"
+        if self.panes.expanded:
+            title = f"{self.title_label.get_text()}  /  Team activity"
+            self.panel.graph.set_height_limit(max(184, allocation.height - round(398 * scale)))
+            side = allocation.width >= 800 * scale
+            self.team_body.set_orientation(Gtk.Orientation.HORIZONTAL if side else Gtk.Orientation.VERTICAL)
+            self.panel.roster.set_size_request(min(362, allocation.width // 3) if side else -1, -1)
+        if self.team.title.get_text() != title:
+            self.team.title.set_text(title)
+            self.team.title.set_tooltip_text(title)
         compact = allocation.width < 500
         if self.activity_label.get_visible() == compact:
             self.activity_label.set_visible(not compact)
@@ -580,12 +687,18 @@ class BoardPage(Gtk.Box):
         self.rows = rows
         if not append:
             self.message_actions.hide()
+            self.replies.hide()
             self._message_target = None
             self._clear_highlight()
             for child in self.feed.get_children():
                 child.destroy()
         for row in rows[len(old) if append else 0:]:
             self.feed.add(self._message(row))
+        if not append or len(rows) > len(old):
+            counts = Counter(row["reply_to"] for row in rows if row["reply_to"])
+            for row, line in zip(rows, self.feed.get_children()):
+                if row["id"] in counts:
+                    line.byline.set_replies(row, counts[row["id"]], self._open_replies)
         self.feed.show_all()
         self._queue_restore()
 
@@ -619,6 +732,7 @@ class BoardPage(Gtk.Box):
                     self._highlighted = widget
                     styled(widget, "board-highlighted")
                     widget.message_text.grab_focus()
+                    widget.message_text.select_region(0, 0)
                     y = widget.translate_coordinates(self.messages, 0, 0)[1]
                     adj.set_value(y - 8)
                     self._jump_target = None
@@ -709,13 +823,15 @@ class BoardPage(Gtk.Box):
         line.add(avatar(row))
         content = _column(5)
         line.pack_start(content, True, True, 0)
-        content.add(_Byline(row))
+        line.byline = _Byline(row)
+        content.add(line.byline)
         if row["reply_to"]:
             reply = styled(Gtk.Button(relief=Gtk.ReliefStyle.NONE), "board-quote")
             preview = Gtk.Box(spacing=6)
             preview.add(_icon("reply", 14))
             quoted = f'{row["reply_name"]} · {row["reply_text"]}'
-            preview.pack_start(caption(quoted), True, True, 0)
+            preview.add(caption(row["reply_name"], "board-quoted-author", max_width_chars=16))
+            preview.pack_start(caption(row["reply_text"]), True, True, 0)
             reply.add(preview)
             reply.get_accessible().set_name(f'Show message from {row["reply_name"]} · {row["reply_instance"]}')
             reply.set_tooltip_text(quoted)
@@ -731,15 +847,14 @@ class BoardPage(Gtk.Box):
         line.add(styled(menu, "board-quiet", "board-icon", "board-message-options"))
         return line
 
+    def _open_replies(self, button, parent):
+        replies = [row for row in self.rows if row["reply_to"] == parent["id"]]
+        self.replies.open(button, parent, replies)
+
     def _open_message_actions(self, button, row):
         self._message_target = row
         self._reply_action.set_sensitive(not self._closed)
-        position = Gdk.Rectangle()
-        position.x, position.y = button.translate_coordinates(self.feed, 0, 0)
-        position.width = button.get_allocated_width()
-        position.height = button.get_allocated_height()
-        self.message_actions.set_pointing_to(position)
-        self.message_actions.popup()
+        _popup_at(self.message_actions, button)
 
     def _reply_to_message(self):
         if self._message_target is not None:

@@ -94,7 +94,7 @@ def build_board_css(t: ThemeSpec) -> str:
     font-weight: 600;
 }}
 .boards .board-message {{
-    padding: 11px 13px 11px 20px;
+    padding: 9px 13px 10px 20px;
     border-left: 2px solid transparent;
 }}
 .boards .board-compact .board-message {{
@@ -116,14 +116,42 @@ def build_board_css(t: ThemeSpec) -> str:
 }}
 .boards .board-quote {{
     border: none;
-    background: transparent;
-    border-radius: 6px;
-    padding: 1px 0;
+    border-left: 2px solid alpha({t.accent}, .44);
+    background: alpha({t.muted}, .065);
+    border-radius: 0 5px 5px 0;
+    padding: 3px 7px;
     min-height: 0;
     color: {t.muted};
     font-size: 9.25pt;
     font-weight: 400;
     box-shadow: none;
+}}
+.boards .board-quoted-author {{
+    font-weight: 600;
+    color: {t.text};
+}}
+.boards button.board-replies {{
+    border: none;
+    color: {t.accent};
+    background: alpha({t.accent}, .075);
+    border-radius: 6px;
+    padding: 1px 5px;
+    min-height: 18px;
+    min-width: 0;
+    font-size: 9pt;
+    font-weight: 600;
+    box-shadow: none;
+}}
+.boards button.board-replies:hover, .boards button.board-replies:focus {{
+    background: {t.accent_soft};
+    box-shadow: inset 0 0 0 1px {t.accent_border};
+}}
+.boards.board-thread, .boards.board-thread viewport {{
+    background-color: {t.bg};
+}}
+.boards.board-thread button.board-response {{
+    color: {t.text};
+    padding: 8px;
 }}
 .boards .board-quote:hover, .boards .board-quote:focus {{
     color: {t.accent};
@@ -171,6 +199,9 @@ def build_board_css(t: ThemeSpec) -> str:
 }}
 .boards .board-shortcut {{
     margin-right: 5px;
+    border: 1px solid alpha({t.muted}, .22);
+    border-radius: 5px;
+    padding: 1px 5px;
     font-size: 8.75pt;
 }}
 .boards button.board-send {{
@@ -312,6 +343,33 @@ def build_board_css(t: ThemeSpec) -> str:
     font-size: 8.75pt;
     font-weight: 500;
 }}
+.boards .board-focus-view .board-activity {{
+    background: {t.bg};
+    border: 1px solid {t.border_subtle};
+    border-radius: 12px;
+    padding: 10px 14px;
+}}
+.boards .board-focus-view .board-activity viewport {{
+    background-color: {t.bg};
+}}
+.boards .board-focus-view .board-lane.board-current-lane .board-author {{
+    color: {t.accent};
+}}
+.boards .board-focus-view .board-team-summary {{
+    margin: 7px 0;
+    padding: 8px 0 18px;
+}}
+.boards .board-focus-view .board-stat-label {{ font-size: 10pt; }}
+.boards .board-focus-view .board-stat-count {{ font-size: 18pt; }}
+.boards .board-focus-view .board-roster {{
+    margin: 5px 14px 14px;
+}}
+.boards .board-focus-view .board-trace-detail {{
+    padding: 12px 16px 16px;
+}}
+.boards .board-focus-view .board-trace-text {{ font-size: 11pt; }}
+.boards .board-focus-view button.board-member {{ padding: 11px 6px; }}
+.boards .board-focus-view .board-section {{ font-size: 11pt; }}
 .boards .board-warning {{
     margin: 0;
     padding: 8px 16px;

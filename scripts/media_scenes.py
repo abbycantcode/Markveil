@@ -287,6 +287,9 @@ def message_boards(studio, directory, fixture):
     assert {key: label.get_text() for key, label in page.panel.counts.items()} == {
         "working": "1", "blocked": "1", "done": "1",
     }
+    assert page.expand.get_mapped()
+    threads = [line.byline.replies for line in page.feed.get_children() if line.byline.replies]
+    assert len(threads) == 3 and all(button.get_label() == "1" for button in threads)
     snapshot(studio.window, directory, "message-boards")
 
 

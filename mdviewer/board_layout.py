@@ -98,14 +98,18 @@ class _Divider(Gtk.EventBox):
 class BoardPanes(Gtk.Box):
     """In compact layouts a side panel can temporarily replace the other or the chat."""
 
-    def __init__(self, sidebar, chat, team, boards_button, team_button, config, save):
+    def __init__(self, sidebar, chat, team, boards_button, team_button, config, save, *,
+                 fit_content, focus_activity):
         super().__init__()
         self.sidebar, self.chat, self.team = sidebar, chat, team
         self.boards_button, self.team_button = boards_button, team_button
         self.config = config or AppConfig()
         self._save = save
+        self._fit_content = fit_content
+        self._on_focus_activity = focus_activity
         self._width = 0
         self._temporary = None
+        self.expanded = False
         self._syncing = False
         self._left = self._right = 0
         self._back_buttons = ()
@@ -137,10 +141,18 @@ class BoardPanes(Gtk.Box):
             if self._width >= _BOTH:
                 self._temporary = None
             self._fit()
+        # Update the child's orientation and minimum width before GtkBox
+        # divides the space, including the first frame of a large resize.
+        self._fit_content(allocation)
         Gtk.Box.do_size_allocate(self, allocation)
 
     def _toggle(self, button, which):
         if self._syncing:
+            return
+        if self.expanded:
+            self.focus_activity(False)
+            if which == "boards" and not self.sidebar.get_visible():
+                button.set_active(True)
             return
         if self._width < _BOTH:
             self._temporary = which if button.get_active() else "chat"
@@ -161,6 +173,10 @@ class BoardPanes(Gtk.Box):
         return False
 
     def _return(self, toggle):
+        if self.expanded:
+            self.focus_activity(False)
+            toggle.grab_focus()
+            return
         self._temporary = "chat"
         self._fit()
         toggle.grab_focus()
@@ -172,12 +188,23 @@ class BoardPanes(Gtk.Box):
         self._return(toggle)
         return True
 
+    def focus_activity(self, expanded):
+        if expanded == self.expanded:
+            return
+        self.expanded = expanded
+        if not expanded and self._temporary == "team" and self._width < _CHAT_MIN + _GUTTER + BOARD_TEAM_MIN:
+            self._temporary = "chat"
+        self._fit()
+        self._on_focus_activity(expanded)
+
     def show_chat(self):
+        self.focus_activity(False)
         if not self.chat.get_visible():
             self._temporary = None
             self._fit()
 
     def reset(self):
+        self.focus_activity(False)
         self._temporary = None
         defaults = AppConfig()
         self.config.board_list_width = defaults.board_list_width
@@ -200,6 +227,8 @@ class BoardPanes(Gtk.Box):
         budget = self._width - _CHAT_MIN - _GUTTER * (left + right)
         minimum = left * BOARD_LIST_MIN + right * BOARD_TEAM_MIN
         chat = not (left or right) or budget >= minimum
+        if self.expanded:
+            left, right, chat = False, True, False
         self._left = self.config.board_list_width if left else 0
         self._right = self.config.board_team_width if right else 0
         if chat and (left or right) and self._left + self._right > budget:

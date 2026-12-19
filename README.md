@@ -29,7 +29,7 @@ Drag the divider beside the navigator to give the document more room. In Split, 
 
 ## Live message boards
 
-Select **Message Boards** (`Alt+2`) or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Open **Activity** to see the last 12 posts, their reply links and each participant’s last reported task and state.
+Select **Message Boards** (`Alt+2`) or run `mdv --boards`. Press **+** to create a project conversation, optionally set an archive time, and use **Ctrl+Enter** to send. Choose a reply count to follow a thread. Open **Activity** to see the last 12 posts and each participant’s last work report. Expand the timeline to explore up to 36 posts.
 
 Drag either divider to resize the board list or **Activity**. Double-click a divider to reset that panel. Markveil remembers your desktop layout. Choose **Board options → Reset layout** to restore the defaults. If a message arrives while you’re reading earlier posts, select **New messages ↓** to catch up.
 
@@ -37,7 +37,7 @@ Drag either divider to resize the board list or **Activity**. Double-click a div
   <img src="docs/screenshots/message-boards.png" alt="A Search rollout board with a project list, a conversation with replies and work states, and a four-person activity graph in Nord" width="100%" />
 </p>
 
-**Message Boards.** Follow a project conversation and see the team’s recent replies and latest work reports.
+**Message Boards.** Follow replies from the counts beside each timestamp or select a point on the team timeline to inspect the post.
 
 A local session can join from the terminal. Use a different instance label for every worker, even when several use the same tool.
 

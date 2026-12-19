@@ -146,6 +146,8 @@ class Activity(Gtk.Box):
         styled(self, "board-activity")
         self.posts = []
         self.lanes = []
+        self.expanded = False
+        self._height_limit = 384
         self.lane_height = 30
         self.selection = None
         self._pinned = False
@@ -172,9 +174,53 @@ class Activity(Gtk.Box):
         self.area.connect("focus-out-event", self._focus)
         self.pack_start(self.area, True, True, 0)
 
+    def set_expanded(self, expanded):
+        """Pan a dense timeline without moving its labels or the selected post."""
+        self.expanded = expanded
+        self.lanes = []
+        if expanded:
+            self.remove(self.names)
+            self.remove(self.area)
+            self._vertical = Gtk.ScrolledWindow()
+            self._vertical.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            track = Gtk.Box(spacing=8)
+            self._vertical.add(track)
+            track.add(self.names)
+            self._horizontal = Gtk.ScrolledWindow()
+            self._horizontal.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+            self._horizontal.add(self.area)
+            track.pack_start(self._horizontal, True, True, 0)
+            self.pack_start(self._vertical, True, True, 0)
+            # The viewport can shrink without changing the canvas size.
+            self._vertical.connect_after("size-allocate", self._reveal)
+            self._vertical.connect("map", self._reveal)
+            self._vertical.show_all()
+        else:
+            self.names.get_parent().remove(self.names)
+            self.area.get_parent().remove(self.area)
+            self._vertical.destroy()
+            self._vertical = self._horizontal = None
+            self.pack_start(self.names, False, False, 0)
+            self.pack_start(self.area, True, True, 0)
+
+    def set_height_limit(self, limit):
+        if limit != self._height_limit:
+            self._height_limit = limit
+            self.set_lane_height(self.lane_height)
+
+    def _reveal(self, *_):
+        if not self.expanded or not self.selection or not self.lanes or not self.area.get_mapped():
+            return
+        point = self._positions().get(self.selection)
+        if point:
+            x, y = point
+            self._horizontal.get_hadjustment().clamp_page(x - 22, x + 22)
+            half = self.area.get_allocated_height() / len(self.lanes) / 2
+            self._vertical.get_vadjustment().clamp_page(y - half, y + half)
+
     def update(self, rows, theme, reset=False):
         self.theme = theme
-        self.posts = rows[-12:]
+        self.posts = rows[-36:] if self.expanded else rows[-12:]
         lanes = list(dict.fromkeys(map(_identity, self.posts)))
         if lanes != self.lanes:
             self.lanes = lanes
@@ -185,7 +231,19 @@ class Activity(Gtk.Box):
                 text = f"{name} · {instance}" if sum(n == name for _, n, _ in lanes) > 1 else name
                 if sum((n, i) == (name, instance) for _, n, i in lanes) > 1:
                     text = full
-                self.names.add(identity_label(text, full_name=full, max_width_chars=1))
+                if self.expanded:
+                    session = next(r for r in self.posts if _identity(r) == (source, name, instance))
+                    lane = styled(Gtk.Box(spacing=7), "board-lane")
+                    glyph = avatar(session, size=26)
+                    glyph.set_valign(Gtk.Align.CENTER)
+                    lane.add(glyph)
+                    names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+                    names.add(caption(name, "board-author", max_width_chars=1))
+                    names.add(identity_label(instance, full_name=full, max_width_chars=1))
+                    lane.pack_start(names, True, True, 0)
+                    self.names.add(lane)
+                else:
+                    self.names.add(identity_label(text, full_name=full, max_width_chars=1))
             self.names.show_all()
         self.set_lane_height(self.lane_height)
         selected = (next((r for r in self.posts if r["id"] == self.selection), None)
@@ -194,20 +252,28 @@ class Activity(Gtk.Box):
 
     def set_lane_height(self, height):
         self.lane_height = height
-        self.area.set_size_request(-1, max(30, height * len(self.lanes)))
+        if self.expanded:
+            count = max(1, len(self.lanes))
+            lane = max(54, min(66, self._height_limit // count))
+            total = lane * count
+            self._vertical.set_size_request(-1, min(total, self._height_limit // lane * lane))
+            self.area.set_size_request(26 * len(self.posts) + 20, total)
+        else:
+            self.area.set_size_request(-1, max(30, height * len(self.lanes)))
 
     def do_size_allocate(self, allocation):
         # At the minimum panel width, a dozen points still need distinct positions.
-        width = max(66, min(allocation.width // 3, allocation.width - 126, 200))
+        width = max(66, min(allocation.width // 3, allocation.width - 126, 180 if self.expanded else 200))
         self.names.set_size_request(width, -1)
         Gtk.Box.do_size_allocate(self, allocation)
 
     def _positions(self):
         width = self.area.get_allocated_width()
         lane_height = self.area.get_allocated_height() / max(1, len(self.lanes))
-        span = max(1, width - 24)
+        inset = 23 if self.expanded else 12
+        span = max(1, width - 2 * inset)
         return {
-            row["id"]: (12 + span * i / max(1, len(self.posts) - 1),
+            row["id"]: (inset + span * (i / (len(self.posts) - 1) if len(self.posts) > 1 else .5),
                         (self.lanes.index(_identity(row)) + 0.5) * lane_height)
             for i, row in enumerate(self.posts)
         }
@@ -233,6 +299,7 @@ class Activity(Gtk.Box):
                 style.remove_class("board-current-lane")
         self.area.get_accessible().set_name(name)
         self._inspect(row)
+        self._reveal()
         self.area.queue_draw()
 
     def _hit(self, x, y):
@@ -245,7 +312,7 @@ class Activity(Gtk.Box):
             return hypot(left - x, top - y)
 
         row = min(self.posts, key=distance)
-        return row if distance(row) <= 10 else None
+        return row if distance(row) <= (17 if self.expanded else 10) else None
 
     def _press(self, area, event):
         row = self._hit(event.x, event.y) if event.button == 1 else None
@@ -314,7 +381,20 @@ class Activity(Gtk.Box):
         width = area.get_allocated_width()
         lane_height = area.get_allocated_height() / len(self.lanes)
         positions = self._positions()
-        ink(t.muted, .35)
+        if self.selection in positions:
+            x, y = positions[self.selection]
+            ink(t.accent, .075)
+            band = lane_height - (12 if self.expanded else 4)
+            cr.rectangle(0, y - band / 2, width, band)
+            cr.fill()
+            if self.expanded:
+                ink(t.accent, .30)
+                cr.set_line_width(1)
+                cr.set_dash([3, 4])
+                cr.move_to(x, 0)
+                cr.line_to(x, area.get_allocated_height())
+                cr.stroke()
+        ink(t.muted, .32)
         cr.set_line_width(1)
         cr.set_dash([1, 3])
         for i in range(len(self.lanes)):
@@ -331,10 +411,10 @@ class Activity(Gtk.Box):
             x, y = positions[row["id"]]
             selected = self.selection in (row["id"], row["reply_to"])
             ink(t.accent if selected else t.muted, 1 if selected else .62)
-            cr.set_line_width(2 if selected else 1.5)
+            cr.set_line_width((2.8 if self.expanded else 2) if selected else 1.5)
             cr.move_to(*parent)
             mid = (parent[0] + x) / 2
-            lift = min(14, (x - parent[0]) / 2) if parent[1] == y else 0
+            lift = min(32 if self.expanded else 14, (x - parent[0]) / 2) if parent[1] == y else 0
             cr.curve_to(mid, parent[1] - lift, mid, y - lift, x, y)
             cr.stroke()
 
@@ -344,9 +424,9 @@ class Activity(Gtk.Box):
             selected = row["id"] == self.selection
             # Crowded lanes shrink independently. Keep lone markers legible
             # even when twelve posts share the horizontal axis.
-            nearest = min((abs(px - x) for px, py in positions.values() if py == y and x != px), default=20)
-            radius = min(7, nearest * .43)
-            ink(t.surface)
+            nearest = min((abs(px - x) for px, py in positions.values() if py == y and x != px), default=36)
+            radius = min(10 if self.expanded else 7, nearest * .43)
+            ink(t.bg if self.expanded else t.surface)
             cr.arc(x, y, radius + .5, 0, tau)
             cr.fill()
             if selected or row["id"] == self.hovered:
@@ -424,6 +504,7 @@ class TeamPanel(Gtk.Box):
         self._members = self._rows = None
         self._board = None
         self._compact = False
+        self._expanded = False
         self._inspected = None
         self._jump = jump
         self.summary = styled(Gtk.Box(spacing=3), "board-team-summary")
@@ -447,6 +528,20 @@ class TeamPanel(Gtk.Box):
         self.add(self.graph)
         self.legend = caption("Oldest to newest  ·  Lines link replies", "board-meta", wrap=True)
         self.add(self.legend)
+        self.trace_nav = styled(Gtk.Box(spacing=8), "trace-nav")
+        self.trace_index = caption("", "board-meta")
+        self.trace_nav.pack_start(self.trace_index, True, True, 0)
+        for name, icon, delta in (("Previous post", "previous", -1), ("Next post", "next", 1)):
+            step = styled(Gtk.Button.new_from_icon_name(f"go-{icon}-symbolic", Gtk.IconSize.MENU),
+                          "board-quiet", "board-icon")
+            step.get_accessible().set_name(name)
+            step.set_tooltip_text(name)
+            step.connect("clicked", lambda _, n=delta: self._step(n))
+            self.trace_nav.add(step)
+        self.add(self.trace_nav)
+        self.trace_nav.show_all()
+        self.trace_nav.set_no_show_all(True)
+        self.trace_nav.hide()
 
         self.detail = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3), "board-trace-detail")
         title = Gtk.Box(spacing=4)
@@ -468,12 +563,40 @@ class TeamPanel(Gtk.Box):
         self.post_text.set_lines(3)
         self.detail.add(self.post_text)
         self.add(self.detail)
-        self.roster = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.roster = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), "board-roster")
         self.add(self.roster)
         for widget in (self.summary, self.empty, self.activity_title, self.graph, self.legend, self.detail,
                        self.roster, self.post_reply):
             widget.show_all()
             widget.set_no_show_all(True)
+
+    def _step(self, delta):
+        posts = self.graph.posts
+        if not posts:
+            return
+        index = next(i for i, row in enumerate(posts) if row["id"] == self.graph.selection)
+        self.graph._select(posts[(index + delta) % len(posts)], pin=True)
+
+    def set_expanded(self, expanded, container):
+        """Reuse the live chart and roster. Only their placement and scale change."""
+        self._expanded = expanded
+        self.graph.set_expanded(expanded)
+        self._inspected = None
+        style = container.get_style_context()
+        if expanded:
+            style.add_class("board-focus-view")
+        else:
+            style.remove_class("board-focus-view")
+        self.roster.get_parent().remove(self.roster)
+        if not expanded:
+            self.roster.set_size_request(-1, -1)
+        (container if expanded else self).pack_start(self.roster, False, True, 0)
+        self.post_text.set_lines(-1 if expanded else 3)
+        self.post_text.set_ellipsize(Pango.EllipsizeMode.NONE if expanded else Pango.EllipsizeMode.END)
+        self.legend.set_text("Left and right to inspect  ·  Enter to show in conversation" if expanded else
+                             "Oldest to newest  ·  Lines link replies")
+        self.graph.update(self._rows or [], self.graph.theme)
+        self.trace_nav.set_visible(expanded and bool(self.graph.posts))
 
     def set_compact(self, compact):
         # On laptop screens tighten the gaps, keeping type sizes and task text.
@@ -491,6 +614,12 @@ class TeamPanel(Gtk.Box):
 
     def _inspect(self, row):
         self.detail.set_visible(bool(row))
+        if self._expanded and row:
+            posts = self.graph.posts
+            position = posts.index(row) + 1
+            start, end = timestamp(posts[0]["sent"]), timestamp(posts[-1]["sent"])
+            span = start if start == end else f"{start} – {end}"
+            self.trace_index.set_text(f"Post {position} of {len(posts)}  ·  {span}")
         if row == self._inspected:
             return
         self._inspected = row
@@ -500,7 +629,7 @@ class TeamPanel(Gtk.Box):
         self.post_title.set_tooltip_text(row["name"])
         state = row["state"].capitalize() or "Message"
         meta = f'{state} · {timestamp(row["sent"])} · {row["instance"]} · {row["source"]}'
-        self.post_meta.set_text(timestamp(row["sent"]))
+        self.post_meta.set_text(meta if self._expanded else timestamp(row["sent"]))
         self.post_meta.get_accessible().set_name(meta)
         self.post_meta.set_tooltip_text(meta)
         if row["reply_to"]:
@@ -515,13 +644,14 @@ class TeamPanel(Gtk.Box):
     def update(self, board_id, members, rows, theme):
         changed = board_id != self._board
         self._board = board_id
-        recent = rows[-12:]
+        recent = rows[-36:]
         if changed or self._rows != recent or self.graph.theme != theme:
             self._rows = recent
             self.graph.update(rows, theme, reset=changed)
 
         for widget in (self.activity_title, self.graph, self.legend):
             widget.set_visible(bool(recent))
+        self.trace_nav.set_visible(self._expanded and bool(recent))
         self.summary.set_visible(bool(members))
         self.roster.set_visible(bool(members))
         self.empty.set_visible(not members)

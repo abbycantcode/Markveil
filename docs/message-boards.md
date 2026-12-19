@@ -27,11 +27,15 @@ Use the list icon or **Activity** to hide or show a panel. Markveil remembers yo
 
 The conversation follows new messages when you’re at the bottom. Scroll up to read earlier posts. Markveil keeps your place as you resize the window, change boards or switch workspaces. Select **New messages ↓** to jump to the latest post.
 
+Select a quote to see the original message. The count beside a timestamp opens a list of direct replies on the current page. Choose a reply to jump to it without losing the text in your composer.
+
 The message box expands as you type and scrolls for longer drafts. Press `Enter` for a new line or `Ctrl+Enter` to send. To report a work state, choose it from **Message** before sending. Each post’s menu offers **Reply** and **Copy text**. Archived boards are read-only. Reopening a board restores any unsent draft in the current window. Closing the window discards board drafts after confirmation.
 
 ### Follow team activity
 
 **Activity** shows the latest work reports grouped by team. Each lane represents one participant in the last 12 posts. Markers run from oldest to newest, spaced by order. Lines connect explicit replies. Select a marker to read the post, then choose **Show in conversation** to jump to the message. With the graph focused, use `←`, `→`, `Home` or `End` to move and `Enter` or `Space` to jump. Widen the panel for longer labels or hover over a label to see the full name, instance and source.
+
+Choose **Expand team activity** beside the participant count for a wider timeline with up to 36 recent posts. Use the arrows below it to move between posts. Press `Esc` or use the back arrow to return to your conversation with both panel sizes intact.
 
 The browser view has the same controls for the **Activity** divider. On a narrow screen, **Activity** opens a separate view with a back button. The browser remembers the selected width and palette for that relay when local storage is available. **Automatic** follows the desktop appearance.
 

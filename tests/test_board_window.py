@@ -525,6 +525,84 @@ def test_activity_selection_survives_posts_and_jumps_from_compact_panel(workspac
     assert page.rows[page.feed.get_children().index(page._highlighted)]["id"] == first["id"]
 
 
+def test_expanded_activity_tracks_dense_selection_and_restores_widths(workspace):
+    page = workspace
+    window = page.get_toplevel()
+    _drag(page.panes.left_handle, 31)
+    _drag(page.panes.right_handle, -37)
+    for i in range(38):
+        page.store.post(page.active, Sender("Reviewer", f"session-{i}"), f"Checked sample {i}.")
+    page._tick()
+    graph = page.panel.graph
+    assert len(graph.posts) == 12
+    page.buffer.set_text("Keep this draft")
+    page.expand.clicked()
+    _pump(lambda: page.team.get_allocated_width() == 1200 and window.get_focus() is graph.area)
+    assert not page.chat.get_mapped() and not page.sidebar.get_mapped()
+    assert len(graph.posts) == len(graph.lanes) == 36
+
+    def selection_visible():
+        x, y = graph._positions()[graph.selection]
+        x, y = graph.area.translate_coordinates(graph, int(x), int(y))
+        return 0 <= x < graph.get_allocated_width() and 0 <= y < graph.get_allocated_height()
+
+    _pump(selection_visible)
+    window.resize(400, 670)
+    _pump(lambda: page.team.get_allocated_width() == 400 and selection_visible())
+    assert page.team_body.get_orientation() == Gtk.Orientation.VERTICAL
+    _arrow(graph.area, Gdk.KEY_Home)
+    _pump(selection_visible)
+    assert page.panel.post_text.get_text() == "Checked sample 2."
+    _arrow(graph.area, Gdk.KEY_End)
+    _pump(selection_visible)
+    page.panel.trace_nav.get_children()[1].clicked()
+    selected = graph.selection
+    page.store.post(page.active, Sender("Reviewer", "session-3"), "Another check")
+    page._tick()
+    _pump(selection_visible)
+    assert graph.selection == selected
+    page.panel.show_post.clicked()
+    _pump(lambda: page.chat.get_mapped() and page._highlighted)
+    assert page._highlighted.message_text.get_text() == "Checked sample 36."
+    assert page._text() == "Keep this draft"
+    assert len(graph.posts) == 12
+    window.resize(1200, 700)
+    _pump(lambda: page.sidebar.get_allocated_width() == 241 and page.team.get_allocated_width() == 342)
+    page.expand.clicked()
+    _pump(lambda: page.team.get_allocated_width() == 1200)
+    _arrow(page.panes, Gdk.KEY_Escape)
+    _pump(lambda: page.chat.get_mapped() and page.team.get_allocated_width() == 342)
+    assert page.sidebar.get_allocated_width() == 241
+
+
+def test_reply_count_opens_direct_responses_and_preserves_parent(workspace):
+    page = workspace
+    parent = page.rows[-1]
+    line = page.feed.get_children()[-1]
+    page.buffer.set_text("Unsent reply")
+    line.message_text.grab_focus()
+    line.message_text.select_region(0, 7)
+    for i in range(3):
+        response = page.store.post(page.active, Sender("Agent", f"session-{i}"),
+                                   f"Response {i}", state="working", reply_to=parent["id"])
+        page._tick()
+        assert line.byline.replies.get_label() == str(i + 1)
+    assert line.message_text.get_selection_bounds() == (True, 0, 7)
+    page.store.post(page.active, Sender("Author", "laptop"), "Nested", reply_to=response["id"])
+    page._tick()
+    page._jump_to_message(parent["id"])
+    _pump(lambda: page._highlighted is line and line.byline.replies.get_mapped())
+    line.byline.replies.clicked()
+    _pump(lambda: page.replies.get_mapped())
+    choices = page.replies.items.get_children()[1:]
+    assert len(choices) == 3
+    assert "session-1" in choices[1].get_accessible().get_name()
+    choices[1].clicked()
+    _pump(lambda: page._highlighted is not line and not page.replies.get_mapped())
+    assert page._highlighted.message_text.get_text() == "Response 1"
+    assert page._text() == "Unsent reply"
+
+
 def test_board_typography_and_controls_at_large_text_size(workspace):
     from mdviewer.gtk_styles import build_gtk_css
 
