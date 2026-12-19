@@ -86,9 +86,12 @@ class BoardStore:
     def __init__(self, path: Path | None = None):
         base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
         self.path = path or base / "markveil" / "boards.sqlite3"
+        self._default = path is None
 
     @contextmanager
     def database(self, *, write=False):
+        if self._default and os.path.lexists(self.path.parent / "board-client"):
+            raise OSError("This machine uses a remote board host. Reopen Message Boards.")
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
             os.mknod(self.path, stat.S_IFREG | 0o600)

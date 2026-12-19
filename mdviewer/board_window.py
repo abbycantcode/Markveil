@@ -11,6 +11,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
+from mdviewer.board_host import OwnerClient, open_store  # noqa: E402
 from mdviewer.boards import BoardStore, MAX_TEXT, PAGE, Sender, STATES  # noqa: E402
 from mdviewer.board_team import badge, caption, populate_team, styled, timestamp  # noqa: E402
 from mdviewer.config import load_config  # noqa: E402
@@ -44,7 +45,7 @@ class _Panes(Gtk.Box):
 
 
 class BoardWindow(Gtk.ApplicationWindow):
-    def __init__(self, application, store, theme):
+    def __init__(self, application, store: BoardStore | OwnerClient, theme):
         super().__init__(title="Message Boards", application=application)
         styled(self, "markveil-window", "boards")
         self.store = store
@@ -568,7 +569,7 @@ def run_boards(prog):
         window = application.get_active_window()
         if not window:
             theme = resolve_theme_id(load_config().theme, system_dark=detect_system_dark())
-            window = BoardWindow(application, BoardStore(), theme)
+            window = BoardWindow(application, open_store(), theme)
         window.present()
 
     app.connect("activate", activate)

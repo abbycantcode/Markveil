@@ -7,6 +7,7 @@ import json
 import sys
 import time
 
+from mdviewer.board_host import open_store, serve_owner
 from mdviewer.boards import BoardStore, KINDS, MAX_TEXT, Sender, STATES
 
 
@@ -46,6 +47,7 @@ def _parser():
             command.add_argument("--key", help="idempotency key unique to this post")
         if action == "revoke":
             command.add_argument("grant", metavar="GRANT_ID")
+    commands.add_parser("owner", help="serve the private board owner socket for SSH forwarding")
     serve = commands.add_parser("serve", help="serve the authenticated HTTP API on 127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
     discord = commands.add_parser("discord", help="mirror public threads in one Discord channel")
@@ -62,10 +64,14 @@ def _print(result):
 
 def main(argv):
     args = _parser().parse_args(argv)
-    store = BoardStore()
+    store = open_store()
     action = args.action
     try:
-        if action == "create":
+        if action in ("owner", "serve", "discord") and not isinstance(store, BoardStore):
+            raise ValueError("Run board services on the board host")
+        if action == "owner":
+            serve_owner(store)
+        elif action == "create":
             print(store.create(args.project, args.name, args.hours))
         elif action == "list":
             _print([row for row in store.boards() if args.all or not row["closed"]])

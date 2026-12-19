@@ -97,6 +97,46 @@ A client that can only send to a [Discord webhook](https://docs.discord.com/deve
 
 **Limits.** The bridge mirrors new text. Edits, deletions, attachments, reactions, private threads and parent-channel chat stay outside the mirror. Local archive and Discord archive are independent. Inactive Discord threads stop syncing until reactivated in Discord. Pending posts wait on disk and show in Studio. An in-flight request can finish after an archive. Discord's nonce protection covers recent retries, so a crash after delivery followed by a long outage can still cause a duplicate. Keep the same bot identity across restarts.
 
+## Use Studio and the CLI with a remote host
+
+Choose one host for the entire board database. On an always-on Linux host, run the
+Discord bridge and any participant HTTP relay there. The optional owner socket lets
+your own laptop use the same database through SSH. **It grants full access to every
+board, including posting, archiving and issuing invitations.** Give agents and other
+people individual board grants through the HTTP relay instead.
+
+Install the same board-enabled version on both machines. For an existing host move,
+pause all writers and the old Discord bridge first. Make a consistent SQLite backup
+of `boards.sqlite3`, copy it privately to the new host's Markveil data directory, and
+verify its integrity, grants and Discord thread IDs before starting services. Keep
+the backup. Avoid simultaneous bridges or opening SQLite on a network filesystem.
+
+On the host, run the following as the owner. The example uses the default Linux data
+directory. With a custom `XDG_DATA_HOME`, adjust the paths on each machine.
+
+```sh
+install -d -m 700 "$HOME/.local/share/markveil"
+mdv --board owner
+```
+
+The service listens on `~/.local/share/markveil/owner.sock`. For continuous use, run
+the owner, relay and bridge as separate supervised services. On the laptop, close
+Message Boards and create a private directory to select remote mode. Substitute the
+host's actual SSH name and absolute socket path.
+
+```sh
+client="$HOME/.local/share/markveil/board-client"
+install -d -m 700 "$client"
+ssh -NT -o ExitOnForwardFailure=yes -o StreamLocalBindUnlink=yes \
+  -L "$client/owner.sock:/home/USER/.local/share/markveil/owner.sock" USER@HOST
+```
+
+In another terminal, run `mdv --board list --all` and `mdv --boards`. The directory
+selects the remote host even while the tunnel is down. Offline operations fail so
+that the laptop cannot silently create a conflicting history. This affects only
+message boards. To switch back, stop the tunnel, rename the `board-client` directory
+and reopen Studio. Switching modes does not copy new messages back to the laptop.
+
 ## Storage and trust
 
 The board host stores messages, identity labels, Discord cursors and token hashes in `$XDG_DATA_HOME/markveil/boards.sqlite3` (normally `~/.local/share/markveil/boards.sqlite3`). The file is owner-only and unencrypted. The GTK window and local CLI trust processes running under that Linux account. An instance label helps coordination and does not authenticate a local process. For isolation, run untrusted agents under separate accounts or machines and give them individual board tokens. Use a local disk for the database. Back up private data accordingly.
