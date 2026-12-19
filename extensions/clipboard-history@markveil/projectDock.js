@@ -8,6 +8,7 @@ import St from 'gi://St';
 import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Dash from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {isLocked, watchLock} from './sessionLock.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 const INTERFACE = 'dev.abby.markveil.ClipboardHistory';
@@ -346,7 +347,7 @@ export class ProjectDock {
             if (extension.uuid === DASH_TO_PANEL)
                 this._queueReconcile();
         });
-        this._session = Main.sessionMode.connect('updated', () => this._queueReconcile());
+        this._stopWatchingLock = watchLock(Main, () => this._queueReconcile());
         this._overview = Main.overview.connect('showing', () => this._queueReconcile());
         this._watch = Gio.bus_watch_name_on_connection(this._bus, name, Gio.BusNameWatcherFlags.NONE,
             (_bus, _name, owner) => this._setOwner(owner), () => this._setOwner(null));
@@ -361,17 +362,13 @@ export class ProjectDock {
         uiGroup.disconnect(this._removed);
         Main.extensionManager.disconnect(this._extensionsChanged);
         this._watchPanels(null);
-        Main.sessionMode.disconnect(this._session);
+        this._stopWatchingLock();
         Main.overview.disconnect(this._overview);
         if (this._idle)
             GLib.source_remove(this._idle);
         this._idle = 0;
         for (const group of this._groups.values())
             group.destroy();
-    }
-
-    _locked() {
-        return Main.sessionMode.isLocked || Main.sessionMode.isGreeter || Main.screenShield?.locked === true;
     }
 
     _setOwner(owner) {
@@ -391,7 +388,7 @@ export class ProjectDock {
                 this._path, null, Gio.DBusSignalFlags.NONE, () => this._refresh()),
             this._bus.signal_subscribe(owner, INTERFACE, 'ProjectPresented',
                 this._path, null, Gio.DBusSignalFlags.NONE, (_bus, sender, _path, _interface, _signal, parameters) => {
-                    if (sender === this._owner && !this._locked())
+                    if (sender === this._owner && !isLocked(Main))
                         this._focusStudio(...parameters.deep_unpack());
                 }),
         ];
@@ -435,7 +432,7 @@ export class ProjectDock {
     }
 
     _act(id, action, timestamp = 0) {
-        if (!this._owner || this._locked() || this._pending.has(id))
+        if (!this._owner || isLocked(Main) || this._pending.has(id))
             return;
         const owner = this._owner;
         this._pending.add(id);
@@ -446,7 +443,7 @@ export class ProjectDock {
                     try {
                         bus.call_finish(result);
                     } catch (error) {
-                        if (method === 'OpenProject' && owner === this._owner && !this._locked() &&
+                        if (method === 'OpenProject' && owner === this._owner && !isLocked(Main) &&
                             error.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD)) {
                             request('ProjectAction', legacyParameters);
                             return;
@@ -500,7 +497,7 @@ export class ProjectDock {
 
     _reconcile() {
         const hosts = this._hosts();
-        const projects = this._locked() ? [] : this._projectsWithMarks();
+        const projects = isLocked(Main) ? [] : this._projectsWithMarks();
         const targets = new Map(projects.length ? hosts.filter(host => host.parent).map(host => [host.key, host]) : []);
         for (const [key, group] of this._groups) {
             const target = targets.get(key);

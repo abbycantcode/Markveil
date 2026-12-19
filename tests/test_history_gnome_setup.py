@@ -36,6 +36,7 @@ def test_project_dock_installs_without_enabling_history(monkeypatch, shell, tmp_
 
     target = tmp_path / "gnome-shell" / "extensions" / setup.UUID
     assert (target / "projectDock.js").is_file()
+    assert (target / "sessionLock.js").is_file()
     assert (target / "metadata.json").is_file()
     shell.set_strv.assert_called_once_with("enabled-extensions", [setup.UUID])
     setup.set_autostart.assert_not_called()
