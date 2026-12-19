@@ -10,7 +10,7 @@ import threading
 
 import gi
 
-from mdviewer.controls import ActionMenu, icon_button
+from mdviewer.controls import ActionMenu, icon_button, search_field, text_scale
 from mdviewer.gtk_styles import install_note_header
 from mdviewer.notes_search import (
     FILE_LIMIT, Source, checked_excerpts, find_matches, match_source, passages, reload_file, scan_folders,
@@ -68,6 +68,15 @@ def _filter_sources(stored, live, scopes, project_filter):
     return visible
 
 
+class _SourceOptions(Gtk.FlowBox):
+    """Keep the scopes together, wrapping without forcing a wider window."""
+
+    def do_get_preferred_width(self):
+        widths = [child.get_preferred_width()[1] for child in self.get_children()]
+        spacing = max(0, len(widths) - 1) * self.get_column_spacing()
+        return max(widths, default=0), sum(widths) + spacing
+
+
 class NotesPicker(Gtk.Window):
     def __init__(self, app, inbox_only=False):
         super().__init__(title="Inbox" if inbox_only else "Find Notes",
@@ -76,7 +85,7 @@ class NotesPicker(Gtk.Window):
         self.inbox_only = inbox_only
         self.get_style_context().add_class("markveil-window")
         self.get_style_context().add_class("library-window")
-        self.set_default_size(780, 480)
+        self.set_default_size(840, 540)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         header = install_note_header(self)
         refresh = icon_button("view-refresh-symbolic", "Refresh notes")
@@ -108,23 +117,29 @@ class NotesPicker(Gtk.Window):
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, border_width=14)
         self.add(content)
-        search_row = Gtk.Box(spacing=8)
-        content.pack_start(search_row, False, False, 0)
+        self.search_row = Gtk.Box(spacing=8)
+        content.pack_start(self.search_row, False, False, 0)
         self.search = Gtk.SearchEntry()
         self.search.set_placeholder_text("Find a title or passage")
+        self.search.set_width_chars(4)
+        self.search.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "markveil-search-symbolic")
         self.search.get_accessible().set_name("Find notes")
         self.search.get_style_context().add_class("library-search")
-        search_row.pack_start(self.search, True, True, 0)
-        self._project_controls(search_row)
+        self.search_row.pack_start(search_field(self.search), True, True, 0)
+        self._project_controls(self.search_row)
 
-        controls = Gtk.Box(spacing=10)
-        content.pack_start(controls, False, False, 0)
+        controls = _SourceOptions(selection_mode=Gtk.SelectionMode.NONE, halign=Gtk.Align.START,
+                                  min_children_per_line=1, max_children_per_line=3, column_spacing=8)
+        controls.get_style_context().add_class("search-scopes")
+        controls.get_accessible().set_name("Search in")
+        content.pack_start(controls, False, True, 0)
         self.scopes = {}
         for label in (("Inbox",) if inbox_only else ("Inbox", "This window", "Selected folders")):
             toggle = Gtk.CheckButton.new_with_label(label)
-            toggle.get_child().set_line_wrap(True)
             toggle.set_active(True)
-            controls.pack_start(toggle, False, False, 0)
+            toggle.set_halign(Gtk.Align.START)
+            controls.add(toggle)
+            toggle.get_parent().set_can_focus(False)
             self.scopes[label] = toggle
             toggle.connect("toggled", self._search_changed)
         actions = Gtk.Box(spacing=8)
@@ -134,7 +149,12 @@ class NotesPicker(Gtk.Window):
         self.status = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
         self.status.get_style_context().add_class("library-meta")
         actions.pack_start(self.status, True, True, 0)
-        self.open_hint = Gtk.Label(label="<b>Enter</b> to open", use_markup=True)
+        self.open_hint = Gtk.Box(spacing=6)
+        key = Gtk.Label(label="Enter", valign=Gtk.Align.CENTER)
+        key.get_style_context().add_class("capture-key")
+        self.open_hint.add(key)
+        self.open_hint.add(Gtk.Label(label="Open"))
+        self.open_hint.show_all()
         self.open_hint.get_style_context().add_class("library-meta")
         self.open_hint.set_no_show_all(True)
         actions.pack_end(self.open_hint, False, False, 0)
@@ -173,7 +193,7 @@ class NotesPicker(Gtk.Window):
         self._desktop_columns = []
         for i, (label, width) in enumerate((("Title", 165), ("Passage", 145),
                                            ("Source", 93), ("Date", 96)), 1):
-            cell = Gtk.CellRendererText(xpad=6, ypad=6)
+            cell = Gtk.CellRendererText(xpad=7, ypad=8)
             cell.set_property("ellipsize", Pango.EllipsizeMode.END)
             if i == 1:
                 cell.set_property("weight", 600)
@@ -203,7 +223,51 @@ class NotesPicker(Gtk.Window):
         scroll = Gtk.ScrolledWindow()
         scroll.get_style_context().add_class("library-table-frame")
         scroll.add(self.tree)
-        content.pack_start(scroll, True, True, 0)
+        self.results = Gtk.Stack()
+        self.results.set_hhomogeneous(False)
+        self.results.add_named(scroll, "matches")
+        empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, spacing=7, margin=16)
+        glyph = Gtk.Image.new_from_icon_name("markveil-search-symbolic", Gtk.IconSize.DIALOG)
+        glyph.set_pixel_size(32)
+        glyph.get_style_context().add_class("library-meta")
+        empty.add(glyph)
+        self.empty_title = Gtk.Label(wrap=True)
+        self.empty_title.get_style_context().add_class("library-heading")
+        empty.add(self.empty_title)
+        self.empty_detail = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER)
+        self.empty_detail.get_style_context().add_class("library-meta")
+        empty.add(self.empty_detail)
+        self.reset_filters = Gtk.Button(label="Reset filters", halign=Gtk.Align.CENTER)
+        self.reset_filters.connect("clicked", self._reset_filters)
+        empty.add(self.reset_filters)
+        self.results.add_named(empty, "empty")
+        content.pack_start(self.results, True, True, 0)
+
+    def _reset_filters(self, _button):
+        self.search.set_text("")
+        self.project_filter.set_active_id("all")
+        for toggle in self.scopes.values():
+            toggle.set_active(True)
+        self.search.grab_focus()
+
+    def _show_results(self, count):
+        if count or self._scanning:
+            self.results.set_visible_child_name("matches")
+            return
+        active = [toggle.get_active() for toggle in self.scopes.values()]
+        filtered = self.search.get_text() or self.project_filter.get_active_id() != "all" or not all(active)
+        if not any(active):
+            title, detail = "Choose a source", "Select where to search using the options above."
+        elif filtered:
+            title, detail = "No matching notes", "Try a shorter phrase or include another source."
+        elif self.inbox_only:
+            title, detail = "Your Inbox is empty", "Save a Quick Note or a passage to see it here."
+        else:
+            title, detail = "No notes here yet", "Create a Quick Note or choose Folders to add local files."
+        self.empty_title.set_text(title)
+        self.empty_detail.set_text(detail)
+        self.reset_filters.set_visible(bool(filtered))
+        self.results.set_visible_child_name("empty")
 
     def _passage_toggle(self, column):
         toggle = Gtk.CellRendererToggle()
@@ -242,7 +306,17 @@ class NotesPicker(Gtk.Window):
 
     def _fit_columns(self):
         self._fit_source = 0
-        wide = self.get_size()[0] >= 620
+        width = self.get_size()[0] / text_scale(self)
+        self.search_row.set_orientation(Gtk.Orientation.VERTICAL if width < 380 else Gtk.Orientation.HORIZONTAL)
+        if self.folder_menu:
+            self.folder_menu.caption.set_visible(width >= 410)
+            self.folder_menu.arrow.set_visible(width >= 320)
+        header = self.get_titlebar().get_style_context()
+        if width < 380:
+            header.add_class("compact")
+        else:
+            header.remove_class("compact")
+        wide = width >= 620
         if self._wide_results != wide:
             self._wide_results = wide
             self.tree.set_headers_visible(wide)
@@ -384,8 +458,9 @@ class NotesPicker(Gtk.Window):
             self.project_filter.handler_unblock(self._filter_handler)
 
     def _folder_controls(self, header):
-        folder_menu = ActionMenu("Folders searched in Find Notes", label="Folders")
+        folder_menu = ActionMenu("Folders searched in Find Notes", label="Folders", icon="markveil-folder-symbolic")
         self.folder_menu = folder_menu
+        folder_menu.caption.set_ellipsize(Pango.EllipsizeMode.END)
         folder_menu.panel.get_style_context().add_class("library-popover")
         header.pack_end(folder_menu)
         controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
@@ -560,6 +635,7 @@ class NotesPicker(Gtk.Window):
                     self.tree.expand_row(self.model.get_path(parent), False)
         if len(self.model) and self.tree.get_selection().count_selected_rows() == 0:
             self.tree.get_selection().select_path(0)
+        self._show_results(count)
         self._summary = f"{count} {'result' if count == 1 else 'results'}"
         if self._skipped:
             self._summary += f" · {self._skipped} skipped"

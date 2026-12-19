@@ -27,7 +27,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 from mdviewer import APP_ID, clipboard as _clipboard_mod  # noqa: E402
 from mdviewer.appearance import ThemeMenu  # noqa: E402
 from mdviewer.artwork import DocumentGlyph  # noqa: E402
-from mdviewer.controls import ActionMenu, fit_dialog_width, icon_button, register_icons, text_scale  # noqa: E402
+from mdviewer.controls import ActionMenu, attach_menu, fit_dialog_width, icon_button, register_icons, text_scale  # noqa: E402
 from mdviewer.cli import LaunchOptions, parse_args  # noqa: E402
 from mdviewer.clipboard import read_clipboard_smart, write_clipboard_text  # noqa: E402
 from mdviewer.config import (  # noqa: E402
@@ -617,7 +617,7 @@ class MarkdownViewerApp(Gtk.Application):
         self._menu_btn.get_accessible().set_name(menu_label)
         self._command_actions = []
         self._menu_popover = self._build_menu_popover(self._menu_btn)
-        self._menu_btn.set_popover(self._menu_popover)
+        attach_menu(self._menu_btn, self._menu_popover)
         self._menu_btn.connect(
             "toggled",
             lambda button: button.set_tooltip_text(None if button.get_active() else menu_label),

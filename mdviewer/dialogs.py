@@ -29,7 +29,7 @@ from mdviewer.clipboard import (  # noqa: E402
     get_clipboard_history, show_clipboard_history, write_clipboard_text,
 )
 from mdviewer.config import AppConfig  # noqa: E402
-from mdviewer.controls import ActionMenu, fit_dialog_width, icon_button, register_icons, text_scale  # noqa: E402
+from mdviewer.controls import ActionMenu, attach_menu, fit_dialog_width, icon_button, register_icons, search_field, text_scale  # noqa: E402
 from mdviewer.appearance import ThemeMenu  # noqa: E402
 from mdviewer.env_browser import AgenticEnvBrowser  # noqa: E402
 from mdviewer.typography import preview_fonts  # noqa: E402
@@ -147,7 +147,7 @@ def clipboard_history_button(
         box.show_all()
 
     popover.connect("show", refresh)
-    button.set_popover(popover)
+    attach_menu(button, popover)
     return button
 
 
@@ -1112,12 +1112,14 @@ class ShortcutsDialog(Gtk.Dialog):
         _dialog_layout(self, 560, 570)
         self.add_button("Close", Gtk.ResponseType.CLOSE)
         content = self.get_content_area()
-        self._filter = Gtk.SearchEntry(
-            placeholder_text="Find a shortcut or command", margin_top=14,
-            margin_start=18, margin_end=18, margin_bottom=6,
-        )
+        self._filter = Gtk.SearchEntry(placeholder_text="Find a shortcut or command")
         self._filter.get_accessible().set_name("Search shortcuts")
-        content.add(self._filter)
+        field = search_field(self._filter)
+        field.set_margin_top(14)
+        field.set_margin_start(18)
+        field.set_margin_end(18)
+        field.set_margin_bottom(6)
+        content.add(field)
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         content.pack_start(scroll, True, True, 0)
         groups = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,

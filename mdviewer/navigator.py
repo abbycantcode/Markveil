@@ -18,7 +18,7 @@ from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
 from mdviewer.appearance import ThemeSample  # noqa: E402
 from mdviewer.artwork import DocumentGlyph  # noqa: E402
-from mdviewer.controls import text_scale  # noqa: E402
+from mdviewer.controls import search_field, text_scale  # noqa: E402
 from mdviewer.themes import THEMES  # noqa: E402
 
 
@@ -190,7 +190,7 @@ class Navigator(Gtk.EventBox):
         bar.add(Gtk.Image.new_from_icon_name("markveil-search-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
         self.entry = Gtk.Entry(width_chars=4, placeholder_text="Search Markveil")
         self.entry.get_accessible().set_name("Search documents, workspaces, commands and themes")
-        bar.pack_start(self.entry, True, True, 0)
+        bar.pack_start(search_field(self.entry), True, True, 0)
         close = _styled(Gtk.Button(label="Esc", valign=Gtk.Align.CENTER), "navigator-keys")
         close.get_accessible().set_name("Dismiss search")
         close.connect("clicked", lambda *_: self.close())

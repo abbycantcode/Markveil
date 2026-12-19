@@ -7,7 +7,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
-from mdviewer.controls import ActionMenu, fit_dialog_width  # noqa: E402
+from mdviewer.controls import ActionMenu, fit_dialog_width, search_field  # noqa: E402
 from mdviewer.gtk_styles import install_note_header  # noqa: E402
 from mdviewer.notes_store import Note, NoteStore  # noqa: E402
 
@@ -43,7 +43,7 @@ class TrashDialog(Gtk.Dialog):
         self.search.get_style_context().add_class("library-search")
         self.search.get_accessible().set_name("Search deleted notes")
         self.search.connect("search-changed", self._filter)
-        notes.pack_start(self.search, False, False, 0)
+        notes.pack_start(search_field(self.search), False, False, 0)
         self.model = Gtk.ListStore(str, object, str)
         self.list = Gtk.TreeView(model=self.model, headers_visible=False, enable_search=False, tooltip_column=2)
         self.list.get_style_context().add_class("library-table")

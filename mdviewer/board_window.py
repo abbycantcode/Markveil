@@ -18,7 +18,7 @@ from mdviewer.board_layout import BoardPanes  # noqa: E402
 from mdviewer.board_host import OwnerClient  # noqa: E402
 from mdviewer.boards import BoardStore, MAX_TEXT, PAGE, Sender, STATES  # noqa: E402
 from mdviewer.board_team import TeamPanel, avatar, badge, caption, identity_label, label, styled, timestamp  # noqa: E402
-from mdviewer.controls import ActionMenu, ActionPopover, icon_button, text_scale  # noqa: E402
+from mdviewer.controls import ActionMenu, ActionPopover, attach_shared_menu, icon_button, text_scale  # noqa: E402
 from mdviewer.gtk_styles import install_note_header  # noqa: E402
 from mdviewer.themes import THEMES  # noqa: E402
 
@@ -61,6 +61,7 @@ def _panel(title, content):
 
 
 def _popup_at(popover, button):
+    popover._trigger = button
     position = Gdk.Rectangle()
     position.x, position.y = button.translate_coordinates(popover.get_relative_to(), 0, 0)
     position.width = button.get_allocated_width()
@@ -147,6 +148,7 @@ class _Byline(Gtk.Box):
     def set_replies(self, row, count, open_replies):
         if self.replies is None:
             self.replies = styled(Gtk.Button(relief=Gtk.ReliefStyle.NONE), "board-replies")
+            self.replies._opens_popover = True
             self.replies.set_always_show_image(True)
             icon = Gtk.Image.new_from_icon_name("markveil-comments-symbolic", Gtk.IconSize.MENU)
             icon.set_pixel_size(13)
@@ -287,6 +289,8 @@ class BoardPage(Gtk.Box):
         # A stable anchor keeps the popover accessible when message rows are replaced.
         self.message_actions = ActionPopover(self.feed)
         self.replies = _Replies(self.feed, self._jump_to_message)
+        attach_shared_menu(self.message_actions)
+        attach_shared_menu(self.replies)
         self._message_target = None
         self._reply_action = self.message_actions.action("Reply", self._reply_to_message)
         self.message_actions.action("Copy text", self._copy_message)
@@ -841,7 +845,8 @@ class BoardPage(Gtk.Box):
         text.get_accessible().set_name(f'Message {row["id"]} from {row["name"]}')
         line.message_text = text
         content.add(text)
-        menu = icon_button("markveil-board-more-symbolic", f'Message {row["id"]} options')
+        menu = icon_button("markveil-more-symbolic", f'Message {row["id"]} options')
+        menu._opens_popover = True
         menu.connect("clicked", self._open_message_actions, row)
         menu.set_valign(Gtk.Align.START)
         line.add(styled(menu, "board-quiet", "board-icon", "board-message-options"))

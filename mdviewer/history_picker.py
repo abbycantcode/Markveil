@@ -8,7 +8,7 @@ from uuid import uuid4
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
 from mdviewer.clip_views import ClipPreview, ClipSplit, clip_column, clip_row
-from mdviewer.controls import ActionMenu, fit_dialog_width, icon_button, register_icons
+from mdviewer.controls import ActionMenu, attach_menu, fit_dialog_width, icon_button, register_icons, search_field
 from mdviewer.gtk_styles import CaptureAppearance
 from mdviewer.history import MAX_PROJECTS, HistoryEntry, HistoryLimits
 from mdviewer.history_batch import ClipBatchWindow
@@ -140,18 +140,9 @@ class HistoryContent:
         self.search.connect("changed", lambda _entry: self.schedule_refresh())
         self.search.connect("key-press-event", self._search_key)
         self.search.connect("activate", self._activate_search)
-        search_field = Gtk.Overlay()
-        search_field.add(self.search)
-        self.search_hint = Gtk.Label(label="Search clips", halign=Gtk.Align.START, valign=Gtk.Align.CENTER,
-                                     margin_start=37)
-        self.search_hint.get_style_context().add_class("clipboard-search-hint")
-        self.search_hint.get_accessible().set_role(Atk.Role.REDUNDANT_OBJECT)
-        self.search_hint.set_no_show_all(True)
-        search_field.add_overlay(self.search_hint)
-        search_field.set_overlay_pass_through(self.search_hint, True)
         self.search.connect("notify::has-focus", self._search_hint_changed)
         self.search.connect("changed", self._search_hint_changed)
-        history.pack_start(search_field, False, False, 0)
+        history.pack_start(search_field(self.search), False, False, 0)
 
         self.project_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, margin=5)
         self.project_list.get_accessible().set_name("Clipboard projects")
@@ -265,7 +256,7 @@ class HistoryContent:
         self.preview_back.connect("clicked", lambda _button: self._close_preview())
 
         self.menu_button = Gtk.MenuButton(relief=Gtk.ReliefStyle.NONE, tooltip_text="Clipboard actions")
-        self.menu_button.set_image(Gtk.Image.new_from_icon_name("view-more-symbolic", Gtk.IconSize.MENU))
+        self.menu_button.set_image(Gtk.Image.new_from_icon_name("markveil-more-symbolic", Gtk.IconSize.MENU))
         self.menu_button.get_accessible().set_name("Clipboard actions")
         self.add_project = icon_button("list-add-symbolic", "New clipboard project")
         self.add_project.set_no_show_all(True)
@@ -290,7 +281,7 @@ class HistoryContent:
         scroll.add(items)
         self.menu.add(scroll)
         self.menu.connect("show", lambda *_: scroll.set_max_content_height(max(160, self.get_allocated_height() - 96)))
-        self.menu_button.set_popover(self.menu)
+        attach_menu(self.menu_button, self.menu)
 
         self.preview_action = self._menu_action(items, "Preview", self._preview_selected)
         self.studio = self._menu_action(items, "Open in Documents" if self.embedded else "Open in Markveil", self._open_selected)
@@ -336,7 +327,6 @@ class HistoryContent:
         return button
 
     def _search_hint_changed(self, *_args) -> None:
-        self.search_hint.set_visible(self.search.has_focus() and not self.search.get_text())
         key = "Alt+P" if self.search.has_focus() and self.search.get_text() else "Space"
         self.preview_hint.get_child().get_children()[0].set_text(key)
         self.preview_hint.get_accessible().set_name(f"{key} to preview")

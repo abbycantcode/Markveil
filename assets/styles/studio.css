@@ -138,19 +138,48 @@
 .markveil-window entry image, .markveil-popover entry image {
     color: $muted;
 }
+.markveil-window label.search-prompt {
+    color: $muted;
+    font-size: 9.75pt;
+    font-weight: 400;
+}
 .markveil-window checkbutton, .markveil-window radiobutton,
 .markveil-popover checkbutton, .markveil-popover radiobutton {
-    padding: 5px 3px;
+    margin: 0;
+    padding: 5px;
     color: $text;
+    background: transparent;
+    box-shadow: none;
     border-radius: 5px;
+    -gtk-outline-radius: 5px;
 }
+.markveil-window checkbutton label, .markveil-window radiobutton label,
+.markveil-popover checkbutton label, .markveil-popover radiobutton label {
+    margin: 0;
+}
+/* Desktop styles can use a 40px icon with negative margins to draw
+   feedback. Define the indicator, its paint and its spacing together. */
 .markveil-window check, .markveil-window radio, .markveil-popover check, .markveil-popover radio {
+    padding: 0;
+    margin: 0;
+    -gtk-icon-source: none;
+    -gtk-icon-shadow: none;
+    -gtk-icon-transform: none;
     color: $accent;
     background: $bg;
     box-shadow: none;
     border: 1px solid $muted;
     min-width: 14px;
     min-height: 14px;
+    transition: none;
+}
+.markveil-window checkbutton check:dir(ltr), .markveil-window radiobutton radio:dir(ltr),
+.markveil-popover checkbutton check:dir(ltr), .markveil-popover radiobutton radio:dir(ltr) {
+    margin-right: 7px;
+}
+.markveil-window checkbutton check:dir(rtl), .markveil-window radiobutton radio:dir(rtl),
+.markveil-popover checkbutton check:dir(rtl), .markveil-popover radiobutton radio:dir(rtl) {
+    margin-left: 7px;
 }
 .markveil-window check, .markveil-popover check { border-radius: 4px; }
 .markveil-window radio, .markveil-popover radio { border-radius: 50%; }
@@ -159,6 +188,15 @@
     color: $accent_contrast;
     border-color: $accent;
     background: $accent;
+}
+.markveil-window check:checked, .markveil-popover check:checked {
+    -gtk-icon-source: -gtk-icontheme("markveil-check-symbolic");
+}
+.markveil-window radio:checked, .markveil-popover radio:checked {
+    box-shadow: inset 0 0 0 3px $bg;
+}
+.markveil-window check:indeterminate, .markveil-popover check:indeterminate {
+    -gtk-icon-source: -gtk-icontheme("list-remove-symbolic");
 }
 .markveil-window switch {
     background: $border_strong;

@@ -8,7 +8,7 @@ from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
 from mdviewer.clip_batch import FORMATS, format_clips
 from mdviewer.clip_views import clip_column, clip_row
-from mdviewer.controls import icon_button
+from mdviewer.controls import icon_button, search_field
 from mdviewer.gtk_styles import install_note_header
 from mdviewer.history import HistoryEntry
 from mdviewer.notes_store import NoteConflict, NoteStore
@@ -94,7 +94,7 @@ class ClipBatchWindow(Gtk.Window):
         self.search = Gtk.SearchEntry(placeholder_text="Search clips", text=query, max_length=1024)
         self.search.get_accessible().set_name("Filter clips")
         self.search.get_style_context().add_class("clipboard-search")
-        page.pack_start(self.search, False, False, 0)
+        page.pack_start(search_field(self.search), False, False, 0)
         self.rows = Gtk.ListStore(str, object, bool, str)
         self._excerpt_query = ""
         self.clips = Gtk.TreeView(model=self.rows, headers_visible=False, enable_search=False)

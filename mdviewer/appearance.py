@@ -10,6 +10,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
+from mdviewer.controls import attach_menu  # noqa: E402
 from mdviewer.gtk_styles import _hex_to_rgb_floats  # noqa: E402
 from mdviewer.themes import THEMES, ThemeSpec, theme_preference  # noqa: E402
 
@@ -84,7 +85,7 @@ class ThemeMenu(Gtk.MenuButton):
         scroll.add(options)
         popup.add(scroll)
         scroll.show_all()
-        self.set_popover(popup)
+        attach_menu(self, popup)
         self.set_active_id(selected)
 
     def _option(self, options, key, name, sample):
