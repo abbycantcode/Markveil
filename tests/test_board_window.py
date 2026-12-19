@@ -71,7 +71,9 @@ def _interact(win, store):
     row, = win.feed.get_children()
     menu = row.get_children()[-1]
     assert menu.get_accessible().get_name() == f'Message {posted["id"]} options'
-    reply, copy = menu.items.get_children()
+    menu.clicked()
+    _pump(lambda: win.message_actions.get_mapped())
+    reply, copy = win.message_actions.items.get_children()
     assert reply.get_label() == "Reply" and copy.get_label() == "Copy text"
     reply.clicked()
     assert win.reply_bar.get_visible()
@@ -109,8 +111,23 @@ def _interact(win, store):
     win._tick()
     assert not win.send.is_sensitive()
     assert win.archive_action.get_label() == "Reopen board"
+    # The archive refresh creates new row controls. Wait until the last one
+    # is in the viewport before pointing the shared popover at it.
+    archived_menu = win.feed.get_children()[-1].get_children()[-1]
+
+    def menu_visible():
+        if not archived_menu.get_mapped() or archived_menu.get_allocated_width() <= 1:
+            return False
+        _, y = archived_menu.translate_coordinates(win.history, 0, 0)
+        return 0 <= y < win.history.get_allocated_height()
+
+    _pump(menu_visible)
+    archived_menu.clicked()
+    _pump(lambda: win.message_actions.get_mapped())
+    assert not reply.is_sensitive() and copy.is_sensitive()
     store.archive(first, False)
     win._tick()
+    assert not win.message_actions.get_visible()
     assert win.send.is_sensitive()
     win.send.clicked()
     assert store.read(first)[-1]["text"] == "keep this draft"
@@ -401,3 +418,33 @@ def test_retry_after_lost_post_response_keeps_one_message(workspace, monkeypatch
     page.buffer.set_text("One update from Studio")
     page.send.clicked()
     assert page.store.read(board)[-1]["id"] != messages[0]["id"]
+
+
+def test_discord_delivery_keeps_message_focus_and_selection(workspace):
+    page = workspace
+    board = page.active
+    first = page.rows[0]
+    reply = page.store.post(board, Sender("Writer", "studio"), "Queued reply", reply_to=first["id"])
+    with page.store.database(write=True) as db:
+        db.execute("UPDATE boards SET channel='700', thread='900' WHERE id=?", (board,))
+    page._tick()
+    _pump()
+    original = page.feed.get_children()
+    body = original[0].get_children()[1].get_children()[-1]
+    body.grab_focus()
+    body.select_region(0, 6)
+    assert page.get_toplevel().get_focus() is body
+
+    with page.store.database(write=True) as db:
+        db.execute("UPDATE messages SET discord_id='1100' WHERE id=?", (first["id"],))
+    incoming = page.store.post(board, Sender("Taylor", "discord-account", source="discord"),
+                               "Arrived together", discord_id="1101")
+    page._tick()
+    _pump()
+
+    assert page.rows[0]["discord_id"] == "1100"
+    assert page.rows[-2]["id"] == reply["id"] and page.rows[-2]["reply_discord_id"] == "1100"
+    assert page.rows[-1] == incoming
+    assert page.feed.get_children()[:-1] == original
+    assert page.get_toplevel().get_focus() is body
+    assert body.get_selection_bounds() == (True, 0, 6)

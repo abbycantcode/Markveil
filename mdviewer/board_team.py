@@ -18,8 +18,16 @@ def styled(widget, *classes):
     return widget
 
 
+def label(text, *classes, **kwargs):
+    widget = Gtk.Label(label=text, **kwargs)
+    # Initialize the accessible on GTK's side before AT-SPI discovers this
+    # short-lived label. Otherwise the bridge can keep a stale cache entry.
+    widget.get_accessible()
+    return styled(widget, *classes)
+
+
 def caption(text, *classes, wrap=False, **kwargs):
-    widget = Gtk.Label(label=text, xalign=0, **kwargs)
+    widget = label(text, *classes, xalign=0, **kwargs)
     if wrap:
         widget.set_line_wrap(True)
         widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -28,7 +36,7 @@ def caption(text, *classes, wrap=False, **kwargs):
         widget.set_ellipsize(Pango.EllipsizeMode.END)
         widget.set_single_line_mode(True)
         widget.set_tooltip_text(text)
-    return styled(widget, *classes)
+    return widget
 
 
 def identity_label(text, *, full_name=None, **kwargs):
@@ -50,8 +58,7 @@ def _identity(row):
 
 
 def badge(state):
-    return styled(Gtk.Label(label=state.capitalize(), valign=Gtk.Align.CENTER),
-                  "work-state", state)
+    return label(state.capitalize(), "work-state", state, valign=Gtk.Align.CENTER)
 
 
 class Activity(Gtk.Box):

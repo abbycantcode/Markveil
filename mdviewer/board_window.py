@@ -16,8 +16,8 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 from mdviewer.board_layout import BoardPanes  # noqa: E402
 from mdviewer.board_host import OwnerClient  # noqa: E402
 from mdviewer.boards import BoardStore, MAX_TEXT, PAGE, Sender, STATES  # noqa: E402
-from mdviewer.board_team import badge, caption, identity_label, populate_team, styled, timestamp  # noqa: E402
-from mdviewer.controls import ActionMenu, icon_button  # noqa: E402
+from mdviewer.board_team import badge, caption, identity_label, label, populate_team, styled, timestamp  # noqa: E402
+from mdviewer.controls import ActionMenu, ActionPopover, icon_button  # noqa: E402
 from mdviewer.themes import THEMES  # noqa: E402
 
 
@@ -107,6 +107,11 @@ class BoardPage(Gtk.Box):
         self.messages.add(self.earlier)
         self.feed = _column()
         self.messages.add(self.feed)
+        # A stable anchor keeps the popover accessible when message rows are replaced.
+        self.message_actions = ActionPopover(self.feed)
+        self._message_target = None
+        self._reply_action = self.message_actions.action("Reply", self._reply_to_message)
+        self.message_actions.action("Copy text", self._copy_message)
         adjustment = self.history.get_vadjustment()
         adjustment.connect("value-changed", self._scrolled)
         adjustment.connect("changed", self._queue_restore)
@@ -167,6 +172,7 @@ class BoardPage(Gtk.Box):
             self.timer = GLib.timeout_add(950, self._tick)
 
     def _stop(self, *_):
+        self.message_actions.hide()
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
@@ -291,11 +297,11 @@ class BoardPage(Gtk.Box):
                 text = board["name"]
                 self.seen.setdefault(board_id, board["latest"])
                 row = Gtk.Box(spacing=6)
-                row.add(Gtk.Label(label="#" if not board["thread"] else "↗"))
+                row.add(label("#" if not board["thread"] else "↗"))
                 name = caption(text)
                 name.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
                 row.pack_start(name, True, True, 0)
-                marker = styled(Gtk.Label(label="New"), "board-meta")
+                marker = label("New", "board-meta")
                 marker.set_no_show_all(True)
                 row.add(marker)
                 button.add(row)
@@ -387,16 +393,20 @@ class BoardPage(Gtk.Box):
         self.earlier.set_visible(len(rows) == PAGE)
         self.empty.set_visible(not rows)
         self.empty.set_text("No messages yet." if closed else "Send the first message or choose Connect agents in the menu.")
-        # Reuse rows so a live append or tab switch preserves focus and selections.
-        append = self.active == self._displayed and self._closed == closed and old == rows[:len(old)]
+        # Posts are append-only. Discord delivery only changes IDs used by the
+        # bridge, so keep the same widgets and their focus or text selection.
+        append = (self.active == self._displayed and self._closed == closed and
+                  [row["id"] for row in old] == [row["id"] for row in rows[:len(old)]])
         self._displayed = self.active
         self._closed = closed
         self.rows = rows
         if not append:
+            self.message_actions.hide()
+            self._message_target = None
             for child in self.feed.get_children():
                 child.destroy()
         for row in rows[len(old) if append else 0:]:
-            self.feed.add(self._message(row, closed))
+            self.feed.add(self._message(row))
         self.feed.show_all()
         self._queue_restore()
 
@@ -466,10 +476,9 @@ class BoardPage(Gtk.Box):
         self._anchors.pop(self.active, None)
         self._refresh(force=True)
 
-    def _message(self, row, closed):
+    def _message(self, row):
         line = styled(Gtk.Box(spacing=10), "board-message")
-        initial = Gtk.Label(label=row["name"][0].upper(), valign=Gtk.Align.START)
-        line.add(styled(initial, "board-avatar", row["kind"]))
+        line.add(label(row["name"][0].upper(), "board-avatar", row["kind"], valign=Gtk.Align.START))
         content = _column(4)
         line.pack_start(content, True, True, 0)
         sender = Gtk.Box(spacing=8)
@@ -480,19 +489,36 @@ class BoardPage(Gtk.Box):
         sender.pack_start(identity_label(identity), True, True, 0)
         if row["state"]:
             sender.add(badge(row["state"]))
-        sender.add(styled(Gtk.Label(label=timestamp(row["sent"])), "board-meta"))
+        sender.add(label(timestamp(row["sent"]), "board-meta"))
         content.add(sender)
         if row["reply_to"]:
             content.add(caption(f'↳ {row["reply_name"]} · {row["reply_text"]}', "board-quote"))
         text = caption(row["text"], wrap=True, selectable=True)
         text.get_accessible().set_name(f'Message {row["id"]} from {row["name"]}')
         content.add(text)
-        menu = ActionMenu(f'Message {row["id"]} options')
-        menu.action("Reply", lambda: self._reply(row)).set_sensitive(not closed)
-        menu.action("Copy text", lambda: Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(row["text"], -1))
+        menu = icon_button("view-more-symbolic", f'Message {row["id"]} options')
+        menu.connect("clicked", self._open_message_actions, row)
         menu.set_valign(Gtk.Align.START)
         line.add(styled(menu, "board-quiet"))
         return line
+
+    def _open_message_actions(self, button, row):
+        self._message_target = row
+        self._reply_action.set_sensitive(not self._closed)
+        position = Gdk.Rectangle()
+        position.x, position.y = button.translate_coordinates(self.feed, 0, 0)
+        position.width = button.get_allocated_width()
+        position.height = button.get_allocated_height()
+        self.message_actions.set_pointing_to(position)
+        self.message_actions.popup()
+
+    def _reply_to_message(self):
+        if self._message_target is not None:
+            self._reply(self._message_target)
+
+    def _copy_message(self):
+        if self._message_target is not None:
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(self._message_target["text"], -1)
 
     def _reply(self, row):
         self.reply = row
