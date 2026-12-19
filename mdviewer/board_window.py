@@ -328,6 +328,7 @@ class BoardPage(Gtk.Box):
         self.editor.grab_focus()
 
     def _fit_actions(self, _panes, allocation):
+        self.panel.set_compact(allocation.height < 850 * text_scale(self))
         compact = allocation.width < 500
         if self.activity_label.get_visible() == compact:
             self.activity_label.set_visible(not compact)

@@ -276,6 +276,7 @@ def build_board_css(t: ThemeSpec) -> str:
     color: {t.text};
 }}
 .boards .board-team-name {{
+    margin: 9px 0 3px;
     padding: 0 3px 5px;
     border-bottom: 1px solid alpha({t.muted}, .14);
 }}
@@ -290,6 +291,13 @@ def build_board_css(t: ThemeSpec) -> str:
     border-radius: 8px;
     color: {t.text};
 }}
+.boards .compact-activity .board-team-summary {{
+    margin-bottom: 2px;
+    padding-bottom: 9px;
+}}
+.boards .compact-activity .board-trace-detail {{ padding: 4px 10px 8px; }}
+.boards .compact-activity .board-team-name {{ margin: 6px 0 1px; }}
+.boards .compact-activity button.board-member {{ padding: 5px 3px; }}
 .boards button.board-member:checked, .boards button.board-member:hover {{
     background-color: {t.bg};
 }}

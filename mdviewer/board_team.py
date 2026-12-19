@@ -146,6 +146,7 @@ class Activity(Gtk.Box):
         styled(self, "board-activity")
         self.posts = []
         self.lanes = []
+        self.lane_height = 30
         self.selection = None
         self._pinned = False
         self.hovered = None
@@ -186,10 +187,14 @@ class Activity(Gtk.Box):
                     text = full
                 self.names.add(identity_label(text, full_name=full, max_width_chars=1))
             self.names.show_all()
-        self.area.set_size_request(-1, max(30, 30 * len(lanes)))
+        self.set_lane_height(self.lane_height)
         selected = (next((r for r in self.posts if r["id"] == self.selection), None)
                     if self._pinned and not reset else None)
         self._select(selected or (self.posts[-1] if self.posts else None), pin=bool(selected))
+
+    def set_lane_height(self, height):
+        self.lane_height = height
+        self.area.set_size_request(-1, max(30, height * len(self.lanes)))
 
     def do_size_allocate(self, allocation):
         # At the minimum panel width, a dozen points still need distinct positions.
@@ -418,6 +423,7 @@ class TeamPanel(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14)
         self._members = self._rows = None
         self._board = None
+        self._compact = False
         self._inspected = None
         self._jump = jump
         self.summary = styled(Gtk.Box(spacing=3), "board-team-summary")
@@ -468,6 +474,20 @@ class TeamPanel(Gtk.Box):
                        self.roster, self.post_reply):
             widget.show_all()
             widget.set_no_show_all(True)
+
+    def set_compact(self, compact):
+        # On laptop screens tighten the gaps, keeping type sizes and task text.
+        if self._compact == compact:
+            return
+        self._compact = compact
+        self.set_spacing(7 if compact else 10)
+        self.set_margin_top(6 if compact else 14)
+        self.graph.set_lane_height(26 if compact else 30)
+        context = self.get_style_context()
+        if compact:
+            context.add_class("compact-activity")
+        else:
+            context.remove_class("compact-activity")
 
     def _inspect(self, row):
         self.detail.set_visible(bool(row))
@@ -529,7 +549,7 @@ class TeamPanel(Gtk.Box):
             groups.setdefault(member["team"], []).append(member)
 
         for group, participants in groups.items():
-            heading = styled(Gtk.Box(spacing=8, margin_top=9, margin_bottom=3), "board-team-name")
+            heading = styled(Gtk.Box(spacing=8), "board-team-name")
             heading.pack_start(caption(group or "Participants", "board-section"), True, True, 0)
             heading.add(label(str(len(participants)), "board-meta"))
             self.roster.add(heading)
