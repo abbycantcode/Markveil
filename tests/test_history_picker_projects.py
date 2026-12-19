@@ -341,6 +341,28 @@ def test_batch_review_fits_narrow_windows_without_resetting_selection(batch_pick
     assert batch.get_focus() is focus
 
 
+def test_long_clip_previews_wrap_without_widening_the_windows(batch_picker):
+    from test_gui_smoke import _wait_for
+
+    app, picker, batch, _ = batch_picker
+    text = "unbroken" * 32
+    app.history.add(text)
+    picker.refresh()
+    batch.search.set_text(text)
+    batch.search.emit("activate")
+    batch.confirm.clicked()
+    batch.resize(400, 500)
+    _wait_for(lambda: batch.get_size()[0] == 400, "narrow batch preview with a long line")
+    assert batch.markdown == text
+    batch.destroy()
+
+    picker.results.set_cursor(0)
+    picker.preview_action.clicked()
+    picker.resize(400, 500)
+    _wait_for(lambda: picker.get_size()[0] == 400, "narrow single clip preview with a long line")
+    assert picker.preview_text.get_buffer().props.text == text
+
+
 def test_append_preserves_other_writes_and_requires_reselection(batch_picker):
     app, _, batch, store = batch_picker
     project = store.create_project("Research")

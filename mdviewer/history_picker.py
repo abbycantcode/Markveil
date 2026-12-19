@@ -333,7 +333,7 @@ class HistoryContent:
         )
         self.preview_text.get_style_context().add_class("clipboard-preview")
         self.preview_text.get_accessible().set_name("Full clipboard text")
-        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll = Gtk.ScrolledWindow()
         scroll.get_style_context().add_class("clipboard-preview-frame")
         scroll.add(self.preview_text)
         preview.pack_start(scroll, True, True, 0)

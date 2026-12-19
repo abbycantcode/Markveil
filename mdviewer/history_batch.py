@@ -14,7 +14,8 @@ from mdviewer.notes_store import NoteConflict, NoteStore
 
 
 def _scroll(widget, *, preview=False):
-    scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, min_content_height=88)
+    policy = Gtk.PolicyType.AUTOMATIC if preview else Gtk.PolicyType.NEVER
+    scroll = Gtk.ScrolledWindow(hscrollbar_policy=policy, min_content_height=88)
     scroll.get_style_context().add_class("capture-preview-frame" if preview else "capture-list-frame")
     scroll.add(widget)
     return scroll
