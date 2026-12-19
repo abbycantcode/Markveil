@@ -557,9 +557,20 @@ ins.diff-word { background: var(--diff-add-word-bg); text-underline-offset: .16e
     body .markdown-container { max-width: none !important; margin: 0; padding: 0 !important; }
     .heading-anchor, .mdv-comment-pill, .code-copy-btn, .mermaid-toolbar { display: none !important; }
     .table-wrapper, pre, .highlight, .mermaid-viewport, .katex-block { overflow: visible !important; }
+    .table-wrapper table { table-layout: fixed; }
+    .table-wrapper :is(th, td) { white-space: normal; overflow-wrap: anywhere; padding-inline: .5em; }
     pre, pre code, .mdv-code-line { white-space: pre-wrap; overflow-wrap: anywhere; }
-    .mermaid svg { max-width: 100% !important; page-break-inside: avoid; }
-    h1, h2, h3, h4, h5, h6, .code-header { break-after: avoid; }
+    /* Reset screen zoom but retain Mermaid's intrinsic width limit for small graphs. */
+    .mermaid svg { width: 100% !important; max-height: 80vh; }
+    .mermaid-container { break-inside: avoid; }
+    /* Mermaid bakes the screen theme into the SVG, including labels drawn on bare paper. */
+    .mermaid svg .messageText { fill: var(--text-color) !important; }
+    .mermaid svg :is(.messageLine0, .messageLine1, .flowchart-link, .transition) {
+        stroke: var(--muted-color) !important;
+    }
+    .mermaid svg marker path:not([fill="none"]) { fill: var(--muted-color) !important; }
+    .task-checkbox, .mermaid svg { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    h1, h2, h3, h4, h5, h6, .code-header { page-break-after: avoid; break-after: avoid; }
     tr, .admonition, figure, img { break-inside: avoid; }
     p, li { orphans: 3; widows: 3; }
     [data-changed] { box-shadow: none; animation: none; }
