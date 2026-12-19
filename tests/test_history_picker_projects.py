@@ -169,6 +169,111 @@ def test_history_search_shows_matching_text_even_when_results_do_not_change(proj
         assert picker._selected().text == original
 
 
+def test_clip_type_filter_switches_in_one_click_and_keeps_hidden_selections(project_picker):
+    from test_control_interactions import _click, _toggle_twice
+
+    app, picker, _ = project_picker
+    link = app.history.add("https://example.org/sample")
+    code = app.history.add("SELECT sample FROM draft")
+    app.history.add("Unrelated text")
+    picker.search.set_text("sample")
+    picker.refresh()
+    picker.move(30, 30)
+    menu = picker.filter_menu
+    assert menu.items[""][1].get_text() == "2"
+    assert not menu.items["Text"][0].get_sensitive()
+    _toggle_twice(menu)
+    _click(menu)
+    _click(picker.menu_button)
+    assert picker.menu.get_mapped() and not menu.panel.get_mapped()
+    _click(picker.menu_button)
+    assert not picker.menu.get_mapped()
+    _click(menu)
+    _click(menu.items["Code"][0])
+    assert not menu.get_active() and [row[2] for row in picker.rows] == [code]
+    picker._select_clips()
+    batch = picker._batch
+    try:
+        assert [row[1] for row in batch.rows] == [code]
+        batch._toggle(0)
+        batch.filter_menu.items["Link"][0].clicked()
+        assert [row[1] for row in batch.rows] == [link] and batch.selected == {code}
+        batch._toggle(0)
+        batch.filter_menu.items[""][0].clicked()
+        assert len(batch.rows) == 2 and all(row[2] for row in batch.rows)
+    finally:
+        batch.destroy()
+    picker.clear_type.clicked()
+    assert len(picker.rows) == 2 and picker.search.get_text() == "sample"
+
+
+def test_clip_preview_pages_only_matching_originals_and_scrolls_to_the_first_hit(project_picker, monkeypatch):
+    from gi.repository import Gdk
+    from test_gui_smoke import _wait_for
+
+    app, picker, _ = project_picker
+    app.history.add("Will not be included")
+    table = app.history.add("Name\tDescription\tLength\nEast\tStraße\t10")
+    long_note = app.history.add("Line\n" * 100 + "<b>Straße</b>  \t👋")
+    restored = []
+    monkeypatch.setattr(app, "restore", restored.append, raising=False)
+    picker.search.set_text("strasse")
+    picker.refresh()
+    picker._preview_selected()
+    preview = picker.preview
+    buffer = preview.text.get_buffer()
+    assert buffer.props.text == long_note.text and preview.position.get_text() == "1 of 2"
+    assert buffer.get_iter_at_offset(long_note.text.index("ß")).has_tag(preview._match)
+    def hit_visible():
+        rect = preview.text.get_visible_rect()
+        hit = preview.text.get_iter_location(buffer.get_iter_at_offset(long_note.text.index("ß")))
+        return hit.y > 100 and rect.y <= hit.y <= rect.y + rect.height
+
+    _wait_for(hit_visible, "long clip match was below the fold")
+    preview.next.clicked()
+    assert buffer.props.text == table.text and not preview.next.get_sensitive()
+    assert buffer.get_start_iter().has_tag(preview._table)
+    assert preview.position.get_text() == "2 of 2" and restored == []
+    key = SimpleNamespace(keyval=Gdk.KEY_Left, state=Gdk.ModifierType.MOD1_MASK)
+    assert picker._window_key(None, key)
+    assert buffer.props.text == long_note.text and not preview.previous.get_sensitive()
+    assert restored == []
+    picker._restore_selected()
+    assert restored == [long_note]
+    app.history.clear()
+    picker.refresh()
+    assert not buffer.props.text and not picker._preview_entry and not len(picker.rows)
+
+
+def test_live_clip_preserves_reader_selection_during_capture_then_purges_on_disconnect(project_picker):
+    from mdviewer.live_clipboard import ClipboardPage
+
+    app, _, Gtk = project_picker
+    window = Gtk.Window()
+    page = ClipboardPage(SimpleNamespace(get_dbus_connection=app.get_dbus_connection,
+                                         config=SimpleNamespace(clipboard_list_width=0)))
+    window.add(page)
+    try:
+        clip = page.app.history.add("Clip 1\n\nLonger original.")
+        page.app.history.add("Clip 2")
+        page.refresh()
+        page.results.set_cursor(1)
+        buffer = page.detail_text.get_buffer()
+        buffer.select_range(buffer.get_start_iter(), buffer.get_iter_at_offset(4))
+        page.app.history.add("Clip 3")
+        page.refresh()
+        assert page._selected() is clip and buffer.get_has_selection()
+        page.search.set_text("CLIP")
+        page.refresh()
+        assert buffer.get_start_iter().has_tag(page.detail._match)
+        page._preview_selected()
+        page.app._offline("Disconnected")
+        assert not buffer.props.text and not page.preview_text.get_buffer().props.text
+        assert page._selected() is None and page._preview_entry is None and not len(page.rows)
+    finally:
+        window.destroy()
+
+
 def test_typed_clip_details_preserve_the_original_text_and_escape_markup(project_picker, monkeypatch):
     from mdviewer.clip_views import clip_kind, clip_row
 
@@ -218,7 +323,8 @@ def test_add_project_requires_a_name_and_counts_pending_projects(project_picker)
     assert not picker.project_list.get_visible()
     assert picker.get_focus() is picker.search
     add.clicked()
-    dialog = next(window for window in Gtk.Window.list_toplevels() if window.get_transient_for() is picker)
+    dialog = next(window for window in Gtk.Window.list_toplevels()
+                  if isinstance(window, Gtk.Dialog) and window.get_transient_for() is picker)
     name = accessible(dialog, "Project name", Gtk.Entry)
     assert dialog.get_focus() is name
     confirm = dialog.get_widget_for_response(Gtk.ResponseType.OK)
@@ -466,7 +572,8 @@ def test_clipboard_confirmation_wraps_inside_narrow_window(large_text, project_p
     picker.resize(400, 500)
     _wait_for(lambda: picker.get_size()[0] == 400, "narrow clipboard picker")
     picker._confirmation("Disable background capture?", detail, "Disable and Clear", lambda: None)
-    dialog = next(window for window in Gtk.Window.list_toplevels() if window.get_transient_for() is picker)
+    dialog = next(window for window in Gtk.Window.list_toplevels()
+                  if isinstance(window, Gtk.MessageDialog) and window.get_transient_for() is picker)
     try:
         _wait_for(lambda: dialog.get_mapped() and dialog.get_size()[0] == 400, "narrow confirmation")
         secondary = next(label for label in dialog.get_message_area().get_children()

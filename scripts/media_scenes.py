@@ -195,6 +195,9 @@ def picker(directory):
     app.activate()
     assert len(app.picker.rows) == 6 and app.picker.notice.get_text() == "All capture paused."
     assert len({row[3] for row in app.picker.rows}) == len(CLIPS)
+    assert app.picker.filter_menu.get_mapped() and not app.picker.filter_menu.kind
+    assert app.picker.filter_menu.items[""][1].get_text() == str(len(CLIPS))
+    assert app.picker.filter_menu.items["Code"][1].get_text() == "1"
     _wait_for(lambda: app.picker.results.get_allocated_height() > 1, "clipboard results")
     adjustment = app.picker.results.get_vadjustment()
     assert adjustment.get_upper() <= adjustment.get_page_size(), "All six sample clips must fit"
@@ -244,6 +247,9 @@ def live_clipboard(studio, directory):
         assert page._selected().text == CLIPS[-1]
         assert page.detail_text.get_buffer().props.text == CLIPS[-1]
         assert page.detail.title.get_text() == "Note"
+        assert page.filter_menu.get_mapped() and not page.filter_menu.kind
+        assert page.detail.copy_label.get_visible_child_name() == "label"
+        assert page.detail_text.get_buffer().get_start_iter().has_tag(page.detail._title_tag)
         assert len({row[3] for row in page.rows}) == len(CLIPS)
         assert page.history_panes.get_position() > 200
         snapshot(studio.window, directory, "live-clipboard")

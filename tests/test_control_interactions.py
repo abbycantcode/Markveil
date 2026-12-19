@@ -44,8 +44,39 @@ def _toggle_twice(trigger, panel=None):
     assert not panel.get_mapped() and not trigger.get_active()
 
 
+def _assert_checked(toggle, picker, theme):
+    from gi.repository import Gdk
+
+    # Measure actual rendered pixels, including the contrasting mark.
+    x, y = toggle.translate_coordinates(picker, 0, 0)
+    label_x = toggle.get_child().translate_coordinates(picker, 0, 0)[0]
+    image = Gdk.pixbuf_get_from_window(picker.get_window(), x, y, label_x - x, toggle.get_allocated_height())
+    pixels = image.get_pixels()
+    accent = bytes.fromhex(theme.accent[1:])
+    check = bytes.fromhex(theme.accent_contrast[1:])
+    box = set()
+    mark = set()
+    for col in range(image.get_width()):
+        for row in range(image.get_height()):
+            i = image.get_rowstride() * row + col * image.get_n_channels()
+            if pixels[i:i+3] == accent:
+                box.add((col, row))
+            elif pixels[i:i+3] == check:
+                mark.add((col, row))
+    assert box
+    left, right = min(x for x, _ in box), max(x for x, _ in box)
+    top, bottom = min(y for _, y in box), max(y for _, y in box)
+    scale = toggle.get_scale_factor()
+    assert 14 <= (right - left + 1) / scale <= 18
+    assert 14 <= (bottom - top + 1) / scale <= 18
+    assert image.get_width() - right > 4 * scale
+    inset = 3 * scale
+    assert sum((x, y) in mark for x in range(left + inset, right + 1 - inset)
+               for y in range(top + inset, bottom + 1 - inset)) >= 4 * scale ** 2
+
+
 def test_find_notes_paints_ticks_and_switches_between_open_menus():
-    from gi.repository import Gdk, Gtk
+    from gi.repository import Gtk
     from mdviewer.app import MarkdownViewerApp
     from mdviewer.cli import LaunchOptions
     from mdviewer.notes_picker import NotesPicker
@@ -63,28 +94,11 @@ def test_find_notes_paints_ticks_and_switches_between_open_menus():
             _wait_for(lambda: not picker._scanning and picker.get_mapped(), "note search did not open")
             _pump_events(.2)
             toggle = picker.scopes["Inbox"]
-            # Measure actual rendered pixels, including the contrasting mark.
-            x, y = toggle.translate_coordinates(picker, 0, 0)
-            label_x = toggle.get_child().translate_coordinates(picker, 0, 0)[0]
-            image = Gdk.pixbuf_get_from_window(picker.get_window(), x, y, label_x - x, toggle.get_allocated_height())
-            pixels = image.get_pixels()
-            accent = bytes.fromhex(THEMES["monokai"].accent[1:])
-            box = set()
-            for col in range(image.get_width()):
-                for row in range(image.get_height()):
-                    i = image.get_rowstride() * row + col * image.get_n_channels()
-                    if pixels[i:i+3] == accent:
-                        box.add((col, row))
-            assert box
-            left, right = min(x for x, _ in box), max(x for x, _ in box)
-            top, bottom = min(y for _, y in box), max(y for _, y in box)
-            scale = toggle.get_scale_factor()
-            assert 14 <= (right - left + 1) / scale <= 18
-            assert 14 <= (bottom - top + 1) / scale <= 18
-            assert image.get_width() - right > 4 * scale
-            inset = 3 * scale
-            assert sum((x, y) not in box for x in range(left + inset, right + 1 - inset)
-                       for y in range(top + inset, bottom + 1 - inset)) > 10 * scale ** 2
+            for key, theme in THEMES.items():
+                studio.set_theme(key)
+                _pump_events(.2)
+                _assert_checked(toggle, picker, theme)
+            studio.set_theme("monokai")
             _click(toggle)
             assert not toggle.get_active()
             _toggle_twice(picker.folder_menu)

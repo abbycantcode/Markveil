@@ -7,8 +7,8 @@ from uuid import uuid4
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
 from mdviewer.clip_batch import FORMATS, format_clips
-from mdviewer.clip_views import clip_column, clip_row
-from mdviewer.controls import icon_button, search_field
+from mdviewer.clip_views import ClipFilter, clip_column, clip_row
+from mdviewer.controls import icon_button
 from mdviewer.gtk_styles import install_note_header
 from mdviewer.history import HistoryEntry
 from mdviewer.notes_store import NoteConflict, NoteStore
@@ -82,26 +82,27 @@ class ClipBatchWindow(Gtk.Window):
         self.status.get_style_context().add_class("capture-footer")
         self.status.get_accessible().set_role(Atk.Role.STATUSBAR)
         content.pack_start(self.status, False, False, 0)
-        self._build_selection(picker.search.get_text())
+        self._build_selection(picker.search.get_text(), picker.filter_menu.kind)
         self._build_review()
         self.connect("size-allocate", self._queue_fit)
         self.show_all()
         self._select()
 
-    def _build_selection(self, query):
+    def _build_selection(self, query, kind):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.pages.add_named(page, "select")
         self.search = Gtk.SearchEntry(placeholder_text="Search clips", text=query, max_length=1024)
         self.search.get_accessible().set_name("Filter clips")
         self.search.get_style_context().add_class("clipboard-search")
-        page.pack_start(search_field(self.search), False, False, 0)
+        self.filter_menu = ClipFilter(self, kind)
+        page.pack_start(self.filter_menu.field(), False, False, 0)
         self.rows = Gtk.ListStore(str, object, bool, str)
         self._excerpt_query = ""
         self.clips = Gtk.TreeView(model=self.rows, headers_visible=False, enable_search=False)
         self.clips.get_accessible().set_name("Choose clips")
         self.clips.get_style_context().add_class("capture-table")
         check = Gtk.CellRendererToggle(activatable=False, xpad=9)
-        column = clip_column(3)
+        column = clip_column(3, lambda: self._excerpt_query)
         column.pack_end(check, False)
         column.add_attribute(check, "active", 2)
         self.clips.append_column(column)
@@ -255,7 +256,7 @@ class ClipBatchWindow(Gtk.Window):
         model, row = self.clips.get_selection().get_selected()
         prior = model[row][1] if row is not None else None
         query = self.search.get_text()
-        matches = history.search(query)
+        matches = self.filter_menu.matches(history.search(query))
         if query != self._excerpt_query or [row[1] for row in model] != matches:
             self._excerpt_query = query
             model.clear()
@@ -290,7 +291,13 @@ class ClipBatchWindow(Gtk.Window):
         key = event.keyval
         mask = event.state & Gtk.accelerator_get_default_mod_mask()
         choosing = self.pages.get_visible_child_name() == "select"
+        if choosing and mask == Gdk.ModifierType.MOD1_MASK and Gdk.keyval_to_lower(key) == Gdk.KEY_t:
+            self.filter_menu.clicked()
+            return True
         if key == Gdk.KEY_Escape:
+            if self.filter_menu.panel.get_visible():
+                self.filter_menu.panel.popdown()
+                return True
             if not self.sending:
                 if choosing:
                     self.destroy()

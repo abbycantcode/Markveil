@@ -7,8 +7,8 @@ from uuid import uuid4
 
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
-from mdviewer.clip_views import ClipPreview, ClipSplit, clip_column, clip_row
-from mdviewer.controls import ActionMenu, attach_menu, fit_dialog_width, icon_button, register_icons, search_field
+from mdviewer.clip_views import ClipFilter, ClipPreview, ClipSplit, clip_column, clip_row
+from mdviewer.controls import ActionMenu, attach_menu, fit_dialog_width, icon_button, register_icons
 from mdviewer.gtk_styles import CaptureAppearance
 from mdviewer.history import MAX_PROJECTS, HistoryEntry, HistoryLimits
 from mdviewer.history_batch import ClipBatchWindow
@@ -142,7 +142,8 @@ class HistoryContent:
         self.search.connect("activate", self._activate_search)
         self.search.connect("notify::has-focus", self._search_hint_changed)
         self.search.connect("changed", self._search_hint_changed)
-        history.pack_start(search_field(self.search), False, False, 0)
+        self.filter_menu = ClipFilter(self)
+        history.pack_start(self.filter_menu.field(), False, False, 0)
 
         self.project_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, margin=5)
         self.project_list.get_accessible().set_name("Clipboard projects")
@@ -162,13 +163,18 @@ class HistoryContent:
         self._project_rows: dict[str, _ProjectRow] = {}
 
         section = Gtk.Box(spacing=8, margin_start=9, margin_end=9)
-        self.section_title = Gtk.Label(label="Recent clips", xalign=0)
+        self.section_title = Gtk.Label(label="Recent clips", xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.section_title.get_style_context().add_class("clipboard-section-title")
-        section.pack_start(self.section_title, True, True, 0)
+        section.add(self.section_title)
+        self.clear_type = icon_button("window-close-symbolic", "Clear type filter")
+        self.clear_type.get_style_context().add_class("clip-clear")
+        self.clear_type.connect("clicked", self.filter_menu._choose, "")
+        self.clear_type.set_no_show_all(True)
+        section.add(self.clear_type)
         self.state = Gtk.Label(xalign=1)
         self.state.get_accessible().set_role(Atk.Role.STATUSBAR)
         self.state.get_style_context().add_class("clipboard-count")
-        section.add(self.state)
+        section.pack_end(self.state, False, False, 0)
         self.section = section
         history.add(section)
         self.rows = Gtk.ListStore(str, str, object, str)
@@ -179,8 +185,8 @@ class HistoryContent:
         accessible.set_description("Use the arrow keys to select, Enter to copy, and Space to preview.")
         self.results.connect("row-activated", self._activate_row)
         self.results.connect("key-press-event", self._results_key)
-        self.results.get_selection().connect("changed", self._selection_changed)
-        self.results.append_column(clip_column(3))
+        self._selection_handler = self.results.get_selection().connect("changed", self._selection_changed)
+        self.results.append_column(clip_column(3, lambda: self._excerpt_query))
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroll.add(self.results)
         self.list_area = Gtk.Stack()
@@ -361,23 +367,30 @@ class HistoryContent:
             self._close_preview()
         prior = self._selected()
         query = self.search.get_text()
-        matches = self.app.history.search(query)
+        if not self.app.history.entries and self.filter_menu.kind:
+            self.filter_menu.set_kind("")
+        matches = self.filter_menu.matches(self.app.history.search(query))
+        kind = self.filter_menu.kind
+        filtering = bool(kind or query)
         displayed = [row[2] for row in self.rows]
         if self.embedded and self._preview_entry is None and displayed and prior is displayed[0]:
             prior = None  # Follow new clips until the reader selects an older entry.
         if displayed != matches or query != self._excerpt_query:
-            self.rows.clear()
-            selected_path = None
-            self._excerpt_query = query
-            for entry in matches:
-                markup, icon = clip_row(entry, query)
-                detail = f"{entry.source}  ·  {entry.size:,} B"
-                item = self.rows.append((markup, GLib.markup_escape_text(detail), entry, icon))
-                if prior is not None and prior.text == entry.text:
-                    selected_path = self.rows.get_path(item)
-            if matches:
-                selection = selected_path or Gtk.TreePath.new_from_indices([0])
-                self.results.set_cursor(selection, None, False)
+            # Only publish the final selection below. A transient empty row
+            # would discard the reader's highlight and scroll on every copy.
+            with self.results.get_selection().handler_block(self._selection_handler):
+                self.rows.clear()
+                selected_path = None
+                self._excerpt_query = query
+                for entry in matches:
+                    markup, icon = clip_row(entry, query)
+                    detail = f"{entry.source}  ·  {entry.size:,} B"
+                    item = self.rows.append((markup, GLib.markup_escape_text(detail), entry, icon))
+                    if prior is not None and prior.text == entry.text:
+                        selected_path = self.rows.get_path(item)
+                if matches:
+                    selection = selected_path or Gtk.TreePath.new_from_indices([0])
+                    self.results.set_cursor(selection, None, False)
         self._refresh_projects()
         has_projects = bool(self.app.projects)
         enabled = self.app.preferences.enabled
@@ -410,12 +423,13 @@ class HistoryContent:
         self.clear.set_sensitive(bool(total) or self.app.capture is not None)
         query = self.search.get_text()
         self.list_area.set_visible_child_name("entries" if matches else "empty")
-        self.empty_title.set_text("No matching clips" if query else "Clipboard history")
-        self.empty.set_text("Try a shorter search." if query else "No clips yet.")
+        self.empty_title.set_text("No matching clips" if filtering else "Clipboard history")
+        hint = "Try another type or clear the filter." if kind else "Try a shorter search."
+        self.empty.set_text(hint if filtering else "No clips yet.")
         self.empty_icon.set_from_icon_name(
-            "markveil-search-symbolic" if query else "markveil-clip-stack-symbolic", Gtk.IconSize.DIALOG,
+            "markveil-search-symbolic" if filtering else "markveil-clip-stack-symbolic", Gtk.IconSize.DIALOG,
         )
-        self.empty_icon.set_pixel_size(40 if query else 90)
+        self.empty_icon.set_pixel_size(40 if filtering else 90)
         self.start_capture.set_visible(not (query or enabled or suspended or self.app.locked or has_projects))
         if not query and not total:
             if self.app.active_project:
@@ -425,9 +439,11 @@ class HistoryContent:
                 self.empty.set_text("Copy text in any app to see it here.")
             elif not enabled and not suspended:
                 self.empty.set_text("Keep copied text in memory for this session.")
-        self.state.set_text(f"{len(matches)} of {total}" if query else f"{total} {'clip' if total == 1 else 'clips'}")
+        self.state.set_text(f"{len(matches)} of {total}" if filtering else f"{total} {'clip' if total == 1 else 'clips'}")
         self.section.set_visible(bool(total))
-        self.section_title.set_text("Search results" if query else "Recent")
+        self.filter_menu.set_sensitive(bool(total))
+        self.clear_type.set_visible(bool(kind))
+        self.section_title.set_text(self.filter_menu.TYPES[kind] if kind else "Search results" if query else "Recent")
         self.footer.set_visible(bool(matches))
         self.capture_state.set_visible(enabled and self.app.observing and not (
             suspended or self.app.paused or self.app.locked or self.app.capture_error or self.app.active_project
@@ -505,6 +521,19 @@ class HistoryContent:
         selected = self._selected() is not None
         for button in (self.preview_action, self.studio, self.keep_note, self.remove):
             button.set_sensitive(selected)
+        if self._preview_entry is not None:
+            self.preview.set_position(self._selected_index(), len(self.rows))
+
+    def _selected_index(self):
+        model, row = self.results.get_selection().get_selected()
+        return model.get_path(row).get_indices()[0] if row is not None else -1
+
+    def _step_preview(self, step):
+        index = self._selected_index() + step
+        if 0 <= index < len(self.rows):
+            self.results.set_cursor(index)
+            if self._preview_entry is not None:
+                self._preview_selected()
 
     def _activate_row(self, _view, path, _column) -> None:
         self.app.restore(self.rows[path][2])
@@ -525,7 +554,8 @@ class HistoryContent:
             self.app.report("This entry is no longer in history.")
             return
         self._preview_entry = entry
-        self.preview.display(entry)
+        self.preview.display(entry, self._excerpt_query)
+        self.preview.set_position(self._selected_index(), len(self.rows))
         self.preview_back.show()
         self.add_project.hide()
         self.menu_button.hide()
@@ -551,7 +581,7 @@ class HistoryContent:
             self.app.restore(entry)
 
     def _open_selected(self) -> None:
-        entry = self._selected()
+        entry = self._preview_entry or self._selected()
         if entry is not None:
             self.app.open_in_studio(entry)
 
@@ -561,7 +591,7 @@ class HistoryContent:
             self.app.remove(entry)
 
     def _keep_selected(self) -> None:
-        entry = self._selected()
+        entry = self._preview_entry or self._selected()
         if entry is None:
             return
         if self.app.history.find(entry.text) is None:
@@ -582,6 +612,14 @@ class HistoryContent:
 
     def _window_key(self, _widget, event) -> bool:
         mask = event.state & Gtk.accelerator_get_default_mod_mask()
+        if (mask == Gdk.ModifierType.MOD1_MASK and event.keyval in (Gdk.KEY_Left, Gdk.KEY_Right)
+                and (self._preview_entry is not None or self.embedded and self.detail.get_mapped())):
+            self._step_preview(-1 if event.keyval == Gdk.KEY_Left else 1)
+            return True
+        if (mask == Gdk.ModifierType.MOD1_MASK and Gdk.keyval_to_lower(event.keyval) == Gdk.KEY_t
+                and self.filter_menu.is_sensitive() and self._preview_entry is None):
+            self.filter_menu.clicked()
+            return True
         if mask == Gdk.ModifierType.CONTROL_MASK and Gdk.keyval_to_lower(event.keyval) == Gdk.KEY_f:
             self.focus_search()
             return True
@@ -590,7 +628,9 @@ class HistoryContent:
             self._preview_selected()
             return True
         if event.keyval == Gdk.KEY_Escape:
-            if self.menu.get_visible():
+            if self.filter_menu.panel.get_visible():
+                self.filter_menu.panel.popdown()
+            elif self.menu.get_visible():
                 self.menu.popdown()
             elif self._preview_entry is None:
                 if self.embedded:
@@ -622,12 +662,7 @@ class HistoryContent:
         if event.keyval not in (Gdk.KEY_Up, Gdk.KEY_Down):
             return False
         self.refresh()
-        model, row = self.results.get_selection().get_selected()
-        if row is not None:
-            index = model.get_path(row).get_indices()[0]
-            offset = 1 if event.keyval == Gdk.KEY_Down else -1
-            next_index = min(max(0, index + offset), len(model) - 1)
-            self.results.set_cursor(Gtk.TreePath.new_from_indices([next_index]), None, False)
+        self._step_preview(1 if event.keyval == Gdk.KEY_Down else -1)
         return True
 
     def _show_new_project(self, _button) -> None:

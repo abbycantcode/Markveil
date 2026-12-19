@@ -1101,6 +1101,17 @@ class ShortcutsDialog(Gtk.Dialog):
                 ("Ctrl+? / F1", "Show keyboard shortcuts"),
             ],
         ),
+        (
+            "Clipboard History and Live Clipboard",
+            [
+                ("Ctrl+F", "Search clips"),
+                ("Alt+T", "Filter clips by type"),
+                ("Space / Alt+P", "Preview the selected clip"),
+                ("Alt+Left / Alt+Right", "Previous / next clip in preview"),
+                ("Enter", "Copy the selected clip"),
+                ("Ctrl+Enter", "Review a batch in Select clips"),
+            ],
+        ),
     )
 
     def __init__(self, parent: Gtk.Window | None) -> None:

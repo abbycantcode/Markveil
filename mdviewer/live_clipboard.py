@@ -291,8 +291,8 @@ class ClipboardPage(HistoryContent, Gtk.Box):
 
     def _selection_changed(self, selection):
         super()._selection_changed(selection)
-        entry = self._selected()
-        if entry is not getattr(self, "_shown", None):
-            self._shown = entry
-            self.detail.display(entry)
+        selection = (self._selected(), self._excerpt_query)
+        if selection != getattr(self, "_shown", None):
+            self._shown = selection
+            self.detail.display(*selection)
         self._queue_fit()

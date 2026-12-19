@@ -7,6 +7,10 @@ from mdviewer.themes import ThemeSpec
 
 def build_capture_css(t: ThemeSpec) -> str:
     return f"""
+@define-color mv_clip_title {t.heading};
+@define-color mv_clip_marker {t.accent};
+@define-color mv_clip_keyword {t.syntax_keyword};
+@define-color mv_clip_match {t.accent_soft};
 window.markveil-window headerbar.main-headerbar.capture-header {{
     min-height: 42px;
     padding: 2px 8px;
@@ -66,10 +70,39 @@ window.markveil-window.clip-batch,
     border-radius: 10px;
     padding: 4px;
 }}
+.clip-types image,
+.clip-filter image,
 .clipboard-picker treeview.clipboard-results.view,
 .clip-batch treeview.capture-table.view,
 .clipboard-picker image.clip-kind {{
     -gtk-icon-palette: success {t.note_fg}, warning {t.important_fg}, error {t.tip_fg};
+}}
+.markveil-window button.clip-filter {{
+    min-width: 38px;
+    padding: 0;
+    background-color: {t.bg};
+    border: 1px solid {t.border};
+    border-radius: 10px;
+    color: {t.muted};
+}}
+.markveil-window button.clip-filter:hover, .clip-types button:hover {{
+    background-color: {t.surface_alt};
+    color: {t.heading};
+}}
+.markveil-window button.clip-filter:checked, .markveil-window button.clip-filter.current,
+.clip-types button.current {{
+    border-color: {t.accent_border};
+    background-color: {t.accent_soft};
+    color: {t.accent};
+}}
+.clip-types button {{ padding: 6px 9px; border-radius: 8px; }}
+.clip-types viewport {{ background-color: {t.bg}; }}
+.clip-types button label:last-child {{ color: {t.muted}; font-size: 9pt; }}
+.clipboard-picker button.clip-clear {{
+    min-height: 16px;
+    min-width: 16px;
+    color: {t.accent};
+    padding: 1px;
 }}
 .clipboard-picker treeview.clipboard-results.view,
 .clip-batch treeview.capture-table.view {{
@@ -98,10 +131,6 @@ window.markveil-window.clip-batch,
     color: {t.muted};
     font-size: 9pt;
     font-weight: 500;
-}}
-.clipboard-picker label.clipboard-search-hint {{
-    color: {t.muted};
-    font-size: 9.75pt;
 }}
 .clipboard-picker button.clipboard-shortcut {{
     color: {t.muted};
@@ -202,11 +231,22 @@ window.markveil-window.clip-batch,
     padding: 13px 10px;
     border-bottom: 1px solid {t.border_subtle};
 }}
-.clipboard-picker label.clip-metadata {{
+.clipboard-picker .clip-heading.compact {{
+    padding: 9px 4px;
+}}
+.clipboard-picker .clip-heading.compact label.clipboard-pane-title {{
+    font-size: 11.5pt;
+    letter-spacing: 0;
+}}
+.clipboard-picker .clip-heading.compact button {{
+    padding: 4px;
+}}
+.clipboard-picker .clip-metadata {{
     color: {t.muted};
     font-size: 9.5pt;
     border-top: 1px solid {t.border_subtle};
-    padding: 11px 14px;
+    padding: 5px 12px;
+    min-height: 32px;
 }}
 .clipboard-picker textview.clipboard-preview.monospace,
 .clipboard-picker textview.clipboard-preview.monospace text,

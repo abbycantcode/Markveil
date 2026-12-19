@@ -161,7 +161,8 @@ def documents(current):
         (ROOT / CLIPBOARD).read_text(),
         "picker",
         f"The [v{current} picker screenshot](screenshots/clipboard-history.png) shows "
-        "a note, list, table, Markdown, code and link with **All capture paused**. In the picker menu, "
+        "a note, list, table, Markdown, code and link with **All capture paused**. "
+        "The button beside search filters clips by type. In the picker menu, "
         "**Resume all capture** restores the previous history and project settings.",
     )
     for name in (*IMAGES, f"{DEMO}.gif"):

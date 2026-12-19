@@ -9,6 +9,7 @@ import secrets
 import sys
 import tempfile
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -68,6 +69,33 @@ def _preview(text: str) -> str:
     return "".join(out) + ("…" if len(out) < len(text) else "")
 
 
+def match_ranges(text: str, query: str, limit: int = 64) -> Iterator[tuple[int, int]]:
+    """Return original character offsets for case-folded matches, including ß → ss."""
+    if not query:
+        return
+    folded, needle = text.casefold(), query.casefold()
+    offset = original = mapped = 0
+    for _ in range(limit):
+        start = folded.find(needle, offset)
+        if start < 0:
+            return
+        offset = start + len(needle)
+        if len(text) == len(folded):
+            yield start, offset
+            continue
+        # Scan only as far as each match. A table of all source offsets for
+        # a large clip would cost much more memory than the clip itself.
+        while mapped < start:
+            mapped += len(text[original].casefold())
+            original += 1
+        begin = original - int(mapped > start)
+        while mapped < offset:
+            mapped += len(text[original].casefold())
+            original += 1
+        yield begin, original
+        offset = mapped
+
+
 @dataclass(frozen=True, eq=False)
 class HistoryEntry:
     text: str
@@ -80,16 +108,8 @@ class HistoryEntry:
         """A single safe display line near the match, even in a long clip."""
         preview = self.preview
         if query:
-            folded = self.text.casefold()
-            offset = folded.find(query.casefold())
-            if offset >= 0:
-                if len(folded) != len(self.text):
-                    # A folded character such as ß can take two positions.
-                    remaining = offset
-                    for offset, char in enumerate(self.text):
-                        remaining -= len(char.casefold())
-                        if remaining < 0:
-                            break
+            if match := next(match_ranges(self.text, query, limit=1), None):
+                offset, _ = match
                 line = self.text.rfind("\n", 0, offset) + 1
                 start = max(line, offset - 16)
                 preview = ("…" if start > line else "") + _preview(self.text[start:start + 181])

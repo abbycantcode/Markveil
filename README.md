@@ -53,10 +53,12 @@ Boards are stored on one Linux host. Remote participants can join one board with
 
 **Live Clipboard** shares the session history, projects and capture settings of the `Super+V` quick picker. Run `mdv --live-clipboard` to open this workspace directly. Search with `Ctrl+F`, preview with `Space`, copy with `Enter` or choose **Open in Documents**. Use the **Clipboard actions** menu to enable or pause capture. Capture stays off until you enable it or start a recording.
 
-Drag the grip between the results and preview to change the list width. Markveil remembers it when the preview folds away. Icons distinguish notes, links, lists, tables, Markdown, code and other text. These hints leave the copied text untouched.
+Drag the grip between the results and preview to change the list width. Markveil remembers it when the preview folds away. Use the filter beside search (`Alt+T`) to narrow the list to notes, links, lists, tables, Markdown, code or plain text. The counts reflect your search. In **Select clips**, changing filters keeps the clips you already checked.
+
+Press `Alt+P` to read a result while typing. The preview highlights the match and scrolls to it. Use `Alt+Left` and `Alt+Right` to browse matching clips. Previewing leaves the clipboard alone. **Copy clip** restores the original text, including spaces and tabs.
 
 <p align="center">
-  <img src="docs/screenshots/live-clipboard.png" alt="Live Clipboard in Catppuccin shows six types of clip, the Friday handoff and a paused-capture notice" width="100%" />
+  <img src="docs/screenshots/live-clipboard.png" alt="Live Clipboard in Catppuccin shows a type filter, six clips and a Friday handoff with actions to keep, open or copy it" width="100%" />
 </p>
 
 **Live Clipboard.** Browse session clips beside a preview and open them as documents in the same window.
@@ -94,7 +96,7 @@ Markveil also includes two everyday clipboard tools:
 - **Paste web pages as Markdown.** Press `Ctrl+Shift+V` inside Markveil, press `Super+Shift+M` globally on GNOME, or run `mdv --clipboard` to convert copied HTML from browsers or docs into Markdown. If the copied text is already Markdown, Markveil keeps it as written. In Edit or Split, right-click and choose **Paste as Markdown here** for one undoable edit. To link selected words, copy an HTTP or HTTPS URL and choose **Make link from clipboard**.
 
 <p align="center">
-  <img src="docs/screenshots/clipboard-history.png" width="440" alt="The clipboard picker shows six searchable clips and “All capture paused” above the Enter to copy hint" />
+  <img src="docs/screenshots/clipboard-history.png" width="440" alt="The clipboard picker shows a type filter, six searchable clips and “All capture paused” above the Enter to copy hint" />
 </p>
 
 | Session | How to enable capture |
