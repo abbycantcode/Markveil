@@ -4,6 +4,7 @@ import Meta from 'gi://Meta';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {isLocked, watchLock} from './sessionLock.js';
 import {ProjectDock, projectPickerName} from './projectDock.js';
 
 const CLIPBOARD = Meta.SelectionType.SELECTION_CLIPBOARD;
@@ -70,7 +71,7 @@ export default class MarkveilClipboard extends Extension {
         this._client = null;
         this._enabled = false;
         this._projectConsent = false;
-        this._locked = this._isLocked();
+        this._locked = isLocked(Main);
         this._limit = 65536;
         this._generation = 0;
         this._ownerSignal = 0;
@@ -80,7 +81,7 @@ export default class MarkveilClipboard extends Extension {
         this._pending = null;
         this._queued = null;
         this._delivery = null;
-        this._sessionSignal = Main.sessionMode.connect('updated', () => this._sessionChanged());
+        this._stopWatchingLock = watchLock(Main, () => this._sessionChanged());
         this._clientWatch = Gio.bus_watch_name_on_connection(
             this._bus, this._pickerName, Gio.BusNameWatcherFlags.NONE,
             (_bus, _name, owner) => {
@@ -103,14 +104,10 @@ export default class MarkveilClipboard extends Extension {
         Gio.bus_unwatch_name(this._clientWatch);
         Gio.bus_unown_name(this._nameOwner);
         this._export.unexport();
-        Main.sessionMode.disconnect(this._sessionSignal);
+        this._stopWatchingLock();
         this._selection = null;
         this._releaseRestored();
         this._bus = null;
-    }
-
-    _isLocked() {
-        return Main.sessionMode.isLocked || Main.sessionMode.isGreeter || Main.screenShield?.locked === true;
     }
 
     _checkClient(invocation) {
@@ -160,7 +157,7 @@ export default class MarkveilClipboard extends Extension {
         this._generation = generation;
         this._limit = Math.min(Math.max(limit, 1024), MAX_BYTES);
         this._enabled = enabled;
-        this._locked = this._isLocked();
+        this._locked = isLocked(Main);
         this._setObserver();
         invocation.return_value(new GLib.Variant('(b)', [this._locked]));
     }
@@ -168,7 +165,7 @@ export default class MarkveilClipboard extends Extension {
     CaptureCurrentAsync([generation], invocation) {
         if (!this._checkClient(invocation))
             return;
-        if (!this._isLocked() && this._hasConsent() && generation === this._generation) {
+        if (!isLocked(Main) && this._hasConsent() && generation === this._generation) {
             this._cancel();
             this._enqueue(true, this._owner, this._selection.get_mimetypes(CLIPBOARD));
             this._setObserver();
@@ -180,7 +177,7 @@ export default class MarkveilClipboard extends Extension {
         if (!this._checkClient(invocation))
             return;
         let restored = false;
-        if (!this._isLocked() && this._hasConsent() &&
+        if (!isLocked(Main) && this._hasConsent() &&
             bytes.length > 0 && bytes.length <= MAX_BYTES && !bytes.includes(0)) {
             try {
                 const source = Meta.SelectionSourceMemory.new(
@@ -226,7 +223,7 @@ export default class MarkveilClipboard extends Extension {
     }
 
     _sessionChanged() {
-        const locked = this._isLocked();
+        const locked = isLocked(Main);
         if (locked === this._locked)
             return;
         this._locked = locked;
@@ -245,7 +242,7 @@ export default class MarkveilClipboard extends Extension {
         if (source && source === this._ownedSource)
             return;
         this._releaseRestored();
-        if (!this._isLocked() && this._enabled)
+        if (!isLocked(Main) && this._enabled)
             this._enqueue(false, source, source?.get_mimetypes() ?? []);
         this._setObserver();
     }
@@ -262,7 +259,7 @@ export default class MarkveilClipboard extends Extension {
     }
 
     _pump() {
-        if (this._pending || this._delivery || !this._queued || !this._client || this._isLocked())
+        if (this._pending || this._delivery || !this._queued || !this._client || isLocked(Main))
             return;
         if (!this._hasConsent()) {
             this._disconnectClient();
@@ -307,7 +304,7 @@ export default class MarkveilClipboard extends Extension {
         if (this._pending !== request)
             return;
         this._pending = null;
-        const valid = this._client && !this._isLocked() && this._hasConsent() &&
+        const valid = this._client && !isLocked(Main) && this._hasConsent() &&
             request.generation === this._generation &&
             request.owner === this._owner &&
             (!request.cancellable.is_cancelled() || request.timedOut);
