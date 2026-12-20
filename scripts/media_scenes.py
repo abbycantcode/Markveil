@@ -199,7 +199,7 @@ def picker(directory):
     assert app.picker.filter_menu.items[""][1].get_text() == str(len(CLIPS))
     assert app.picker.filter_menu.items["Code"][1].get_text() == "1"
     _wait_for(lambda: app.picker.results.get_allocated_height() > 1, "clipboard results")
-    adjustment = app.picker.results.get_vadjustment()
+    adjustment = app.picker.results.get_property("vadjustment")
     assert adjustment.get_upper() <= adjustment.get_page_size(), "All six sample clips must fit"
     snapshot(app.picker, directory, "clipboard-history")
     app.picker.destroy()
