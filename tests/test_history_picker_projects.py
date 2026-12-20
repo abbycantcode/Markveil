@@ -122,6 +122,23 @@ def accessible(widget, name, widget_type=None):
                  and child.get_accessible().get_name() == name), None)
 
 
+def test_picker_and_launcher_share_a_distinct_history_icon(project_picker):
+    from pathlib import Path
+
+    from gi.repository import GdkPixbuf, GLib
+
+    _, picker, _ = project_picker
+    root = Path(__file__).resolve().parents[1]
+    entry = GLib.KeyFile()
+    entry.load_from_file(str(root / "dev.abby.markveil.history.desktop"), GLib.KeyFileFlags.NONE)
+    icon = entry.get_string("Desktop Entry", "Icon")
+    assert picker.get_icon_name() == icon == "markveil-history"
+    for suffix, size in ((".svg", 256), ("-48.png", 48), ("-128.png", 128), ("-256.png", 256)):
+        bitmap = GdkPixbuf.Pixbuf.new_from_file(str(root / "assets/icons" / (icon + suffix)))
+        assert (bitmap.get_width(), bitmap.get_height()) == (size, size)
+        assert bitmap.get_has_alpha()
+
+
 def test_open_capture_windows_follow_saved_and_system_themes(project_picker, tmp_path, monkeypatch):
     from mdviewer.config import AppConfig, save_config
     from mdviewer.notes_store import NoteStore

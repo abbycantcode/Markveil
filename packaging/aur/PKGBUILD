@@ -62,10 +62,13 @@ EOF
   done
 
   # Application icons
-  install -Dm644 assets/icons/markveil.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/markveil.svg"
-  install -Dm644 assets/icons/markveil-256.png "${pkgdir}/usr/share/icons/hicolor/256x256/apps/markveil.png"
-  install -Dm644 assets/icons/markveil-128.png "${pkgdir}/usr/share/icons/hicolor/128x128/apps/markveil.png"
-  install -Dm644 assets/icons/markveil-48.png "${pkgdir}/usr/share/icons/hicolor/48x48/apps/markveil.png"
+  local icon size
+  for icon in markveil markveil-history; do
+    install -Dm644 "assets/icons/$icon.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/$icon.svg"
+    for size in 48 128 256; do
+      install -Dm644 "assets/icons/$icon-$size.png" "${pkgdir}/usr/share/icons/hicolor/${size}x${size}/apps/$icon.png"
+    done
+  done
 
   # License & docs
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"

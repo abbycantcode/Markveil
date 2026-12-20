@@ -28,6 +28,15 @@ test "$(mdv --version)" = "Markveil $version"
     for file in assets/{artwork/horizon.svg,styles/*,icons/*-symbolic.svg,vendor/geist/*}; do
         cmp "$file" "/usr/share/markveil/$file"
     done
+    for entry in dev.abby.markveil{,.history}.desktop md-viewer-clipboard.desktop; do
+        cmp "$entry" "/usr/share/applications/$entry"
+    done
+    for icon in markveil markveil-history; do
+        cmp "assets/icons/$icon.svg" "/usr/share/icons/hicolor/scalable/apps/$icon.svg"
+        for size in 48 128 256; do
+            cmp "assets/icons/$icon-$size.png" "/usr/share/icons/hicolor/${size}x${size}/apps/$icon.png"
+        done
+    done
 )
 install -m644 "${packages[0]}" /release/
 cd /release

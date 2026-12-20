@@ -865,7 +865,7 @@ class HistoryContent:
 
 class Picker(HistoryContent, Gtk.ApplicationWindow):
     def __init__(self, app: HistoryApplication) -> None:
-        super().__init__(application=app, title="Markveil Clipboard History", icon_name="markveil")
+        super().__init__(application=app, title="Markveil Clipboard History", icon_name="markveil-history")
         self.app = app
         self.set_default_size(508, 524)
         style = self.get_style_context()

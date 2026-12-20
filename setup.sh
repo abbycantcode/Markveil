@@ -87,12 +87,14 @@ katex_js = os.path.join(assets_dir, 'katex', 'katex.min.js')
 katex_css = os.path.join(assets_dir, 'katex', 'katex.min.css')
 katex_auto = os.path.join(assets_dir, 'katex', 'contrib', 'auto-render.min.js')
 mermaid_js = os.path.join(assets_dir, 'mermaid', 'mermaid.min.js')
-icon_svg = os.path.join(root, 'assets', 'icons', 'markveil.svg')
 assert os.path.isfile(katex_js), f'Missing KaTeX bundle at {katex_js}'
 assert os.path.isfile(katex_css), f'Missing KaTeX CSS at {katex_css}'
 assert os.path.isfile(katex_auto), f'Missing KaTeX auto-render at {katex_auto}'
 assert os.path.isfile(mermaid_js), f'Missing Mermaid bundle at {mermaid_js}'
-assert os.path.isfile(icon_svg), f'Missing Markveil icon at {icon_svg}'
+for icon in ('markveil', 'markveil-history'):
+    for suffix in ('.svg', '-48.png', '-128.png', '-256.png'):
+        path = os.path.join(root, 'assets', 'icons', icon + suffix)
+        assert os.path.isfile(path), f'Missing desktop icon at {path}'
 print('[+] All dependencies, mdviewer modules, and bundled assets verified.')
 "
 
@@ -110,10 +112,12 @@ mkdir -p \
     "$ICON_BASE/256x256/apps" \
     "$ICON_BASE/128x128/apps" \
     "$ICON_BASE/48x48/apps"
-cp "$SCRIPT_DIR/assets/icons/markveil.svg" "$ICON_BASE/scalable/apps/markveil.svg"
-cp "$SCRIPT_DIR/assets/icons/markveil-256.png" "$ICON_BASE/256x256/apps/markveil.png"
-cp "$SCRIPT_DIR/assets/icons/markveil-128.png" "$ICON_BASE/128x128/apps/markveil.png"
-cp "$SCRIPT_DIR/assets/icons/markveil-48.png" "$ICON_BASE/48x48/apps/markveil.png"
+for icon in markveil markveil-history; do
+    cp "$SCRIPT_DIR/assets/icons/$icon.svg" "$ICON_BASE/scalable/apps/$icon.svg"
+    for size in 48 128 256; do
+        cp "$SCRIPT_DIR/assets/icons/$icon-$size.png" "$ICON_BASE/${size}x${size}/apps/$icon.png"
+    done
+done
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$ICON_BASE" 2>/dev/null || true
 fi
