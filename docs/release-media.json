@@ -1,18 +1,18 @@
 {
   "version": "2.5.0",
-  "source_sha256": "2778453d040c1735b72667d7aa9f705d1703542faa1e1e2f5d2ddd90b43db04e",
+  "source_sha256": "36744b18dafababfee8f6b9a5525e8e64f36bc689000de1a852858fc647b87fc",
   "files": {
     "docs/screenshots/folio-studio.png": "3fe50d1fdfa79c1a9d0d60739a8ffd8a7b81d3932a1d0729c2a588332317d424",
-    "docs/screenshots/message-boards.png": "dde75157d094b02c138f00a3500da0c7392111138be8c7d3873e4265d814be07",
+    "docs/screenshots/message-boards.png": "418c4332c8b5ca6a7472956941b0ecde4134118c287736a262da4c3ddb822f8f",
     "docs/screenshots/live-clipboard.png": "74283286cb0ee19d233215b08726c22cc5eba258daf6e49d18ea4952772e7646",
-    "docs/screenshots/clipboard-history.png": "334547f62fe0de0ac80541f2fc4f75c4fc9884023fd46b598cc3664dca25660c",
+    "docs/screenshots/clipboard-history.png": "7ecb9970434b63f0e22669f95768d511284d1c0d5154cdc4bd5f7566885198c6",
     "docs/screenshots/documents.png": "feb0b872af4cae02ccf0cb93d0397bbfeeb43b5817dbc55b2f94f320647b58b0",
     "docs/screenshots/agentic-env-folio.png": "bbd3d1f29349f849ded3cb00d7175b4ee884bc54e314c8dd42794f6e9fa7dad0",
     "docs/screenshots/rose-pine-review-comments.png": "e4ca204bc4bfc5e5c0dfd4714d55a9ee2fa25aacdb4edd8d5b91eb515a07e3ea",
     "docs/screenshots/split-tokyo-night-editor.png": "78d4381de28085aaf6bbb079cba4ab8482cfc1d5b0d54c44316f8a943657c744",
     "docs/screenshots/visual-diff-review.png": "4d1cb0839506cc2d89add30bb4229517dbab17c1ba36d825276fbe9beadad824",
     "docs/screenshots/kanagawa-context.png": "bd5c9aedbf71ba36458651097d16a526eb417d9e7d588172aab0f49f4aaf7263",
-    "docs/demo/markveil-watch-review.mp4": "9f2e579c5d6d40b359c2d1118e5bdfa8f0bceca810da4d3f1f7b135e0f76f1d2",
-    "docs/demo/markveil-watch-review.gif": "39ba88f90c47192e09663ca399471df9713eaaf5971c28da7f994783a96326d1"
+    "docs/demo/markveil-watch-review.mp4": "36d3c91429fa1de18bd94b98cb84bfd445033b6e071e6e996ae014052327825f",
+    "docs/demo/markveil-watch-review.gif": "d1e4a0d11ea0eb5b36a610a156a2cfc762742aea20deedd2503448f873df8dba"
   }
 }
