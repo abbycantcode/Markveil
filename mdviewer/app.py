@@ -1732,8 +1732,9 @@ class MarkdownViewerApp(Gtk.Application):
         self._release_project_document(tab)
         tab.cleanup()
         self._tab_labels.pop(tab, None)
-        self.sidebar.documents.remove(self._document_rows.pop(tab))
+        self._document_rows.pop(tab).destroy()
         self.notebook.remove_page(page_num)
+        tab.destroy()
         self._refresh_tab_titles()
         self._update_notebook_tab_bar()
 
