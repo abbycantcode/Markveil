@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 import os
@@ -10,6 +10,7 @@ from pathlib import Path
 import secrets
 import sqlite3
 import stat
+from threading import RLock
 import time
 
 STATES = ("working", "blocked", "done", "idle")
@@ -87,9 +88,19 @@ class BoardStore:
         base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
         self.path = path or base / "markveil" / "boards.sqlite3"
         self._default = path is None
+        self._writer = RLock()
 
     @contextmanager
     def database(self, *, write=False):
+        # Owner and relay threads share a store. Queue their writes before
+        # opening SQLite so a burst of new posts cannot starve a waiting one.
+        # Readers and other processes still use SQLite's transaction rules.
+        with self._writer if write else nullcontext():
+            with self._transaction(write) as db:
+                yield db
+
+    @contextmanager
+    def _transaction(self, write):
         if self._default and os.path.lexists(self.path.parent / "board-client"):
             raise OSError("This machine uses a remote board host. Reopen Message Boards.")
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
