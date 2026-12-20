@@ -16,6 +16,7 @@ from mdviewer.notes_search import (
     FILE_LIMIT, Source, checked_excerpts, find_matches, match_source, passages, reload_file, scan_folders,
 )
 from mdviewer.notes_store import note_title
+from mdviewer.search_text import match_ranges
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
@@ -75,6 +76,17 @@ class _SourceOptions(Gtk.FlowBox):
         widths = [child.get_preferred_width()[1] for child in self.get_children()]
         spacing = max(0, len(widths) - 1) * self.get_column_spacing()
         return max(widths, default=0), sum(widths) + spacing
+
+
+def _highlight(text, query):
+    """Underline matching text without interpreting Markdown or Pango from a note."""
+    chunks, offset = [], 0
+    for start, end in match_ranges(text, query, limit=12):
+        chunks.append(GLib.markup_escape_text(text[offset:start]))
+        chunks.append(f"<b><u>{GLib.markup_escape_text(text[start:end])}</u></b>")
+        offset = end
+    chunks.append(GLib.markup_escape_text(text[offset:]))
+    return "".join(chunks)
 
 
 class NotesPicker(Gtk.Window):
@@ -191,8 +203,9 @@ class NotesPicker(Gtk.Window):
         self.tree.get_accessible().set_description("Right expands a group. Space selects a passage. "
                                                    "Ctrl+Enter saves selected lines in the Inbox.")
         self._desktop_columns = []
-        for i, (label, width) in enumerate((("Title", 165), ("Passage", 145),
-                                           ("Source", 93), ("Date", 96)), 1):
+        self._column_scale = text_scale(self)
+        for i, (label, width) in enumerate((("Title", 178), ("Passage", 145),
+                                           ("Source", 100), ("Date / state", 104)), 1):
             cell = Gtk.CellRendererText(xpad=7, ypad=8)
             cell.set_property("ellipsize", Pango.EllipsizeMode.END)
             if i == 1:
@@ -203,9 +216,12 @@ class NotesPicker(Gtk.Window):
             if i == 1:
                 self.toggle = self._passage_toggle(column)
             column.pack_start(cell, True)
-            column.set_attributes(cell, text=i)
+            if i < 3:
+                column.set_cell_data_func(cell, self._result_cell, i)
+            else:
+                column.set_attributes(cell, text=i)
             column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
-            column.set_fixed_width(width)
+            column.set_fixed_width(round(width * self._column_scale))
             column.set_resizable(True)
             column.set_expand(label == "Passage")
             self.tree.append_column(column)
@@ -215,7 +231,7 @@ class NotesPicker(Gtk.Window):
         self._passage_toggle(self._compact_column)
         compact = Gtk.CellRendererText(xpad=8, ypad=7, ellipsize=Pango.EllipsizeMode.END)
         self._compact_column.pack_start(compact, True)
-        self._compact_column.set_cell_data_func(compact, self._compact_cell)
+        self._compact_column.set_cell_data_func(compact, self._result_cell, 0)
         self._compact_column.set_expand(True)
         self._compact_column.set_visible(False)
         self.tree.append_column(self._compact_column)
@@ -276,14 +292,27 @@ class NotesPicker(Gtk.Window):
         column.set_attributes(toggle, active=5, visible=6)
         return toggle
 
-    @staticmethod
-    def _compact_cell(_column, cell, model, row, _data):
-        _match, title, passage, source, date, *_ = model[row]
+    def _result_cell(self, _column, cell, model, row, field):
+        match, title, passage, source, date, *_ = model[row]
+        query = self.search.get_text() if match else ""
+        # Numbered subrows and group counts are navigation, never search hits.
+        if field != 2:
+            title = _highlight(title, query if match and not model.iter_parent(row) else "")
+            if field == 1:
+                cell.set_property("markup", title)
+                return
+        if match and match.count > 1:
+            passage = f"{match.count} matches · " + _highlight(match.excerpt, query)
+        else:
+            passage = _highlight(passage, query)
+        if field == 2:
+            cell.set_property("markup", passage)
+            return
         markup = []
         if title:
-            markup.append(f"<b>{GLib.markup_escape_text(title)}</b>")
+            markup.append(f"<b>{title}</b>")
         if passage:
-            markup.append(GLib.markup_escape_text(passage))
+            markup.append(passage)
         meta = " · ".join(filter(None, (date, source)))
         if meta:
             markup.append(f'<span font="9">{GLib.markup_escape_text(meta)}</span>')
@@ -306,7 +335,12 @@ class NotesPicker(Gtk.Window):
 
     def _fit_columns(self):
         self._fit_source = 0
-        width = self.get_size()[0] / text_scale(self)
+        scale = text_scale(self)
+        if scale != self._column_scale:
+            for column in self._desktop_columns:
+                column.set_fixed_width(round(column.get_fixed_width() * scale / self._column_scale))
+            self._column_scale = scale
+        width = self.get_size()[0] / scale
         self.search_row.set_orientation(Gtk.Orientation.VERTICAL if width < 380 else Gtk.Orientation.HORIZONTAL)
         if self.folder_menu:
             self.folder_menu.caption.set_visible(width >= 410)

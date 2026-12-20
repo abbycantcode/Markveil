@@ -11,6 +11,7 @@ import re
 import stat
 
 from mdviewer.note_excerpts import Excerpt
+from mdviewer.search_text import match_ranges
 
 FILE_LIMIT = 2 * 1024 * 1024
 _LINE_END = re.compile(r"\r\n|[\n\r\u2029]")
@@ -63,21 +64,6 @@ class Match:
         return ("…" if start else "") + self.line[start:end] + ("…" if end < len(self.line) else "")
 
 
-def _original_span(line, folded, offset, length):
-    if len(line) == len(folded):
-        return offset, offset + length
-    # Case folding can expand a single character (ß → ss, İ → i plus a dot).
-    pos = 0
-    for index, char in enumerate(line):
-        next_pos = pos + len(char.casefold())
-        if pos <= offset < next_pos:
-            start = index
-        if next_pos >= offset + length:
-            return start, index + 1
-        pos = next_pos
-    raise ValueError("folded match outside source line")
-
-
 def _lines(body):
     start = 0
     for end in _LINE_END.finditer(body):
@@ -92,14 +78,13 @@ def _hits(source, needle, cancelled):
         if number % 256 == 0 and cancelled():
             return
         folded = line.casefold()
-        index = folded.find(needle)
-        if index >= 0:
-            yield number, offset, line, folded, index
+        if needle in folded:
+            yield number, offset, line, folded
 
 
 def _passage(source, rank, needle, hit, count=1):
-    number, offset, line, folded, index = hit
-    start, end = _original_span(line, folded, index, len(needle))
+    number, offset, line, folded = hit
+    start, end = next(match_ranges(line, needle, folded=folded, limit=1))
     return Match(source, line, number, offset + start, offset + end, rank, start, count)
 
 

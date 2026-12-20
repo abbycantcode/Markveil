@@ -9,7 +9,8 @@ from itertools import islice
 from gi.repository import GLib, Gtk, Pango
 
 from mdviewer.controls import attach_menu, icon_button, search_field, text_scale
-from mdviewer.history import HistoryEntry, match_ranges
+from mdviewer.history import HistoryEntry
+from mdviewer.search_text import match_ranges
 
 
 def clip_kind(entry: HistoryEntry) -> str:

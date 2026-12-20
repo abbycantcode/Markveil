@@ -120,6 +120,29 @@ def test_folder_controls_and_live_note_labels(workspace):
     assert "file limit" not in picker.status.get_text()
 
 
+def test_find_notes_highlights_literal_unicode_without_changing_selections(workspace):
+    from gi.repository import Gtk
+    from mdviewer.notes_picker import _highlight
+
+    text = "Take <Straße> & STRASSE"
+    assert _highlight(text, "strasse") == "Take &lt;<b><u>Straße</u></b>&gt; &amp; <b><u>STRASSE</u></b>"
+    workspace.app.note_store.create("sample", f"Pilot log\n\n{text}")
+    picker = workspace.open()
+    picker.search.set_text("STRASSE")
+    until(lambda: not picker._scanning and len(picker.model) == 1)
+    assert picker.model[0][2] == text
+    row = picker.model.get_iter_first()
+    cell = Gtk.CellRendererText()
+    for layout in (2, 0):
+        picker._result_cell(None, cell, picker.model, row, layout)
+        assert text in cell.props.text
+        assert cell.props.attributes is not None
+    picker._toggle("0")
+    selected, = picker._selected.values()
+    assert selected.line == text
+    assert selected.source.body[selected.start:selected.end] == "Straße"
+
+
 def test_compact_results_keep_the_expanded_selection_and_passage_checks(workspace):
     from gi.repository import Gtk
 

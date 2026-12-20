@@ -1,4 +1,5 @@
-from mdviewer.history import History, HistoryLimits, HistoryPreferences, match_ranges, payload_size
+from mdviewer.history import History, HistoryLimits, HistoryPreferences, payload_size
+from mdviewer.search_text import match_ranges
 
 
 def test_highlights_use_original_offsets_and_limit_nonoverlapping_matches():
