@@ -537,6 +537,12 @@ label.markveil-tab-drag {
 .studio .open-documents row:selected .document-glyph { color: $accent; }
 .markveil-window .open-documents row:not(:selected):not(:hover) .document-close:not(:focus) { opacity: 0; }
 .markveil-window .open-documents row .document-close:hover { background: alpha($text, .08); }
+.markveil-window .library-tabs, .markveil-window .sidebar-tabs {
+    background: transparent;
+    border-radius: 0;
+    box-shadow: none;
+    border: none;
+}
 .markveil-window .sidebar-tabs { padding: 10px 10px 8px; }
 .markveil-window .sidebar-tabs button {
     color: $muted;
@@ -675,8 +681,11 @@ menu.markveil-menu, .markveil-window menu {
 .markveil-window .form-title { color: $heading; font-weight: 600; font-size: 12pt; }
 .markveil-window .form-section { padding: 8px 0; }
 .markveil-window .form-section + .form-section { border-top: 1px solid $border; }
-.markveil-popover button.theme-option { font-size: 10pt; padding: 5px 8px; }
+.markveil-popover .palette-list, .markveil-popover .palette-list viewport { background: transparent; }
+.markveil-popover button.theme-option { font-size: 10pt; padding: 4px 8px; border-radius: 7px; }
+.markveil-popover button.theme-option:hover { background: $surface_alt; color: $heading; }
 .markveil-popover button.theme-option.current { background: $accent_soft; color: $accent; }
+.markveil-popover button.theme-option:focus { outline: 1px solid $accent; outline-offset: -1px; }
 .markveil-window button.theme-field {
     background: $surface;
     border: 1px solid $border;

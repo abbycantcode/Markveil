@@ -1,6 +1,8 @@
 # Appearance and layout
 
-Choose the half-circle in the left rail or open **Preferences → Theme**. The miniature editors show the colors used by the source view. Press `Ctrl+T` to try the next palette. **Follow system** picks Folio on light desktops and Tokyo Night on dark desktops. It is a preference, separate from the seven palettes.
+Choose the half-circle in the left rail or open **Preferences → Theme**. Hover over a palette or use the arrow keys to preview its text, syntax and current line. Click or press `Enter` to choose it. In Preferences, select **Apply** to save. Press `Esc` or click the same menu button to dismiss the chooser without changing the selection.
+
+Press `Ctrl+T` to try the next palette in Studio. **Follow system** picks Folio on light desktops and Tokyo Night on dark desktops. It is a preference, separate from the seven palettes.
 
 ## Colors and type
 

@@ -10,10 +10,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _click(widget):
-    """Go through GDK, including its input-only windows and active modal grab."""
-    from gi.repository import Gdk
-
+def _point(widget):
     _pump_events(.04)
     assert widget.get_mapped() and widget.is_sensitive()
     top = widget.get_toplevel()
@@ -22,6 +19,14 @@ def _click(widget):
     x, y = widget.translate_coordinates(top, widget.get_allocated_width() // 2, widget.get_allocated_height() // 2)
     device.warp(top.get_screen(), ox + x, oy + y)
     _pump_events(.04)
+    return device, ox + x, oy + y
+
+
+def _click(widget):
+    """Go through GDK, including its input-only windows and active modal grab."""
+    from gi.repository import Gdk
+
+    device, root_x, root_y = _point(widget)
     window, local_x, local_y = device.get_window_at_position()
     for kind in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.BUTTON_RELEASE):
         event = Gdk.Event.new(kind)
@@ -29,7 +34,7 @@ def _click(widget):
         event.window = window
         event.button.button = 1
         event.button.x, event.button.y = local_x, local_y
-        event.button.x_root, event.button.y_root = ox + x, oy + y
+        event.button.x_root, event.button.y_root = root_x, root_y
         event.button.state = 0 if kind == Gdk.EventType.BUTTON_PRESS else Gdk.ModifierType.BUTTON1_MASK
         event.put()
         _pump_events(.03)
@@ -142,7 +147,21 @@ def test_header_theme_watch_and_board_menus_toggle_with_pointer(tmp_path):
         studio.window.resize(1040, 675)
         _pump_events(.2)
         _toggle_twice(studio._menu_btn)
-        _toggle_twice(studio._theme_btn)
+        studio.set_theme("monokai")
+        chooser = studio._theme_btn
+        _click(chooser)
+        assert chooser._preview.get_mapped() and chooser._preview.theme.id == "monokai"
+        assert studio.window.get_focus() is chooser._options["monokai"][0]
+        _point(chooser._options["kanagawa"][0])
+        assert chooser._preview.theme.id == "kanagawa"
+        assert studio.window.get_focus() is chooser._options["kanagawa"][0]
+        assert studio.resolved_theme == "monokai"
+        _click(chooser)
+        assert not chooser.get_active() and not chooser.get_popover().get_mapped()
+        _click(chooser)
+        assert chooser._preview.theme.id == "monokai"
+        _click(chooser._options["folio"][0])
+        assert studio.resolved_theme == "folio" and not chooser.get_active()
         studio.action_toggle_watch()
         tab = studio.get_active_tab()
         _wait_for(tab._watch_menu.get_mapped, "watch menu missing")
