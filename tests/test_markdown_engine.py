@@ -723,6 +723,17 @@ def test_performance_budgets_50kb_render_code_and_diff() -> None:
     assert diff_ms < 30.0, f"50KB diff too slow: {diff_ms:.1f}ms (budget < 30ms)"
 
 
+def test_math_uses_literal_code_text_instead_of_internal_markers() -> None:
+    sample = '`a < b & "c"`'
+    for left, right in [("$", "$"), ("$$", "$$"), (r"\(", r"\)"), (r"\[", r"\]")]:
+        equation = f"{left}x + {sample}{right}"
+        html = render_document(f"{equation}\n\n![{equation}](plot.png)").body_markup
+        assert "XMDPX" not in html
+        assert 'data-math="x + `a &lt; b &amp; &quot;c&quot;`"' in html
+        assert f'alt="{left}x + `a &lt; b &amp; &quot;c&quot;`{right}"' in html
+        assert "<code>" not in html
+
+
 def test_math_in_attributes_stays_literal_while_text_is_rendered() -> None:
     result = render_document(
         '![Cost $n$](chart.png "Index $i$")\n\n'

@@ -959,23 +959,47 @@ def _preprocess_code_first(
 
     text = _INLINE_CODE_RE.sub(protect_inline, text)
 
+    def math_source(value: str) -> str:
+        # Math can enclose a previously protected span. Restore its literal
+        # source before escaping the formula, never its rendered HTML.
+        if token_prefix not in value:
+            return value
+
+        def literal(match: re.Match[str]) -> str:
+            key = match[0]
+            return protected_inline.get(key) or protected_code_blocks.get(key) or placeholder_source.get(key, key)
+
+        return re.sub(rf"{token_prefix}[A-Z]+\d+X", literal, value)
+
     # 4. Extract display math blocks: $$ ... $$ and \[ ... \]
+    display_tokens: set[str] = set()
+
     def repl_display_math(m: re.Match[str]) -> str:
         tok = next_token("MATHBLOCK")
-        placeholder_source[tok] = m[0]
-        placeholders[tok] = _make_math_block_container(m.group(1))
-        return f"\n\n{tok}\n\n"
+        placeholder_source[tok] = math_source(m[0])
+        placeholders[tok] = _make_math_block_container(math_source(m[1]))
+        display_tokens.add(tok)
+        return tok
 
     if "$$" in text:
         text = _DISPLAY_MATH_DOLLAR_RE.sub(repl_display_math, text)
     if "\\[" in text:
         text = _DISPLAY_MATH_BRACKET_RE.sub(repl_display_math, text)
+    if display_tokens:
+        # Split blocks only after tokenizing both delimiter styles. Blank lines
+        # inside ![...](...) would break the image before its alt text could
+        # be restored by the sanitizer.
+        text = re.sub(
+            rf"!\[[^\[\]\n]*\](?=[(\[])|{token_prefix}MATHBLOCK\d+X",
+            lambda m: f"\n\n{m[0]}\n\n" if m[0] in display_tokens else m[0],
+            text,
+        )
 
     # 5. Extract inline math: $...$ and \(...\)
     def repl_inline_math(m: re.Match[str]) -> str:
         tok = next_token("MATHINLINE")
-        placeholder_source[tok] = m[0]
-        placeholders[tok] = _make_math_inline_container(m.group(1))
+        placeholder_source[tok] = math_source(m[0])
+        placeholders[tok] = _make_math_inline_container(math_source(m[1]))
         return tok
 
     if "$" in text:
