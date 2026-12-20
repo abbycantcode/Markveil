@@ -661,6 +661,23 @@ def test_literal_text_shortcut_preserves_inline_and_task_rules(monkeypatch):
     assert optimized == [render_document(text).body_markup for text in examples]
 
 
+def test_link_labels_match_the_standard_inline_processors(monkeypatch) -> None:
+    from mdviewer.markdown_engine import _ShortLinkLabel
+
+    examples = [
+        'An [ordinary link](doc.md "Title") and [another](foo_(bar)).',
+        "See [**Résumé** · 漢字][guide], [guide][], [unknown][id].\n\n[guide]: ./guide.md",
+        "[](#empty) and [outer [inner] here](x) and [![alt](image.png)](y)",
+        r"[escaped \] label](a) or [`[]`](b) and [\[literal\]](c)",
+        "[a\nb](a) [unclosed [nested](b) and [open](",
+        "- [x] [label](link)\n- [ ] [another][ref]\n\n[ref]: ./link",
+        *("[" + "a" * n + "](target)" for n in (255, 256, 1000)),
+    ]
+    optimized = [render_document(text).body_markup for text in examples]
+    monkeypatch.delattr(_ShortLinkLabel, "getText")
+    assert optimized == [render_document(text).body_markup for text in examples]
+
+
 def test_performance_budgets_50kb_render_code_and_diff() -> None:
     prose_50k = "\n".join(
         f"## Section {i}: Architecture Overview\n\n"

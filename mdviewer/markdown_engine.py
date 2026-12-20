@@ -15,6 +15,7 @@ from urllib.parse import quote, urlparse
 import xml.etree.ElementTree as etree
 
 import markdown
+from markdown import inlinepatterns
 from markdown.extensions import Extension, toc
 from markdown.inlinepatterns import InlineProcessor, SimpleTagInlineProcessor
 from markdown.treeprocessors import Treeprocessor
@@ -691,6 +692,26 @@ class _FastTocExtension(toc.TocExtension):
     """Drop-in TocExtension using ``_FastTocTreeprocessor``."""
 
     TreeProcessorClass = _FastTocTreeprocessor
+
+
+class _ShortLinkLabel:
+    """Read a flat link label without indexing every bracket in its paragraph."""
+
+    def getText(self, data: str, index: int) -> tuple[str, int, bool]:
+        # Bound the lookahead per opener. Long, nested or incomplete labels
+        # use Python-Markdown's normal parser, including its bracket cache.
+        end = data.find("]", index, index + 256)
+        if end != -1 and data.find("[", index, end) == -1:
+            return data[index:end], end + 1, True
+        return super().getText(data, index)
+
+
+class _LinkProcessor(_ShortLinkLabel, inlinepatterns.LinkInlineProcessor):
+    pass
+
+
+class _ReferenceProcessor(_ShortLinkLabel, inlinepatterns.ReferenceInlineProcessor):
+    pass
 
 
 class StrikethroughExtension(Extension):
@@ -1859,6 +1880,9 @@ def _get_markdown_converter(
 
     md = markdown.Markdown(extensions=extensions)
     md.treeprocessors.register(_PlainInlineText(md), "plain_inline_text", 21)
+    # Keep the standard ordering, URL parsing, and reference resolution.
+    md.inlinePatterns.register(_ReferenceProcessor(inlinepatterns.REFERENCE_RE, md), "reference", 170)
+    md.inlinePatterns.register(_LinkProcessor(inlinepatterns.LINK_RE, md), "link", 160)
     if literal_domain_wildcards:
         md.inlinePatterns.register(
             _DomainWildcardInlineProcessor(r"(?<![\w*])\*(?=\.[\w-])", md),
