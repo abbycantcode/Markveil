@@ -3,6 +3,8 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
+import sqlite3
+from threading import Event
 from unittest.mock import AsyncMock
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -66,6 +68,33 @@ def test_concurrent_writers_and_cursors(store):
         store.post(other, Sender("Codex", "1"), "Leak", reply_to=first[0]["id"])
     with pytest.raises(ValueError):
         store.post(board, Sender("Codex", "3"), "Conflict", key="3")
+
+
+def test_local_writers_queue_while_readers_keep_the_last_commit(store, monkeypatch):
+    board = store.create("A", "Queue")
+    sender = Sender("Writer", "1")
+    started = Event()
+    connect = sqlite3.connect
+
+    # Make contention deterministic without depending on a slow filesystem.
+    def immediate(path, **options):
+        options["timeout"] = 0
+        return connect(path, **options)
+
+    def post():
+        started.set()
+        return store.post(board, sender, "Second")
+
+    monkeypatch.setattr(sqlite3, "connect", immediate)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        with store.database(write=True) as db:
+            store._post(db, board, sender, "First")
+            pending = pool.submit(post)
+            assert started.wait(timeout=2)
+            assert pool.submit(store.read, board).result(timeout=2) == []
+        second = pending.result(timeout=2)
+    first, last = store.read(board)
+    assert first["text"] == "First" and last == second
 
 
 def test_work_state_and_expiry(store, monkeypatch):

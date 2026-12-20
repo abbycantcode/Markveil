@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from functools import lru_cache
 from itertools import islice
 
-from gi.repository import GLib, Gtk, Pango
+from gi.repository import Gio, GLib, Gtk, Pango
 
 from mdviewer.controls import attach_menu, icon_button, search_field, text_scale
 from mdviewer.history import HistoryEntry
@@ -158,12 +159,23 @@ def _highlight_row(_column, cell, _model, _row, query):
     cell.props.attributes = styles
 
 
+@lru_cache(maxsize=16)
+def _row_icon(name: str) -> Gio.ThemedIcon:
+    # GtkCellRendererPixbuf's icon-name fallback can substitute the installed
+    # "markveil" launcher. Keep one exact themed icon per clip type instead.
+    return Gio.ThemedIcon.new(name)
+
+
+def _set_row_icon(_column, cell, model, row, icon_column):
+    cell.props.gicon = _row_icon(model.get_value(row, icon_column))
+
+
 def clip_column(icon_column: int, query) -> Gtk.TreeViewColumn:
     # Keep the glyph and both lines in a single cell so selection has one continuous outline.
     column = Gtk.TreeViewColumn("Clipboard text")
     glyph = Gtk.CellRendererPixbuf(stock_size=Gtk.IconSize.DND, xpad=12)
     column.pack_start(glyph, False)
-    column.add_attribute(glyph, "icon-name", icon_column)
+    column.set_cell_data_func(glyph, _set_row_icon, icon_column)
     text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=8)
     column.pack_start(text, True)
     column.add_attribute(text, "markup", 0)

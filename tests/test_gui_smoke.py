@@ -567,6 +567,39 @@ def test_gui_multi_tab_and_readonly_quick_mode(
     _run_app_scenario(app, _verify)
 
 
+def test_closing_document_releases_preview_and_still_allows_reopen(tmp_path):
+    import gc
+    import weakref
+
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    path = tmp_path / "plan.md"
+    path.write_text("# Pilot plan\n\nCheck the timeline.")
+
+    def verify(studio):
+        _wait_for(lambda: not studio.get_active_tab().webview.is_loading(), "initial preview did not finish")
+        tab = studio.get_active_tab()
+        closed = weakref.ref(tab)
+        preview = weakref.ref(tab.webview)
+        assert studio.close_tab(tab)
+        del tab
+
+        def released():
+            gc.collect()
+            return closed() is None and preview() is None
+
+        _wait_for(released, "a closed document still owns the preview")
+        studio.action_reopen_tab()
+        restored = studio.get_active_tab()
+        assert restored.current_file == str(path)
+        assert restored.get_text() == path.read_text()
+        _wait_for(lambda: restored.webview.get_mapped() and not restored.webview.is_loading(),
+                  "reopened preview did not finish")
+
+    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(path)])), verify)
+
+
 def test_hot_exit_restores_open_tabs_and_unsaved_work(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

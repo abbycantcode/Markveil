@@ -13,7 +13,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 
-from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer.clipboard import write_clipboard_text  # noqa: E402
 from mdviewer.context_inspector import DocumentContextReport, SectionStats  # noqa: E402
@@ -379,7 +379,8 @@ class DocumentSidebar(Gtk.Box):
         title.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         title.set_expand(True)
         self._outline_list.append_column(title)
-        copy = Gtk.CellRendererPixbuf(icon_name="markveil-link-symbolic", xalign=0.5)
+        # An icon-name cell also tries "markveil", which can resolve to the desktop launcher.
+        copy = Gtk.CellRendererPixbuf(gicon=Gio.ThemedIcon.new("markveil-link-symbolic"), xalign=0.5)
         self._copy_column = Gtk.TreeViewColumn("Copy heading link", copy)
         self._copy_column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         self._copy_column.set_fixed_width(30)

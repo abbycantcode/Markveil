@@ -608,7 +608,8 @@ ins.diff-word { background: var(--diff-add-word-bg); text-underline-offset: .16e
     .table-wrapper :is(th,td) { padding-inline: .58em; }
 }
 @media (prefers-reduced-motion: no-preference) {
-    button, a { transition: color 110ms, background-color 110ms, opacity 110ms; }
+    /* Ink and its background must switch palettes in the same frame. */
+    button, a { transition: opacity 110ms; }
     [data-changed="true"] { animation: highlight 1.3s ease-out; }
     @keyframes highlight {
         0%, 18% { background-color: var(--accent-soft); }

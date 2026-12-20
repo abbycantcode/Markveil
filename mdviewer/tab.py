@@ -3188,7 +3188,9 @@ class DocumentTab(Gtk.Box):
             self._on_state_changed(self)
 
     def cleanup(self) -> None:
-        """Stop file monitors and cancel pending GLib timers before tab destruction."""
+        """Release the document's monitors, callbacks and preview before destruction."""
+        if self._cleaned_up:
+            return
         self._cleaned_up = True
         self._reset_revision_history()
         if self.note_binding:
@@ -3197,3 +3199,17 @@ class DocumentTab(Gtk.Box):
         if self._preview_update_id:
             GLib.source_remove(self._preview_update_id)
             self._preview_update_id = 0
+
+        # Popovers live outside the tab's widget tree. Their actions and the
+        # non-widget editor objects otherwise retain bound methods on this tab.
+        for button in (self._watch_menu, self._diff_layout, self._clip_history_btn):
+            popover = button.get_popover()
+            if popover is not None:
+                popover.destroy()
+        self.source_buffer.disconnect_by_func(self._on_buffer_changed)
+        self.source_buffer.disconnect_by_func(self._on_cursor_moved)
+        self._search_context.disconnect_by_func(self._on_source_search_count_changed)
+
+        # Release WebKit now, even if a pending GTK event still owns the tab.
+        self.webview.destroy()
+        self.webview = self._find_controller = self._ucm = None
