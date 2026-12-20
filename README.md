@@ -78,7 +78,7 @@ You can keep up to four projects open at once in a GNOME dock stack. Each badge 
 
 By default, project copies go only to the active project document so they do not clutter your regular clipboard history. If you want clips saved in both places, turn on **Also save project clips to clipboard history** in the picker menu and enable ordinary history capture.
 
-On GNOME 46, run `mdv --install-project-dock`, then sign out and back in once to load the dock controls and Wayland capture bridge.
+On GNOME 46, run `mdv --install-project-dock` to install or update the dock controls and Wayland capture bridge. Save any project documents and session clips you want to keep, then sign out and back in once. Run `gnome-extensions info clipboard-history@markveil` to check the loaded extension. Version 7 keeps deliberate repeat copies and avoids an extra entry when the source window closes.
 
 ### Turn earlier clips into a note
 
