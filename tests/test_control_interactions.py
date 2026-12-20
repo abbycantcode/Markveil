@@ -1,6 +1,7 @@
 """Exercise GTK grabs and indicator painting on a disposable X11 display."""
 
 import os
+from pathlib import Path
 
 import pytest
 from test_gui_smoke import _GTK_AVAILABLE, _pump_events, _run_app_scenario, _wait_for
@@ -8,6 +9,41 @@ from test_gui_smoke import _GTK_AVAILABLE, _pump_events, _run_app_scenario, _wai
 pytestmark = pytest.mark.skipif(
     not _GTK_AVAILABLE or os.environ.get("MARKVEIL_TEST_X11") != "1", reason="requires a disposable X11 display",
 )
+
+
+def test_installed_launcher_does_not_replace_row_icons(tmp_path):
+    from gi.repository import Gtk
+
+    from mdviewer.clip_views import ClipFilter, clip_column
+    from mdviewer.controls import register_icons
+    from mdviewer.sidebar import DocumentSidebar
+
+    icons = register_icons()
+    apps = tmp_path / "hicolor/scalable/apps"
+    apps.mkdir(parents=True)
+    (apps / "markveil.svg").write_bytes((icons / "markveil.svg").read_bytes())
+    theme = Gtk.IconTheme.new()
+    theme.set_search_path([str(tmp_path), *Gtk.IconTheme.get_default().get_search_path()])
+    theme.set_custom_theme("hicolor")
+    assert theme.has_icon("markveil")
+
+    def check(cell, name):
+        assert cell.props.gicon is not None, name
+        resolved = theme.lookup_by_gicon(cell.props.gicon, 16, 0)
+        assert Path(resolved.get_filename()).name == name + ".svg"
+
+    sidebar = DocumentSidebar(project_root=tmp_path)
+    try:
+        check(sidebar._copy_column.get_cells()[0], "markveil-link-symbolic")
+    finally:
+        sidebar.destroy()
+    rows = Gtk.ListStore(str, str)
+    column = clip_column(1, lambda: "")
+    for kind in filter(None, ClipFilter.TYPES):
+        name = f"markveil-clip-{kind.lower()}-symbolic"
+        item = rows.append((kind, name))
+        column.cell_set_cell_data(rows, item, False, False)
+        check(column.get_cells()[0], name)
 
 
 def _point(widget):
