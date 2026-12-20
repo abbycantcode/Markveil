@@ -186,11 +186,14 @@ def test_clip_type_filter_switches_in_one_click_and_keeps_hidden_selections(proj
     _click(menu)
     _click(picker.menu_button)
     assert picker.menu.get_mapped() and not menu.panel.get_mapped()
+    assert menu.get_has_tooltip() and not picker.menu_button.get_has_tooltip()
     _click(picker.menu_button)
     assert not picker.menu.get_mapped()
+    assert picker.menu_button.get_tooltip_text() == "Clipboard actions"
     _click(menu)
     _click(menu.items["Code"][0])
     assert not menu.get_active() and [row[2] for row in picker.rows] == [code]
+    assert "Code" in menu.get_tooltip_text()
     picker._select_clips()
     batch = picker._batch
     try:

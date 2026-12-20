@@ -618,10 +618,6 @@ class MarkdownViewerApp(Gtk.Application):
         self._command_actions = []
         self._menu_popover = self._build_menu_popover(self._menu_btn)
         attach_menu(self._menu_btn, self._menu_popover)
-        self._menu_btn.connect(
-            "toggled",
-            lambda button: button.set_tooltip_text(None if button.get_active() else menu_label),
-        )
         hb.pack_end(self._menu_btn)
         self._tool_actions = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
         self._tool_actions.get_style_context().add_class("tool-actions")

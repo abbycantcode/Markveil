@@ -107,6 +107,10 @@ def search_field(entry: Gtk.Entry) -> Gtk.Overlay:
     return field
 
 
+def _menu_trigger(popover):
+    return getattr(popover, "_trigger", None) or popover.get_relative_to()
+
+
 def _release_over_trigger(popover, event):
     # A modal GtkPopover owns the grab. In particular, GtkHeaderBar consumes
     # the press on a sibling button but sends its release to the *old* menu.
@@ -122,8 +126,7 @@ def _release_over_trigger(popover, event):
         return False
     if not isinstance(target, Gtk.MenuButton) and not getattr(target, "_opens_popover", False):
         return False
-    current = getattr(popover, "_trigger", None) or popover.get_relative_to()
-    if target == current:
+    if target == _menu_trigger(popover):
         popover.popdown()
     else:
         # A feed can reuse one popover for two different rows. Finish the
@@ -133,15 +136,43 @@ def _release_over_trigger(popover, event):
     return True
 
 
+def _hide_trigger_hint(popover):
+    # A stationary pointer can bring the tooltip back over the open menu.
+    # Save the actual row button here, since a shared menu can change anchors.
+    button = _menu_trigger(popover)
+    if button is None or not button.get_has_tooltip():
+        return
+    markup = button.get_tooltip_markup()
+    if markup:
+        popover._saved_hint = button, markup
+        button.set_tooltip_markup(None)
+
+
+def _restore_trigger_hint(popover):
+    saved = getattr(popover, "_saved_hint", None)
+    if saved:
+        button, markup = saved
+        popover._saved_hint = None
+        # Dynamic controls may already have a new hint for the chosen value.
+        if button.get_tooltip_markup() is None:
+            button.set_tooltip_markup(markup)
+
+
+def _connect_menu(popover: Gtk.Popover) -> None:
+    popover.connect("map", _hide_trigger_hint)
+    popover.connect("unmap", _restore_trigger_hint)
+    popover.connect("button-release-event", _release_over_trigger)
+
+
 def attach_menu(button: Gtk.MenuButton, popover: Gtk.Popover) -> None:
     """Allow a second click on a menu button to close or switch menus."""
     button.set_popover(popover)
-    popover.connect("button-release-event", _release_over_trigger)
+    _connect_menu(popover)
 
 
 def attach_shared_menu(popover: Gtk.Popover) -> None:
     """A shared row menu is positioned relative to a stable list or feed."""
-    popover.connect("button-release-event", _release_over_trigger)
+    _connect_menu(popover)
     popover.connect("closed", lambda panel: setattr(panel, "_trigger", None))
 
 

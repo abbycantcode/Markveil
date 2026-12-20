@@ -43,10 +43,13 @@ def _click(widget):
 
 def _toggle_twice(trigger, panel=None):
     panel = panel or trigger.get_popover()
+    hint = trigger.get_tooltip_markup()
     _click(trigger)
     assert panel.get_mapped() and trigger.get_active()
+    assert not trigger.get_has_tooltip()
     _click(trigger)
     assert not panel.get_mapped() and not trigger.get_active()
+    assert trigger.get_tooltip_markup() == hint
 
 
 def _assert_checked(toggle, picker, theme):
@@ -183,11 +186,17 @@ def test_header_theme_watch_and_board_menus_toggle_with_pointer(tmp_path):
         assert page.replies.get_mapped()
         _click(reply_list)
         assert not page.replies.get_mapped()
-        _click(first.get_children()[-1])
+        initial, next_button = first.get_children()[-1], last.get_children()[-1]
+        hints = initial.get_tooltip_text(), next_button.get_tooltip_text()
+        assert all(hints)
+        _click(initial)
         assert page.message_actions.get_mapped()
-        _click(last.get_children()[-1])
+        assert not initial.get_has_tooltip()
+        _click(next_button)
         assert page.message_actions.get_mapped() and page._message_target == page.rows[-1]
-        _click(last.get_children()[-1])
+        assert initial.get_tooltip_text() == hints[0] and not next_button.get_has_tooltip()
+        _click(next_button)
         assert not page.message_actions.get_mapped()
+        assert next_button.get_tooltip_text() == hints[1]
 
     _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(path)])), verify)
