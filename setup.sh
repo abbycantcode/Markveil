@@ -38,6 +38,7 @@ import os
 import sys
 import py_compile
 
+root = sys.argv[1]
 try:
     import gi
     gi.require_foreign('cairo')
@@ -52,16 +53,18 @@ try:
             continue
     else:
         gi.require_version('GtkSource', '3.0')
-    from gi.repository import Gtk, WebKit2, GtkSource
+    from gi.repository import GdkPixbuf, Gtk, WebKit2, GtkSource
+    # Minimal GTK installations can omit the loader used by the dashboard and icons.
+    GdkPixbuf.Pixbuf.new_from_file(os.path.join(root, 'assets', 'icons', 'markveil.svg'))
     import markdown
     import yaml
     from pygments.formatters import HtmlFormatter
 except Exception as exc:
     sys.stderr.write(
         f'[!] Missing system dependency: {exc}\n'
-        '    Ubuntu/Debian: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments\n'
-        '    Fedora:        sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-cairo python3-pygments python3-markdown python3-pyyaml\n'
-        '    Arch Linux:    sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-cairo python-pygments python-markdown python-yaml\n'
+        '    Ubuntu/Debian: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 librsvg2-common python3-pygments\n'
+        '    Fedora:        sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 rsvg-pixbuf-loader python3-gobject python3-cairo python3-pygments python3-markdown python3-pyyaml\n'
+        '    Arch Linux:    sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 librsvg python-gobject python-cairo python-pygments python-markdown python-yaml\n'
     )
     sys.exit(1)
 
@@ -71,7 +74,6 @@ import mdviewer.sanitizer
 import mdviewer.cli
 from mdviewer.themes import THEME_ORDER
 
-root = '$SCRIPT_DIR'
 py_compile.compile(os.path.join(root, 'md_viewer.py'), doraise=True)
 
 for name in ('studio.css', 'document.css', *(theme + '.xml' for theme in THEME_ORDER)):
@@ -96,7 +98,7 @@ for icon in ('markveil', 'markveil-history'):
         path = os.path.join(root, 'assets', 'icons', icon + suffix)
         assert os.path.isfile(path), f'Missing desktop icon at {path}'
 print('[+] All dependencies, mdviewer modules, and bundled assets verified.')
-"
+" "$SCRIPT_DIR"
 
 echo "[*] Adding launchers to ~/.local/bin..."
 mkdir -p ~/.local/bin

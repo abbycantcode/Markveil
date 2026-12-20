@@ -258,19 +258,19 @@ In this 22-second recording of Markveil **v2.6.0**, the reviewer checks two edit
 **Ubuntu / Debian:**
 
 ```bash
-sudo apt install python3-venv python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments python3-markdown python3-yaml
+sudo apt install python3-venv python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 librsvg2-common python3-pygments python3-markdown python3-yaml
 ```
 
 **Fedora:**
 
 ```bash
-sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-cairo python3-pygments python3-markdown python3-yaml
+sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 rsvg-pixbuf-loader python3-gobject python3-cairo python3-pygments python3-markdown python3-pyyaml
 ```
 
 **Arch Linux:**
 
 ```bash
-sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-cairo python-pygments python-markdown python-yaml
+sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 librsvg python-gobject python-cairo python-pygments python-markdown python-yaml
 ```
 
 On Arch Linux, you can also build a system package with the included [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD):
