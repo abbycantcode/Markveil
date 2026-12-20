@@ -9,10 +9,11 @@ from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
 from mdviewer.clip_views import ClipFilter, ClipPreview, ClipSplit, clip_column, clip_row
 from mdviewer.controls import ActionMenu, attach_menu, fit_dialog_width, icon_button, register_icons
+from mdviewer.desktop import is_gnome
 from mdviewer.gtk_styles import CaptureAppearance
 from mdviewer.history import MAX_PROJECTS, HistoryEntry, HistoryLimits
 from mdviewer.history_batch import ClipBatchWindow
-from mdviewer.history_shortcut import is_gnome, set_gnome_shortcut
+from mdviewer.history_shortcut import set_gnome_shortcut
 from mdviewer.notes_store import NoteStore
 
 if TYPE_CHECKING:

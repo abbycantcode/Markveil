@@ -14,6 +14,7 @@ from gi.repository import Atk, Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer import APP_ID  # noqa: E402
 from mdviewer.controls import fit_dialog_width, register_icons  # noqa: E402
+from mdviewer.desktop import present_window  # noqa: E402
 from mdviewer.gtk_styles import CaptureAppearance, install_note_header  # noqa: E402
 from mdviewer.note_binding import NoteBinding  # noqa: E402
 from mdviewer.notes_store import NoteConflict, NoteStore  # noqa: E402
@@ -418,11 +419,10 @@ class QuickNoteApplication(Gtk.Application):
     def do_activate(self) -> None:
         windows = self.get_windows()
         if windows:
-            windows[0].present()
+            present_window(windows[0])
             return
         window = QuickNoteWindow(self, self.store)
-        window.show_all()
-        window.present()
+        present_window(window, show_all=True)
         window.editor.grab_focus()
 
 

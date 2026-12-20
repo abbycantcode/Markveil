@@ -14,6 +14,7 @@ gi.require_version("Gdk", "3.0")
 
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+from mdviewer.desktop import gnome_wayland, present_window  # noqa: E402
 from mdviewer.history import (  # noqa: E402
     MAX_ITEM_BYTES, History, HistoryEntry, HistoryLimits, load_preferences,
     picker_id, save_preferences, set_autostart,
@@ -24,7 +25,6 @@ from mdviewer.history_ipc import (  # noqa: E402
 )
 from mdviewer.history_picker import Picker  # noqa: E402
 from mdviewer.history_projects import ProjectSession  # noqa: E402
-from mdviewer.history_shortcut import is_gnome  # noqa: E402
 from mdviewer.history_studio import StudioSessions  # noqa: E402
 from mdviewer.history_x11 import X11Capture  # noqa: E402
 
@@ -37,14 +37,6 @@ def native_x11() -> bool:
         display is not None and display.__gtype__.name == "GdkX11Display"
         and os.environ.get("XDG_SESSION_TYPE") == "x11"
         and not os.environ.get("WAYLAND_DISPLAY")
-    )
-
-
-def gnome_wayland() -> bool:
-    display = Gdk.Display.get_default()
-    return (
-        display is not None and display.__gtype__.name == "GdkWaylandDisplay"
-        and os.environ.get("XDG_SESSION_TYPE") == "wayland" and is_gnome()
     )
 
 
@@ -120,12 +112,7 @@ class HistoryApplication(Gtk.Application):
         if self.picker is None:
             self.picker = Picker(self)
             self.picker.connect("destroy", self._picker_destroyed)
-            self.picker.show_all()
-        event = Gtk.get_current_event_time()
-        if event:
-            self.picker.present_with_time(event)
-        else:
-            self.picker.present()
+        present_window(self.picker, show_all=True, timestamp=Gtk.get_current_event_time())
         self.picker.refresh()
         self.picker.focus_search()
 

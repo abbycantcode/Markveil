@@ -37,6 +37,7 @@ from mdviewer.config import (  # noqa: E402
     save_window_config,
 )
 from mdviewer.context_inspector import SectionStats  # noqa: E402
+from mdviewer.desktop import present_window  # noqa: E402
 from mdviewer.dialogs import (  # noqa: E402
     AskAgentDialog,
     DiffPickerDialog,
@@ -295,7 +296,7 @@ class MarkdownViewerApp(Gtk.Application):
             paths = [str(cwd / Path(name).expanduser()) for name in options.files]
             self._open_launch_files(replace(options, files=paths))
             self._show_workspace(options.workspace)
-        self.window.present()
+            present_window(self.window)
         return 0
 
     def do_open(self, files, _n_files, _hint) -> None:
@@ -306,11 +307,11 @@ class MarkdownViewerApp(Gtk.Application):
             self.activate()
         else:
             self._open_launch_files(options)
-        self.window.present()
+            present_window(self.window)
 
     def do_activate(self) -> None:
         if self.window is not None:
-            self.window.present()
+            present_window(self.window)
             return
 
         self.system_dark = detect_system_dark()
@@ -327,7 +328,7 @@ class MarkdownViewerApp(Gtk.Application):
         self.window.get_child().show_all()
         self.window.get_titlebar().show_all()
         self._sync_chrome_visibility()
-        self.window.show()
+        present_window(self.window)
         self._process_launch_options()
         if self.get_active_tab() is None:
             self._show_welcome()
@@ -1017,7 +1018,7 @@ class MarkdownViewerApp(Gtk.Application):
             if page >= 0:
                 self._show_workspace("documents")
                 self.notebook.set_current_page(page)
-                self.window.present()
+                present_window(self.window)
 
     def _release_project_document(self, tab: DocumentTab | None = None) -> None:
         for document in tuple(self._project_documents):
