@@ -1,18 +1,18 @@
 {
   "version": "2.5.0",
-  "source_sha256": "4eeddbba76651863b6a16b38038688e7e178410f44bed197ee631db6cf7b6af6",
+  "source_sha256": "2bc44a15b78a823d6c0e6469312b8c4791263eaac7210f56992330cbbc61dfae",
   "files": {
     "docs/screenshots/folio-studio.png": "3fe50d1fdfa79c1a9d0d60739a8ffd8a7b81d3932a1d0729c2a588332317d424",
-    "docs/screenshots/message-boards.png": "417ba99553a65e4681df909d00f3a43cbbdb1a5e25d7fe7ee55845f6370a9d50",
+    "docs/screenshots/message-boards.png": "00d3147a4becfda79df15834a9aa265bfd6ea3ac227d05d88ca409d97cf098ec",
     "docs/screenshots/live-clipboard.png": "74283286cb0ee19d233215b08726c22cc5eba258daf6e49d18ea4952772e7646",
     "docs/screenshots/clipboard-history.png": "0e9d3b765121c1a698a8aacc7e51c1a058beba2a4249b362edcf5f9309ffae0c",
     "docs/screenshots/documents.png": "feb0b872af4cae02ccf0cb93d0397bbfeeb43b5817dbc55b2f94f320647b58b0",
     "docs/screenshots/agentic-env-folio.png": "bbd3d1f29349f849ded3cb00d7175b4ee884bc54e314c8dd42794f6e9fa7dad0",
-    "docs/screenshots/rose-pine-review-comments.png": "6dff56317667ef6d1637ef48b8f33eee993d2cf4295d483634e34b3eb241a65e",
+    "docs/screenshots/rose-pine-review-comments.png": "e4ca204bc4bfc5e5c0dfd4714d55a9ee2fa25aacdb4edd8d5b91eb515a07e3ea",
     "docs/screenshots/split-tokyo-night-editor.png": "78d4381de28085aaf6bbb079cba4ab8482cfc1d5b0d54c44316f8a943657c744",
     "docs/screenshots/visual-diff-review.png": "4d1cb0839506cc2d89add30bb4229517dbab17c1ba36d825276fbe9beadad824",
     "docs/screenshots/kanagawa-context.png": "bd5c9aedbf71ba36458651097d16a526eb417d9e7d588172aab0f49f4aaf7263",
-    "docs/demo/markveil-watch-review.mp4": "be25c1562f02451da8d0025537e91196df41a961bc2bc0795a1f4f8071c6295f",
-    "docs/demo/markveil-watch-review.gif": "7cc4a5fc422a5c338c0ddfa7fd434151600f37e8e405e48d364e7db7cd4ea0c2"
+    "docs/demo/markveil-watch-review.mp4": "ca3ce430a8c0b5aec08a4c7299004e065075eb6e2c4e219a213f0634c19f33de",
+    "docs/demo/markveil-watch-review.gif": "97d2887806df6b143517fa58c68ba13c5a592eb597c6faf0d0d4e9267c799aae"
   }
 }
