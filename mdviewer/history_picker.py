@@ -610,7 +610,9 @@ class HistoryContent:
         if self._batch is None:
             self._batch = ClipBatchWindow(self)
             self._batch.connect("destroy", lambda *_: setattr(self, "_batch", None))
-        self._batch.present()
+        else:
+            # Only raise an existing window. ClipBatchWindow maps itself.
+            self._batch.present()
 
     def _window_key(self, _widget, event) -> bool:
         mask = event.state & Gtk.accelerator_get_default_mod_mask()

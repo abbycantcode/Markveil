@@ -2272,8 +2272,9 @@ class MarkdownViewerApp(Gtk.Application):
         from mdviewer.notes_picker import NotesPicker
 
         picker = NotesPicker(self, inbox_only=inbox_only)
+        # Mapping a new modal already raises it. A second request can reach
+        # Mutter before the transient has a stacking position on Wayland.
         picker.show_all()
-        picker.present()
         picker.search.grab_focus()
 
     def action_find_notes(self) -> None:
