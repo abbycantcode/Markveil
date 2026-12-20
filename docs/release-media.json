@@ -1,18 +1,18 @@
 {
-  "version": "2.5.0",
-  "source_sha256": "e25978487ca6a16b8da87a6d4b1e22a3917aa02604a51fab39f8f1cb8b503e07",
+  "version": "2.6.0",
+  "source_sha256": "7831a3afb05ac3c47159d20029b899f1b19c7aaea99da2cefcd592daa2b80325",
   "files": {
     "docs/screenshots/folio-studio.png": "3fe50d1fdfa79c1a9d0d60739a8ffd8a7b81d3932a1d0729c2a588332317d424",
-    "docs/screenshots/message-boards.png": "6ed5ef3b3d4d2a46a1c492dbae786a5fd5e18b72d3309f97072e44ead810b58e",
+    "docs/screenshots/message-boards.png": "6da39de974fa2c1843ea54f22ea407df0353dd4df0bd1743e2fb409ff5491bed",
     "docs/screenshots/live-clipboard.png": "74283286cb0ee19d233215b08726c22cc5eba258daf6e49d18ea4952772e7646",
-    "docs/screenshots/clipboard-history.png": "d7aacdb95a6e6143004d72cf09b3b415ffe1c9a2b65e4c225b038ac8c7bc8438",
+    "docs/screenshots/clipboard-history.png": "d7f22c91e8f0de0a35460c2b42a7b57d7b1ad248684bcd0a0a921534426f93ac",
     "docs/screenshots/documents.png": "feb0b872af4cae02ccf0cb93d0397bbfeeb43b5817dbc55b2f94f320647b58b0",
     "docs/screenshots/agentic-env-folio.png": "bbd3d1f29349f849ded3cb00d7175b4ee884bc54e314c8dd42794f6e9fa7dad0",
-    "docs/screenshots/rose-pine-review-comments.png": "8fa7e42ec1620f674f2f490174703fb1a1fc645f78d2fc47f0d7701d794af490",
+    "docs/screenshots/rose-pine-review-comments.png": "e4ca204bc4bfc5e5c0dfd4714d55a9ee2fa25aacdb4edd8d5b91eb515a07e3ea",
     "docs/screenshots/split-tokyo-night-editor.png": "78d4381de28085aaf6bbb079cba4ab8482cfc1d5b0d54c44316f8a943657c744",
     "docs/screenshots/visual-diff-review.png": "4d1cb0839506cc2d89add30bb4229517dbab17c1ba36d825276fbe9beadad824",
     "docs/screenshots/kanagawa-context.png": "bd5c9aedbf71ba36458651097d16a526eb417d9e7d588172aab0f49f4aaf7263",
-    "docs/demo/markveil-watch-review.mp4": "fc9294b63e3faf20d6818718426d8dcc28737ff79952d01755dff550a5c21bf4",
-    "docs/demo/markveil-watch-review.gif": "948760336105306d5f9d8a868a8eadeeddd53f0958a0f23e7f270fdfe08f30b5"
+    "docs/demo/markveil-watch-review.mp4": "b29a6e18a737461fdae14a65b363d91777e145eb0e8ea7891942f1c478078cff",
+    "docs/demo/markveil-watch-review.gif": "ce29f917325cceaa9ae89ffba4eba60df80686f72ca477fa5f5d4976524e9133"
   }
 }

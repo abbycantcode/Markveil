@@ -202,7 +202,7 @@ Press `Ctrl+Shift+T` or choose **Workspace → Reopen closed tab** to reopen a s
 ## Watch and review demo
 
 <!-- markveil:demo -->
-In this 22-second recording of Markveil **v2.5.0**, the reviewer checks two edits side by side, marks the revision reviewed and opens a margin comment to resolve it. The pilot expands from 10% to 25% of readers and Sam takes the Friday handoff.
+In this 22-second recording of Markveil **v2.6.0**, the reviewer checks two edits side by side, marks the revision reviewed and opens a margin comment to resolve it. The pilot expands from 10% to 25% of readers and Sam takes the Friday handoff.
 
 <p align="center">
   <a href="docs/demo/markveil-watch-review.mp4">
