@@ -170,7 +170,7 @@ class _DocumentNotice(Gtk.InfoBar):
         self.get_content_area().pack_start(self.layout, True, True, 0)
         self.get_action_area().set_no_show_all(True)
         self.get_action_area().hide()
-        self.message = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+        self.message = Gtk.Label(xalign=0, width_chars=12, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
         self.layout.pack_start(self.message, True, True, 0)
         self.actions = Gtk.Box(spacing=4, halign=Gtk.Align.END)
         self.actions.get_style_context().add_class("notice-actions")
@@ -185,12 +185,25 @@ class _DocumentNotice(Gtk.InfoBar):
         return button
 
     def fit(self, width):
-        compact = width < self.breakpoint
+        if not self.get_visible():
+            return
+        compact = width < self.breakpoint * text_scale(self)
         direction = Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL
         if self.layout.get_orientation() != direction:
             self.layout.set_orientation(direction)
-            self.message.set_width_chars(18 if compact else 12)
-            self.queue_resize()
+
+        # Leave room for the InfoBar's margins and optional close button.
+        # Measure the individual buttons so a stacked group can expand again.
+        stack = False
+        if compact:
+            chrome = self.get_preferred_width()[0] - self.layout.get_preferred_width()[0]
+            widths = [b.get_preferred_width()[0] for b in self.actions.get_children() if b.get_visible()]
+            row = sum(widths) + self.actions.get_spacing() * (len(widths) - 1)
+            stack = row + chrome > width
+        direction = Gtk.Orientation.VERTICAL if stack else Gtk.Orientation.HORIZONTAL
+        if self.actions.get_orientation() != direction:
+            self.actions.set_orientation(direction)
+            self.actions.set_halign(Gtk.Align.FILL if stack else Gtk.Align.END)
 
 
 class _DocumentSplit(Gtk.Paned):
@@ -512,8 +525,8 @@ class DocumentTab(Gtk.Box):
         for minimum, label, icon in self._tool_captions:
             label.set_visible(width >= minimum)
             icon.set_visible(width < minimum)
-        self._conflict_infobar.fit(width)
-        self._remote_img_infobar.fit(width)
+        self._conflict_infobar.fit(allocation.width)
+        self._remote_img_infobar.fit(allocation.width)
         Gtk.Box.do_size_allocate(self, allocation)
 
     def _build_infobars(self) -> None:

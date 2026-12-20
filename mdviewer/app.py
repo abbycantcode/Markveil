@@ -136,6 +136,12 @@ class _WorkspacePane(Gtk.Paned):
     def do_get_preferred_width_for_height(self, _height):
         return self.do_get_preferred_width()
 
+    def do_get_preferred_height_for_width(self, width):
+        # Before the sidebar folds GTK may measure both panes at the
+        # single-pane minimum. Don't give either child a negative width.
+        minimum, _ = Gtk.Paned.do_get_preferred_width(self)
+        return Gtk.Paned.do_get_preferred_height_for_width(self, max(width, minimum))
+
     def do_size_allocate(self, allocation):
         self.allocating = True
         try:

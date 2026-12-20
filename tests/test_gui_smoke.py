@@ -3520,10 +3520,26 @@ def test_larger_text_reflows_dense_controls_and_clip_history(tmp_path, monkeypat
         doc.write_text("# Updated\n")
         _wait_for(tab._keep_edits_btn.get_mapped, "No external change notice")
         _pump_events(.2)
-        assert_buttons_fit(tab._conflict_infobar)
+        notice = tab._conflict_infobar
+        assert_buttons_fit(notice)
+        # Simulate a desktop with wider text buttons. Include the close
+        # button and keep every action available while resizing both ways.
+        for button in notice.actions.get_children():
+            button.set_size_request(98, -1)
+        resize(320)
+        assert_buttons_fit(notice)
+        assert notice.actions.get_orientation() == Gtk.Orientation.VERTICAL
+        assert tab._keep_edits_btn.get_mapped()
         resize(540)
         assert not app.sidebar.get_visible()
-        assert_buttons_fit(tab._conflict_infobar)
+        assert_buttons_fit(notice)
+        assert notice.actions.get_orientation() == Gtk.Orientation.HORIZONTAL
+        tab.reload_from_disk()
+        resize(320)
+        assert tab._cancel_reload_btn.get_mapped()
+        assert_buttons_fit(notice)
+        tab._cancel_reload_btn.clicked()
+        assert tab.dirty and not notice.get_visible()
         clip = app.open_text_tab(text="Draft", display_name="Clipboard.md", clipboard_mode=True,
                                  clipboard_was_html=True)
         resize(400)
