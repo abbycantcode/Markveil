@@ -1,18 +1,18 @@
 {
   "version": "2.5.0",
-  "source_sha256": "6070fe6db5dffd5d339aab6a7ef215b8260ec2dc49c62fc8334dda27a40b410e",
+  "source_sha256": "4eeddbba76651863b6a16b38038688e7e178410f44bed197ee631db6cf7b6af6",
   "files": {
-    "docs/screenshots/folio-studio.png": "5bd7e8a34061db365d8c40ca81bab6b017778f2c51a496bf76765e23ed1fd612",
-    "docs/screenshots/message-boards.png": "59215ab6cfe938ffa02c7f93af3e6c7c1bbc1d36cd6bcfc68d7d2c125c71d998",
-    "docs/screenshots/live-clipboard.png": "11c6d4e2f49aea98972bc4398dade553d346e7de9b7cc41238c71e542ddc9040",
-    "docs/screenshots/clipboard-history.png": "8d7f8b092ba58d65979be92d8253cc70d4122bd57deda185307ea0bb39c0bb7d",
-    "docs/screenshots/documents.png": "f131aa2b6e9232f24ff14a94c594e99d78a5b4477b750d33040135a0208b4294",
-    "docs/screenshots/agentic-env-folio.png": "b9cf0f84a3fd45681679137d93b0c852a48d9abdd685d9aa217a75b5c9d03a26",
-    "docs/screenshots/rose-pine-review-comments.png": "09a5f8342cd69512fa008ad87accb639d24a9509c7db975e15fd11ea45615954",
-    "docs/screenshots/split-tokyo-night-editor.png": "3893e6dfed6e6172d589214ece5feff8e73c92832320d006ca69a30797092af4",
-    "docs/screenshots/visual-diff-review.png": "8b6d9c384318040a9b7cc9d07de1e98d6624a6aa5f89fabc4c5094994738d627",
-    "docs/screenshots/kanagawa-context.png": "8b0c9c73786b0fc1f0bfc977761039a840d84a51bdd6514b5df3ebce35a94959",
-    "docs/demo/markveil-watch-review.mp4": "539bd179b14e9fc216d053b358062eedba2b00f811b8bda5c14949bdadf9b230",
-    "docs/demo/markveil-watch-review.gif": "f845bc4131a4d60f9e63cd2b662c44925d326b1b3f3138e0a245ca60a1c28c40"
+    "docs/screenshots/folio-studio.png": "3fe50d1fdfa79c1a9d0d60739a8ffd8a7b81d3932a1d0729c2a588332317d424",
+    "docs/screenshots/message-boards.png": "417ba99553a65e4681df909d00f3a43cbbdb1a5e25d7fe7ee55845f6370a9d50",
+    "docs/screenshots/live-clipboard.png": "74283286cb0ee19d233215b08726c22cc5eba258daf6e49d18ea4952772e7646",
+    "docs/screenshots/clipboard-history.png": "0e9d3b765121c1a698a8aacc7e51c1a058beba2a4249b362edcf5f9309ffae0c",
+    "docs/screenshots/documents.png": "feb0b872af4cae02ccf0cb93d0397bbfeeb43b5817dbc55b2f94f320647b58b0",
+    "docs/screenshots/agentic-env-folio.png": "bbd3d1f29349f849ded3cb00d7175b4ee884bc54e314c8dd42794f6e9fa7dad0",
+    "docs/screenshots/rose-pine-review-comments.png": "6dff56317667ef6d1637ef48b8f33eee993d2cf4295d483634e34b3eb241a65e",
+    "docs/screenshots/split-tokyo-night-editor.png": "78d4381de28085aaf6bbb079cba4ab8482cfc1d5b0d54c44316f8a943657c744",
+    "docs/screenshots/visual-diff-review.png": "4d1cb0839506cc2d89add30bb4229517dbab17c1ba36d825276fbe9beadad824",
+    "docs/screenshots/kanagawa-context.png": "bd5c9aedbf71ba36458651097d16a526eb417d9e7d588172aab0f49f4aaf7263",
+    "docs/demo/markveil-watch-review.mp4": "be25c1562f02451da8d0025537e91196df41a961bc2bc0795a1f4f8071c6295f",
+    "docs/demo/markveil-watch-review.gif": "7cc4a5fc422a5c338c0ddfa7fd434151600f37e8e405e48d364e7db7cd4ea0c2"
   }
 }

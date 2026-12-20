@@ -3,7 +3,7 @@
 ## Shared pause
 
 <!-- markveil:picker -->
-The [v2.5.0 picker screenshot](screenshots/clipboard-history.png) shows a note, list, table, Markdown, code and link with **All capture paused**. In the picker menu, **Resume all capture** restores the previous history and project settings.
+The [v2.5.0 picker screenshot](screenshots/clipboard-history.png) shows a note, list, table, Markdown, code and link with **All capture paused**. The button beside search filters clips by type. In the picker menu, **Resume all capture** restores the previous history and project settings.
 
 The GTK picker test in `tests/test_history_picker_projects.py` checks the pause notice and the disabled recording controls. The service tests in `tests/test_clipboard_projects.py` cover pending copies, resuming with history disabled or paused, and closing a project while paused. These checks use an isolated session and simulated clipboard events.
 
