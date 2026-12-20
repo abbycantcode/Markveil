@@ -227,9 +227,9 @@ class ClipPreview(Gtk.Box):
         self.text.connect("unmap", self._cancel_scroll)
         self.text.connect("size-allocate", self._measure)
         self.text.get_style_context().add_class("clipboard-preview")
-        scroll = Gtk.ScrolledWindow()
-        scroll.add(self.text)
-        self.pack_start(scroll, True, True, 0)
+        self._scroll = Gtk.ScrolledWindow()
+        self._scroll.add(self.text)
+        self.pack_start(self._scroll, True, True, 0)
         foot = Gtk.Box(spacing=6)
         foot.get_style_context().add_class("clip-metadata")
         self.metadata = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
@@ -306,7 +306,7 @@ class ClipPreview(Gtk.Box):
         hit = self.text.get_iter_location(buffer.get_iter_at_mark(buffer.get_insert()))
         # Jump directly on document replacement. An animated scroll can
         # run into a different clip when paging rapidly.
-        for adjustment, position in ((self.text.get_vadjustment(), hit.y), (self.text.get_hadjustment(), hit.x)):
+        for adjustment, position in ((self._scroll.get_vadjustment(), hit.y), (self._scroll.get_hadjustment(), hit.x)):
             adjustment.set_value(max(0, position - .18 * adjustment.get_page_size()))
         return GLib.SOURCE_REMOVE
 

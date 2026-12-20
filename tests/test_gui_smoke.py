@@ -3167,8 +3167,19 @@ sys.exit(history_app.run_picker(attach=True))
             studio.window.resize(540, 650)
             _wait_for(lambda: studio.window.get_size()[0] == 540 and not clips.detail.get_mapped(),
                       "clipboard detail did not collapse")
-            _wait_for(lambda: clips.search.get_allocated_width() == clips.history_panes.get_allocated_width(),
+            panes = clips.history_panes
+            _wait_for(lambda: panes.get_child1().get_allocated_width() == panes.get_allocated_width(),
                       "clipboard list did not fill the narrow workspace")
+            # The type filter shares the search row. Both controls must fit
+            # edge to edge, with just the inter-control gap between them.
+            spans = []
+            for control in (clips.search, clips.filter_menu):
+                assert control.get_mapped()
+                left = control.translate_coordinates(panes, 0, 0)[0]
+                spans.append((left, left + control.get_allocated_width()))
+            (start, first_end), (second_start, end) = sorted(spans)
+            assert start == 0 and end == panes.get_allocated_width()
+            assert 0 < second_start - first_end <= 12
             studio.window.resize(1150, 650)
             _wait_for(lambda: clips.detail.get_mapped(), "clipboard detail did not expand")
             _wait_for(lambda: clips.history_panes.get_position() == 348, "lost the dragged clip list width")
