@@ -974,7 +974,7 @@ class PreferencesDialog(Gtk.Dialog):
         self._css_path_entry = Gtk.Entry(width_chars=10, placeholder_text="Custom preview CSS")
         self._css_path_entry.get_accessible().set_name("Custom CSS file")
         self._css_path_entry.set_text(config.custom_css_path or "")
-        css.pack_start(self._css_path_entry, True, True, 0)
+        css.pack_start(search_field(self._css_path_entry), True, True, 0)
         browse = icon_button("markveil-folder-symbolic", "Browse for a CSS file")
         browse.connect("clicked", self._browse_css)
         css.add(browse)

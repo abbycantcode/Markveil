@@ -86,16 +86,24 @@ def search_field(entry: Gtk.Entry) -> Gtk.Overlay:
     field.add_overlay(hint)
     field.set_overlay_pass_through(hint, True)
 
+    composing = False
+
     def update(*_):
-        visible = entry.has_focus() and not entry.get_text()
+        visible = entry.has_focus() and not composing and not entry.get_text()
         if visible:
             x, _ = entry.get_layout_offsets()
             hint.set_margin_start(max(2, x + 2))
         hint.set_visible(visible)
 
+    def preedit(_entry, text):
+        nonlocal composing
+        composing = bool(text)
+        update()
+
     entry.connect("notify::has-focus", update)
     entry.connect("changed", update)
     entry.connect("size-allocate", update)
+    entry.connect("preedit-changed", preedit)
     return field
 
 

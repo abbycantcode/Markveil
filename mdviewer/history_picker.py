@@ -122,7 +122,9 @@ class HistoryContent:
             self.pack_start(layout, True, True, 0)
         else:
             self.add(layout)
-        self.pages = Gtk.Stack()
+        # A hidden reading pane can still have its desktop-size controls.
+        # Only the visible page should set the window's minimum width.
+        self.pages = Gtk.Stack(hhomogeneous=False)
         layout.pack_start(self.pages, True, True, 0)
         history = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         if self.embedded:
@@ -248,10 +250,10 @@ class HistoryContent:
             self.actions = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
         else:
             header = Gtk.HeaderBar(
-                title=self.get_title(), has_subtitle=False, show_close_button=True, decoration_layout=":close",
+                title=self.get_title(), has_subtitle=False, show_close_button=True, decoration_layout=":close", spacing=3,
             )
             header.get_style_context().add_class("main-headerbar")
-            title_label = Gtk.Label(label="Clipboard History")
+            title_label = Gtk.Label(label="Clipboard History", ellipsize=Pango.EllipsizeMode.END)
             title_label.get_style_context().add_class("clipboard-window-title")
             header.set_custom_title(title_label)
             header.get_style_context().add_class("capture-header")

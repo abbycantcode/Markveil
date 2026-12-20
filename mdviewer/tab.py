@@ -44,7 +44,7 @@ from mdviewer.clipboard import (  # noqa: E402
     write_clipboard_text,
 )
 from mdviewer.context_inspector import DocumentContextReport, analyze_document  # noqa: E402
-from mdviewer.controls import ActionMenu, icon_button, text_scale  # noqa: E402
+from mdviewer.controls import ActionMenu, icon_button, search_field, text_scale  # noqa: E402
 from mdviewer.dialogs import (  # noqa: E402
     CommentEditorDialog,
     clipboard_history_button,
@@ -702,7 +702,7 @@ class DocumentTab(Gtk.Box):
         # Row 1: Find
         find_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._search_entry = Gtk.Entry()
-        self._search_entry.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "edit-find-symbolic")
+        self._search_entry.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "markveil-search-symbolic")
         self._search_entry.set_placeholder_text("Find…")
         self._search_entry.set_width_chars(5)
         self._search_entry.set_size_request(100, -1)
@@ -710,7 +710,7 @@ class DocumentTab(Gtk.Box):
         self._search_entry.connect("changed", self._on_search_changed)
         self._search_entry.connect("activate", lambda _e: self.search_next())
         self._search_entry.connect("key-press-event", self._on_search_key_press)
-        find_row.pack_start(self._search_entry, True, True, 0)
+        find_row.pack_start(search_field(self._search_entry), True, True, 0)
 
         self._search_match_label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END)
         self._search_match_label.get_style_context().add_class("search-match-label")
@@ -751,7 +751,7 @@ class DocumentTab(Gtk.Box):
         self._replace_entry.get_accessible().set_name("Replace with")
         self._replace_entry.connect("activate", lambda _e: self.replace_current())
         self._replace_entry.connect("key-press-event", self._on_search_key_press)
-        self._replace_row.pack_start(self._replace_entry, True, True, 0)
+        self._replace_row.pack_start(search_field(self._replace_entry), True, True, 0)
 
         rep_btn = Gtk.Button(label="Replace")
         rep_btn.get_style_context().add_class("tool-action")

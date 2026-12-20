@@ -89,7 +89,10 @@ def test_find_notes_paints_ticks_and_switches_between_open_menus():
 
     def verify(studio):
         hostile = Gtk.CssProvider()
-        hostile.load_from_data(b"check, radio { padding: 8px; margin: -8px; min-width: 24px; min-height: 24px; }")
+        hostile.load_from_data(
+            b"@define-color placeholder_text_color silver;"
+            b"check, radio { padding: 8px; margin: -8px; min-width: 24px; min-height: 24px; }"
+        )
         screen = studio.window.get_screen()
         Gtk.StyleContext.add_provider_for_screen(screen, hostile, Gtk.STYLE_PROVIDER_PRIORITY_USER)
         picker = NotesPicker(studio)
@@ -103,6 +106,9 @@ def test_find_notes_paints_ticks_and_switches_between_open_menus():
                 studio.set_theme(key)
                 _pump_events(.2)
                 _assert_checked(toggle, picker, theme)
+                found, color = picker.search.get_style_context().lookup_color("placeholder_text_color")
+                assert found
+                assert bytes(round(c * 255) for c in (color.red, color.green, color.blue)) == bytes.fromhex(theme.muted[1:])
             studio.set_theme("monokai")
             _click(toggle)
             assert not toggle.get_active()

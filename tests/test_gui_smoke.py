@@ -3478,16 +3478,18 @@ def test_larger_text_reflows_dense_controls_and_clip_history(tmp_path, monkeypat
             assert app.window.get_size()[0] <= width
 
         def assert_buttons_fit(bar):
-            spans = []
+            bounds = []
             for widget in _widgets(bar):
                 if not isinstance(widget, Gtk.Button) or not widget.get_mapped():
                     continue
                 x, y = widget.translate_coordinates(app.window, 0, 0)
-                end = x + widget.get_allocated_width()
-                assert 0 <= x < end <= app.window.get_allocated_width()
-                spans.append((y, x, end))
-            for (y, _, end), (next_y, start, _) in zip(sorted(spans), sorted(spans)[1:]):
-                assert y != next_y or end <= start
+                right, bottom = x + widget.get_allocated_width(), y + widget.get_allocated_height()
+                assert 0 <= x < right <= app.window.get_allocated_width()
+                # Centered view buttons can overlap taller neighbors even
+                # when their top edges sit at different heights.
+                for x0, y0, x1, y1 in bounds:
+                    assert right <= x0 or x1 <= x or bottom <= y0 or y1 <= y
+                bounds.append((x, y, right, bottom))
 
         resize(400)
         home = app.welcome_view
@@ -3497,8 +3499,11 @@ def test_larger_text_reflows_dense_controls_and_clip_history(tmp_path, monkeypat
         tab.set_view_mode("split")
         tab.set_watch_enabled(True)
         tab.source_buffer.insert_at_cursor("editing ")
-        resize(340)
-        assert_buttons_fit(app.window.get_titlebar())
+        header = app.window.get_titlebar()
+        header.set_decoration_layout("icon:minimize,maximize,close")
+        for width in (320, 330, 370, 400, 340):
+            resize(width)
+            assert_buttons_fit(header)
         assert app._menu_watch.get_visible() and app._menu_find.get_visible()
         assert app._save_btn.get_mapped()
         doc.write_text("# Updated\n")
@@ -3525,12 +3530,23 @@ def test_larger_text_reflows_dense_controls_and_clip_history(tmp_path, monkeypat
         assert len(buttons) == 12 and buttons[-1].get_label() == "Clear History"
         buttons[1].clicked()
         assert clip.get_text().startswith("Review 9 ")
+        app._show_workspace("boards")
+        resize(320)
+        assert_buttons_fit(header)
 
+    desktop = Gtk.CssProvider()
+    desktop.load_from_data(
+        b"headerbar button.titlebutton { margin: 0 4px; }"
+        b"headerbar > box.left, headerbar > box.right { padding: 0 6px; }"
+    )
+    screen = Gdk.Screen.get_default()
     try:
+        Gtk.StyleContext.add_provider_for_screen(screen, desktop, Gtk.STYLE_PROVIDER_PRIORITY_USER)
         history.clear()
         settings.set_property("gtk-xft-dpi", 144 * 1024)
         _run_app_scenario(MarkdownViewerApp(), verify)
     finally:
+        Gtk.StyleContext.remove_provider_for_screen(screen, desktop)
         history.clear()
         settings.set_property("gtk-xft-dpi", previous)
 
