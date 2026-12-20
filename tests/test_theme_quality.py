@@ -294,7 +294,6 @@ def test_editor_renders_under_hostile_user_css(tmp_path, monkeypatch) -> None:
 def test_board_native_label_contrast_all_themes(tmp_path, monkeypatch) -> None:
     """Measure enabled, visible board labels against their GTK surfaces."""
     import time
-    import warnings
 
     gi = pytest.importorskip("gi")
     gi.require_version("Gtk", "3.0")
@@ -321,9 +320,9 @@ def test_board_native_label_contrast_all_themes(tmp_path, monkeypatch) -> None:
     app = MarkdownViewerApp(LaunchOptions(files=[str(doc)]))
     errors = []
 
-    def pump():
+    def pump(duration=0.2):
         context = GLib.MainContext.default()
-        until = time.monotonic() + 0.2
+        until = time.monotonic() + duration
         while time.monotonic() < until:
             while context.pending():
                 context.iteration(False)
@@ -343,6 +342,26 @@ def test_board_native_label_contrast_all_themes(tmp_path, monkeypatch) -> None:
     def hex_color(rgb):
         return "#" + "".join(f"{round(c * 255):02x}" for c in rgb)
 
+    def check_labels(page, theme, phase):
+        labels = list(descendants(page))
+        assert any("Synthetic message" in label.get_text() for label in labels)
+        for label in labels:
+            chain = []
+            widget = label
+            while widget:
+                chain.append(widget)
+                widget = widget.get_parent()
+            bg = (1.0, 1.0, 1.0)
+            # Board text uses solid CSS backgrounds. Composite the visible
+            # ancestor colors so labels on selected/raised surfaces are checked.
+            for widget in reversed(chain):
+                context = widget.get_style_context()
+                background = context.get_property("background-color", widget.get_state_flags())
+                bg = mix(background, bg)
+            fg = label.get_style_context().get_color(label.get_state_flags())
+            ratio = _contrast(hex_color(mix(fg, bg)), hex_color(bg))
+            assert ratio >= 4.5, f"{theme} {phase}: {label.get_text()!r}: {ratio:.2f}:1"
+
     def scenario():
         try:
             pump()
@@ -353,30 +372,14 @@ def test_board_native_label_contrast_all_themes(tmp_path, monkeypatch) -> None:
             page.store.post(board, Sender("Test", "Synthetic"), "Synthetic message")
             page.select(board)
             pump()
-            for theme in themes.THEME_ORDER:
+            for theme in (*themes.THEME_ORDER, "folio"):
                 app.set_theme(theme)
+                # Sample early frames as well as the settled colors. A button
+                # that retains its previous ink can vanish on the new surface.
+                pump(0.025)
+                check_labels(page, theme, "during switch")
                 pump()
-                labels = list(descendants(page))
-                assert any("Synthetic message" in label.get_text() for label in labels)
-                for label in labels:
-                    chain = []
-                    widget = label
-                    while widget:
-                        chain.append(widget)
-                        widget = widget.get_parent()
-                    bg = (1.0, 1.0, 1.0)
-                    # Board text uses solid CSS backgrounds. Composite the visible
-                    # ancestor colors so labels on selected/raised surfaces are checked.
-                    for widget in reversed(chain):
-                        context = widget.get_style_context()
-                        # Board surfaces are solid colors (not gradients/images).
-                        with warnings.catch_warnings():
-                            warnings.simplefilter("ignore", DeprecationWarning)
-                            background = context.get_background_color(widget.get_state_flags())
-                        bg = mix(background, bg)
-                    fg = label.get_style_context().get_color(label.get_state_flags())
-                    ratio = _contrast(hex_color(mix(fg, bg)), hex_color(bg))
-                    assert ratio >= 4.5, f"{theme}: {label.get_text()!r}: {ratio:.2f}:1"
+                check_labels(page, theme, "settled")
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
         finally:

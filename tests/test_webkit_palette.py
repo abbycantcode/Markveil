@@ -134,7 +134,9 @@ def test_webkit_computed_text_contrast_all_themes(tmp_path, monkeypatch):
                 pump_until(lambda: bool(result), "WebKit did not respond")
                 return result[0]
 
-            for theme in THEME_ORDER:
+            # Include a dark-to-light return trip. The page background changes
+            # immediately, so ink must not linger in the previous palette.
+            for theme in (*THEME_ORDER, THEME_ORDER[0]):
                 app.set_theme(theme)
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
@@ -147,6 +149,19 @@ def test_webkit_computed_text_contrast_all_themes(tmp_path, monkeypatch):
                 assert any("Note body" in label for label in result["seen"]), result
                 assert any("comment" in label for label in result["seen"]), result
                 assert not result["failures"], f"{theme}: {result['failures']}"
+                # A slower machine may finish a transition before the audit runs.
+                # Check the live rules as well, including the unhovered Copy button.
+                transitions = evaluate("""JSON.stringify(
+                    ['.markdown-container p a', 'button.code-copy-btn'].flatMap(selector => {
+                        const style = getComputedStyle(document.querySelector(selector));
+                        const durations = style.transitionDuration.split(',').map(parseFloat);
+                        return style.transitionProperty.split(',').map(s => s.trim())
+                            .filter((prop, i) => durations[i % durations.length] > 0 &&
+                                ['all', 'color', 'background', 'background-color'].includes(prop))
+                            .map(prop => selector + ': ' + prop);
+                    })
+                )""")
+                assert not json.loads(transitions), f"{theme} mixes palettes: {transitions}"
 
             # A source-file line jump changes the background behind each syntax
             # span. Check that state in WebKit, not just the unhighlighted block.
