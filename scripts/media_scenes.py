@@ -285,7 +285,12 @@ def message_boards(studio, directory, fixture):
     board, reply_to = fixture
     studio._workspace_tabs._buttons["boards"].clicked()
     page = studio._tools["boards"]
-    _wait_for(lambda: page.active == board and len(page.rows) == 6 and page.team.get_mapped(), "board conversation")
+    # GTK maps the team container before BoardPanes lays out its controls.
+    _wait_for(
+        lambda: page.active == board and len(page.rows) == 6 and page.team.get_mapped()
+        and page.expand.get_mapped() and page.expand.get_allocated_width() > 1,
+        "board conversation and team activity controls",
+    )
     assert page.rows[-1]["reply_to"] == reply_to
     assert page.panes.left_handle.get_mapped() and page.panes.right_handle.get_mapped()
     assert any(isinstance(child, Activity) and len(child.lanes) == 4 for child in page.panel.get_children())
@@ -293,7 +298,6 @@ def message_boards(studio, directory, fixture):
     assert {key: label.get_text() for key, label in page.panel.counts.items()} == {
         "working": "1", "blocked": "1", "done": "1",
     }
-    assert page.expand.get_mapped()
     threads = [line.byline.replies for line in page.feed.get_children() if line.byline.replies]
     assert len(threads) == 3 and all(button.get_label() == "1" for button in threads)
     snapshot(studio.window, directory, "message-boards")
