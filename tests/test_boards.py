@@ -19,6 +19,13 @@ def store(tmp_path):
     return BoardStore(tmp_path / "boards.sqlite3")
 
 
+def test_relay_palette_asset_is_current():
+    from scripts.generate_board_themes import END_MARKER, STYLESHEET, render_palettes
+
+    generated, marker, _ = STYLESHEET.read_text().partition(END_MARKER)
+    assert marker and generated + marker == render_palettes()
+
+
 def test_local_cli_headless(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
 
@@ -95,7 +102,7 @@ def test_http_scope_lifetime_and_validation(store):
             landing = await client.get("/")
             assert landing.status == 200 and "frame-ancestors 'none'" in landing.headers["Content-Security-Policy"]
             assert "Hidden" not in await landing.text()
-            for url in ("/board.css", "/board.js", "/markveil.svg"):
+            for url in ("/board.css", "/board.js", "/markveil.svg", "/Geist.woff2"):
                 assert (await client.get(url)).status == 200
             assert (await client.get("/boards.sqlite3")).status == 404
             assert (await client.get(route)).status == 401

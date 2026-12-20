@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
-from mdviewer.themes import THEME_ORDER
+from mdviewer.themes import THEME_ORDER, theme_preference
 
 VALID_THEMES = ("auto", *THEME_ORDER)
 MAX_RECENT_FILES = 15
@@ -35,6 +35,7 @@ class AppConfig:
     allow_remote_images: bool = False
     custom_css_path: str = ""
     recent_files: list[str] = field(default_factory=list)
+    pinned_files: list[str] = field(default_factory=list)
     preferred_agent: str = "auto"
     status_bar_visible: bool = True
     vim_editing: bool = False
@@ -42,6 +43,7 @@ class AppConfig:
     board_team_visible: bool = True
     board_list_width: int = 210
     board_team_width: int = 305
+    clipboard_list_width: int = 0  # automatic until the user drags the divider
 
 
 def get_config_dir() -> Path:
@@ -81,7 +83,7 @@ def _coerce_float(value: Any, default: float, minimum: float, maximum: float) ->
     return max(minimum, min(maximum, float(value)))
 
 
-def _normalize_recent_files(items: Any, max_items: int = MAX_RECENT_FILES) -> list[str]:
+def _normalize_recent_files(items: Any, max_items: int | None = MAX_RECENT_FILES) -> list[str]:
     if not isinstance(items, list):
         return []
     seen: set[str] = set()
@@ -93,7 +95,7 @@ def _normalize_recent_files(items: Any, max_items: int = MAX_RECENT_FILES) -> li
             continue
         seen.add(item)
         result.append(item)
-        if len(result) >= max_items:
+        if max_items is not None and len(result) >= max_items:
             break
     return result
 
@@ -101,6 +103,7 @@ def _normalize_recent_files(items: Any, max_items: int = MAX_RECENT_FILES) -> li
 def _config_from_dict(raw: dict[str, Any]) -> AppConfig:
     defaults = AppConfig()
     theme = raw.get("theme", defaults.theme)
+    theme = theme_preference(theme) if isinstance(theme, str) else "auto"
     if theme not in VALID_THEMES:
         theme = "auto"
 
@@ -129,11 +132,13 @@ def _config_from_dict(raw: dict[str, Any]) -> AppConfig:
         allow_remote_images=_coerce_bool(raw.get("allow_remote_images"), defaults.allow_remote_images),
         custom_css_path=custom_css_path,
         recent_files=_normalize_recent_files(raw.get("recent_files")),
+        pinned_files=_normalize_recent_files(raw.get("pinned_files"), None),
         preferred_agent=preferred_agent,
         status_bar_visible=_coerce_bool(raw.get("status_bar_visible"), defaults.status_bar_visible),
         vim_editing=_coerce_bool(raw.get("vim_editing"), defaults.vim_editing),
         board_list_visible=_coerce_bool(raw.get("board_list_visible"), defaults.board_list_visible),
         board_team_visible=_coerce_bool(raw.get("board_team_visible"), defaults.board_team_visible),
+        clipboard_list_width=_coerce_int(raw.get("clipboard_list_width"), defaults.clipboard_list_width, 0, 7680),
         board_list_width=_coerce_int(raw.get("board_list_width"), defaults.board_list_width,
                                      BOARD_LIST_MIN, BOARD_PANEL_MAX),
         board_team_width=_coerce_int(raw.get("board_team_width"), defaults.board_team_width,
@@ -173,6 +178,7 @@ def save_config(
 
     payload = asdict(cfg)
     payload["recent_files"] = _normalize_recent_files(cfg.recent_files)
+    payload["pinned_files"] = _normalize_recent_files(cfg.pinned_files, None)
 
     tmp_name: str | None = None
     try:

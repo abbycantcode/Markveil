@@ -1,16 +1,17 @@
 # Maintainer: Abhinav Jha <98319206+abbycantcode@users.noreply.github.com>
 pkgname=markveil
-pkgver=2.5.0
+pkgver=2.6.0
 pkgrel=1
 pkgdesc="Native GTK3 + WebKit2 Markdown studio for Linux and local coding-agent workflows"
 arch=('any')
 url="https://github.com/abbycantcode/Markveil"
-license=('MIT')
+license=('MIT' 'OFL-1.1')
 depends=(
   'python'
   'gtk3'
   'webkit2gtk-4.1'
   'gtksourceview3'
+  'librsvg'
   'python-gobject'
   'python-cairo'
   'python-pygments'
@@ -62,15 +63,20 @@ EOF
   done
 
   # Application icons
-  install -Dm644 assets/icons/markveil.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/markveil.svg"
-  install -Dm644 assets/icons/markveil-256.png "${pkgdir}/usr/share/icons/hicolor/256x256/apps/markveil.png"
-  install -Dm644 assets/icons/markveil-128.png "${pkgdir}/usr/share/icons/hicolor/128x128/apps/markveil.png"
-  install -Dm644 assets/icons/markveil-48.png "${pkgdir}/usr/share/icons/hicolor/48x48/apps/markveil.png"
+  local icon size
+  for icon in markveil markveil-history; do
+    install -Dm644 "assets/icons/$icon.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/$icon.svg"
+    for size in 48 128 256; do
+      install -Dm644 "assets/icons/$icon-$size.png" "${pkgdir}/usr/share/icons/hicolor/${size}x${size}/apps/$icon.png"
+    done
+  done
 
   # License & docs
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 assets/vendor/geist/OFL.txt "${pkgdir}/usr/share/licenses/${pkgname}/Geist-OFL.txt"
   install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
-  for doc_file in docs/message-boards.md docs/clipboard-history-verification.md docs/release-media.json docs/screenshots/*.png docs/demo/*.gif docs/demo/*.mp4; do
+  for doc_file in assets/icons/markveil.svg assets/vendor/geist/OFL.txt docs/appearance.md docs/message-boards.md \
+      docs/clipboard-history-verification.md docs/release-media.json docs/screenshots/*.png docs/demo/*.gif docs/demo/*.mp4; do
     install -Dm644 "${doc_file}" "${pkgdir}/usr/share/doc/${pkgname}/${doc_file}"
   done
   install -Dm644 SECURITY.md "${pkgdir}/usr/share/doc/${pkgname}/SECURITY.md"

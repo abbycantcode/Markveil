@@ -1,7 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <rect x="12" y="12" width="232" height="232" rx="46" fill="#253f32"/>
-  <g transform="translate(36 36) scale(7.67)">
-    <path fill="#e2e9ce" d="M2 21V3l10 9L22 3v18h-4V11l-6 6-6-6v10z"/>
-    <path fill="none" stroke="#c5db94" stroke-width="1.5" d="m9 18 3 3 3-3"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Markveil</title>
+  <defs>
+    <linearGradient id="cover" x2=".8" y2="1">
+      <stop stop-color="#188578"/>
+      <stop offset="1" stop-color="#064f4d"/>
+    </linearGradient>
+    <linearGradient id="fold" x2=".4" y2="1">
+      <stop stop-color="#8dcfbd"/>
+      <stop offset="1" stop-color="#d1ead7"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="59" fill="url(#cover)"/>
+  <path d="M47 72q0-12 12-8l69 25 69-25q12-4 12 8v112q0 6-6 8l-31 11v-85l-44 52-44-52v85l-31-11q-6-2-6-8Z" fill="#fffcef"/>
+  <path d="m128 89 69-25q9-3 11 3l-80 103Z" fill="url(#fold)"/>
+  <path d="m79 55 49 18 49-18-49-13Z" fill="#bee7cd"/>
 </svg>

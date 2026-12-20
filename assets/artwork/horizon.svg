@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 660 200" width="660" height="200">
+  <title>Markveil · Folded horizon</title>
+  <defs>
+    <linearGradient id="sky" x2="0.1" y2="1">
+      <stop stop-color="${sky}"/><stop offset=".82" stop-color="${mist}"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="${sun}"/><stop offset=".99" stop-color="${glow}"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".1" y1=".4" x2=".84" y2=".79">
+      <stop stop-color="${paper}"/><stop offset=".64" stop-color="${page}"/><stop offset="1" stop-color="${ridge}"/>
+    </linearGradient>
+    <linearGradient id="sea" x2=".1" y2="1">
+      <stop stop-color="${page}"/><stop offset="1" stop-color="${ridge}"/>
+    </linearGradient>
+    <linearGradient id="shadow" x2=".77" y2=".64">
+      <stop stop-color="${near}"/><stop offset="1" stop-color="${deep}"/>
+    </linearGradient>
+    <linearGradient id="light" x1=".18" x2=".92" y1=".7" y2=".05">
+      <stop stop-color="${ridge}"/><stop offset="1" stop-color="${paper}"/>
+    </linearGradient>
+    <linearGradient id="fade">
+      <stop stop-color="${ground}"/><stop offset=".17" stop-color="${ground}" stop-opacity=".93"/>
+      <stop offset=".44" stop-color="${ground}" stop-opacity=".45"/><stop offset=".68" stop-color="${ground}" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grain" width="4" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M0 0V5" stroke="${paper}" stroke-width=".9"/>
+    </pattern>
+    <path id="bird" d="M-9 -4 0 -1 6 -6 10 -4 6 -4 1 2Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H660V200H0Z"/>
+  <circle cx="507" cy="82" r="62" fill="${glow}" opacity=".2"/>
+  <circle cx="507" cy="82" r="50" fill="url(#sun)"/>
+  <g fill="none" stroke="${paper}" stroke-linecap="round" opacity=".76">
+    <path d="M283 44h58m6 0h10m-37 5h74m64 20h76m-26 5h66M577 32h35m6 0h17M598 37h59"/>
+    <path stroke-width="2" d="M350 67h48m6 0h28M547 82h54m12 0h33"/>
+  </g>
+  <!-- Distant folds in the paper -->
+  <path fill="${far}" d="m133 140 135-58 48 19 77-35 91 39 104-56 84 48v86H133Z"/>
+  <path fill="${paper}" opacity=".56" d="m313 103 80-37-34 36-91 41ZM452 124l136-75-27 32-68 42Z"/>
+  <path fill="${ridge}" d="M-30 127 196 58l137 65 107-39 67 23L669 43v93H-30Z"/>
+  <path fill="${mist}" d="m319 123 121-39-50 38Z"/>
+  <path fill="${near}" opacity=".84" d="M461 119 594 81l70 23 3 25H461Z"/>
+  <path fill="url(#sea)" d="M0 120H660V200H0Z"/>
+  <path d="M0 120h562m-131 6h118m-88 7h44m8 0h25m-63 6h44m-75 7h38m10 0h20m-76 9h39m-63 6h39m-61 -22h27m-19-14h35" fill="none" stroke="${mist}" stroke-linecap="round" opacity=".85"/>
+  <path d="m487 121 40 1-23 6 12 4-22 7-9-4 14-5-27-4Z" fill="${glow}" opacity=".38"/>
+  <!-- The shadow and spine of an open book -->
+  <path d="M-20 153C122 58 248 37 355 91c43 21 60 46 114 61L299 214H-20Z" fill="url(#fold)"/>
+  <path d="m90 200 229-122c78 19 88 55 150 74l-166 62Z" fill="url(#shadow)"/>
+  <path d="m322 82 126 73-205 75Z" fill="url(#grain)" opacity=".44"/>
+  <path d="M365 211C474 154 559 119 673 101v111Z" fill="${near}"/>
+  <path d="M405 207c91-44 179-68 268-75v77Z" fill="url(#shadow)"/>
+  <!-- Curled paper rising from the opposite side of the spine -->
+  <path d="M330 218Q560 159 672 54v102q-89 9-186 62Z" fill="url(#fold)"/>
+  <path d="M330 218Q560 159 672 54L478 190Z" fill="url(#light)"/>
+  <path d="M381 215Q531 177 669 88M396 215Q546 177 669 96M412 215Q558 177 669 104M430 215Q574 177 669 112M448 215Q594 176 669 120M467 215Q607 178 669 128"
+        fill="none" stroke="${near}" stroke-width=".7" opacity=".48"/>
+  <path d="M477 213q80-44 193-67v75Z" fill="url(#shadow)"/>
+  <path d="M504 206q84-43 163-53m-144 56q50-30 144-49m-123 50q39-24 123-43m-102 45q37-23 102-39" fill="none" stroke="${page}" stroke-width=".75" opacity=".44"/>
+  <path d="M579 210q42-28 97-29v39Z" fill="${deep}"/>
+  <path d="M-60 202Q170 51 300 108c61 26 98 70 160 99H-60Z" fill="url(#light)"/>
+  <path d="M80 211Q229 66 331 129c67 41 80 57 127 81M100 211Q242 81 339 140c50 30 78 54 105 69M120 211Q242 96 340 149c44 24 62 41 94 61M145 211Q246 109 339 158q40 20 82 52M166 211Q251 127 342 168q29 13 66 42M195 211Q263 135 349 180q25 13 44 30"
+        fill="none" stroke="${paper}" stroke-width="1.2" opacity=".93"/>
+  <path d="M-5 210Q194 107 312 164L429 218Z" fill="url(#shadow)" opacity=".83"/>
+  <path d="M-5 220Q164 111 316 192L377 218Z" fill="${ridge}"/>
+  <g fill="${deep}">
+    <use xlink:href="#bird" transform="translate(421 48) scale(.74)"/>
+    <use xlink:href="#bird" transform="translate(449 36) scale(.48) rotate(11)"/>
+    <use xlink:href="#bird" transform="translate(463 50) scale(.37)"/>
+  </g>
+  <path fill="url(#fade)" d="M0 0H660V200H0Z"/>
+</svg>

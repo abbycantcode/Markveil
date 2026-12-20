@@ -15,10 +15,12 @@ def application(store):
     pages = {"/": assets / "boards/index.html", "/board.js": assets / "boards/board.js",
              "/board.css": assets / "boards/board.css", "/markveil.svg": assets / "icons/markveil.svg"}
 
+    pages["/Geist.woff2"] = assets / "vendor/geist/Geist.woff2"
+
     async def page(request):
         return web.FileResponse(pages[request.path], headers={
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-                                       "img-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+                                       "font-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
                                        "base-uri 'none'; form-action 'none'",
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",

@@ -4,6 +4,7 @@ import Meta from 'gi://Meta';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {watchClipboard} from './clipboardOwner.js';
 import {isLocked, watchLock} from './sessionLock.js';
 import {ProjectDock, projectPickerName} from './projectDock.js';
 
@@ -74,7 +75,7 @@ export default class MarkveilClipboard extends Extension {
         this._locked = isLocked(Main);
         this._limit = 65536;
         this._generation = 0;
-        this._ownerSignal = 0;
+        this._stopWatchingClipboard = null;
         this._owner = null;
         this._ownedSource = null;
         this._ownedSignal = 0;
@@ -204,12 +205,11 @@ export default class MarkveilClipboard extends Extension {
     _setObserver() {
         const active = this._enabled || this._pending?.explicit || this._queued?.explicit;
         const enabled = active && !this._locked && this._client;
-        if (enabled && !this._ownerSignal) {
-            this._ownerSignal = this._selection.connect(
-                'owner-changed', (_selection, type, source) => this._ownerChanged(type, source));
-        } else if (!enabled && this._ownerSignal) {
-            this._selection.disconnect(this._ownerSignal);
-            this._ownerSignal = 0;
+        if (enabled && !this._stopWatchingClipboard) {
+            this._stopWatchingClipboard = watchClipboard(this._selection, Meta, source => this._ownerChanged(source));
+        } else if (!enabled && this._stopWatchingClipboard) {
+            this._stopWatchingClipboard();
+            this._stopWatchingClipboard = null;
             this._owner = null;
         }
     }
@@ -234,9 +234,7 @@ export default class MarkveilClipboard extends Extension {
                 'LockChanged', new GLib.Variant('(b)', [locked]));
     }
 
-    _ownerChanged(type, source) {
-        if (type !== CLIPBOARD)
-            return;
+    _ownerChanged(source) {
         this._cancel();
         this._owner = source;
         if (source && source === this._ownedSource)

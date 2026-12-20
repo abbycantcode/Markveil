@@ -1,0 +1,994 @@
+/* Markveil's native surface. All colors come from ThemeSpec. */
+@define-color placeholder_text_color $muted;
+.markveil-window, .markveil-window.background, dialog.markveil-window,
+.markveil-window .dialog-vbox, .markveil-window .dialog-action-area,
+.markveil-window .dialog-action-box,
+.markveil-popover, .markveil-menu {
+    font-family: "Geist", "Inter", "Noto Sans", "Cantarell", sans-serif;
+    font-size: 10pt;
+    color: $text;
+    background: $bg;
+    text-shadow: none;
+    -gtk-icon-shadow: none;
+}
+.markveil-window.csd:not(.solid-csd) decoration {
+    border-radius: 12px;
+    box-shadow: 0 0 0 1px alpha($heading, .13), 0 9px 24px alpha(black, .19);
+}
+.markveil-window.maximized decoration,
+.markveil-window.fullscreen decoration {
+    border-radius: 0;
+    box-shadow: none;
+}
+.markveil-window label, .markveil-window image,
+.markveil-popover label, .markveil-popover image,
+.markveil-menu label, .markveil-menu image {
+    color: inherit;
+    background: transparent;
+    text-shadow: none;
+    -gtk-icon-shadow: none;
+}
+.markveil-window label:disabled, .markveil-popover label:disabled,
+.markveil-window image:disabled, .markveil-popover image:disabled {
+    color: $muted;
+}
+.markveil-window separator, .markveil-popover separator, .markveil-menu separator {
+    background: $border;
+    min-width: 1px;
+    min-height: 1px;
+}
+.markveil-window button, .markveil-popover button, .markveil-menu menuitem {
+    color: $text;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+    font-weight: 500;
+    min-width: 20px;
+    min-height: 24px;
+    padding: 4px 9px;
+    transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+.markveil-window button.image-button, .markveil-popover button.image-button {
+    padding: 4px 6px;
+}
+.markveil-window button:hover, .markveil-popover button:hover,
+.markveil-menu menuitem:hover {
+    background: $surface_alt;
+    color: $heading;
+}
+.markveil-window button:active, .markveil-popover button:active {
+    background: $border;
+    transition: none;
+}
+.markveil-window button:checked, .markveil-popover button:checked {
+    background: $accent_soft;
+    color: $accent;
+    font-weight: 600;
+}
+.markveil-window button:focus, .markveil-popover button:focus,
+.markveil-window row:focus, .markveil-window checkbutton:focus,
+.markveil-window radiobutton:focus, .markveil-popover modelbutton:focus,
+.markveil-window tab:focus {
+    outline: 2px solid $accent;
+    outline-offset: -2px;
+}
+.markveil-window button.suggested-action, .markveil-popover button.suggested-action,
+.markveil-window button.suggested-action:checked {
+    background: $accent;
+    color: $accent_contrast;
+    font-weight: 600;
+}
+.markveil-window button.suggested-action:hover, .markveil-popover button.suggested-action:hover {
+    color: $accent_contrast;
+    background: $accent_hover;
+}
+.markveil-window button.suggested-action:focus, .markveil-popover button.suggested-action:focus {
+    outline-color: $accent_contrast;
+    outline-offset: -4px;
+}
+.markveil-window button.destructive-action {
+    background: $caution_bg;
+    color: $caution_fg;
+}
+.markveil-window button.destructive-action:hover {
+    background: $caution_fg;
+    color: $accent_contrast;
+}
+.markveil-window button:disabled, .markveil-window button.suggested-action:disabled,
+.markveil-popover button:disabled, .markveil-menu menuitem:disabled,
+.markveil-window button:disabled label, .markveil-popover button:disabled label {
+    color: $muted;
+    background: transparent;
+    box-shadow: none;
+}
+.markveil-window button:disabled, .markveil-popover button:disabled {
+    opacity: 0.7;
+}
+.markveil-window button:checked label, .markveil-window button:checked image,
+.markveil-window button.suggested-action label, .markveil-window button.suggested-action image,
+.markveil-popover button:checked label, .markveil-popover button:checked image {
+    color: inherit;
+    background: transparent;
+}
+
+/* Inputs and lists. Keep a solid selection even when the main canvas has focus. */
+.markveil-window entry, .markveil-popover entry, .markveil-window spinbutton,
+.markveil-window combobox button.combo, .markveil-popover combobox button.combo {
+    color: $text;
+    background: $bg;
+    outline: none;
+    border: 1px solid $border;
+    border-radius: 7px;
+    box-shadow: none;
+    caret-color: $accent;
+    min-height: 26px;
+    min-width: 0;
+    padding: 3px 9px;
+}
+.markveil-window entry:focus, .markveil-popover entry:focus,
+.markveil-window spinbutton:focus, .markveil-window combobox button.combo:focus,
+.markveil-popover combobox button.combo:focus {
+    outline: none;
+    border-color: $accent;
+    box-shadow: 0 0 0 2px alpha($accent, .14);
+}
+.markveil-window entry:disabled, .markveil-window combobox button:disabled {
+    color: $muted;
+    background: $surface;
+}
+.markveil-window entry image, .markveil-popover entry image {
+    color: $muted;
+}
+.markveil-window label.search-prompt {
+    color: $muted;
+    font-size: 10pt;
+    font-weight: 400;
+}
+.markveil-window checkbutton, .markveil-window radiobutton,
+.markveil-popover checkbutton, .markveil-popover radiobutton {
+    margin: 0;
+    padding: 5px;
+    color: $text;
+    background: transparent;
+    box-shadow: none;
+    border-radius: 5px;
+    -gtk-outline-radius: 5px;
+}
+.markveil-window checkbutton label, .markveil-window radiobutton label,
+.markveil-popover checkbutton label, .markveil-popover radiobutton label {
+    margin: 0;
+}
+/* Desktop styles can use a 40px icon with negative margins to draw
+   feedback. Define the indicator, its paint and its spacing together. */
+.markveil-window check, .markveil-window radio, .markveil-popover check, .markveil-popover radio {
+    padding: 0;
+    margin: 0;
+    -gtk-icon-source: none;
+    -gtk-icon-shadow: none;
+    -gtk-icon-transform: none;
+    color: $accent;
+    background: $bg;
+    box-shadow: none;
+    border: 1px solid $muted;
+    min-width: 14px;
+    min-height: 14px;
+    transition: none;
+}
+.markveil-window checkbutton check:dir(ltr), .markveil-window radiobutton radio:dir(ltr),
+.markveil-popover checkbutton check:dir(ltr), .markveil-popover radiobutton radio:dir(ltr) {
+    margin-right: 7px;
+}
+.markveil-window checkbutton check:dir(rtl), .markveil-window radiobutton radio:dir(rtl),
+.markveil-popover checkbutton check:dir(rtl), .markveil-popover radiobutton radio:dir(rtl) {
+    margin-left: 7px;
+}
+.markveil-window check, .markveil-popover check { border-radius: 4px; }
+.markveil-window radio, .markveil-popover radio { border-radius: 50%; }
+.markveil-window check:checked, .markveil-window radio:checked,
+.markveil-popover check:checked, .markveil-popover radio:checked {
+    color: $accent_contrast;
+    border-color: $accent;
+    background: $accent;
+}
+.markveil-window check:checked, .markveil-popover check:checked {
+    -gtk-icon-source: -gtk-icontheme("markveil-check-symbolic");
+}
+.markveil-window radio:checked, .markveil-popover radio:checked {
+    box-shadow: inset 0 0 0 3px $bg;
+}
+.markveil-window check:indeterminate, .markveil-popover check:indeterminate {
+    -gtk-icon-source: -gtk-icontheme("list-remove-symbolic");
+}
+.markveil-window switch {
+    background: $border_strong;
+    color: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 16px;
+}
+.markveil-window switch:checked { background: $accent; }
+.markveil-window switch slider {
+    background: $bg;
+    border-radius: 50%;
+    margin: 2px;
+    border: none;
+    min-width: 18px;
+    min-height: 18px;
+}
+.markveil-window .view, .markveil-window textview.view text, .markveil-window textview {
+    background: $bg;
+    color: $text;
+    caret-color: $accent;
+}
+.markveil-window selection, .markveil-window entry selection, .markveil-popover entry selection,
+.markveil-window textview text selection, .markveil-window textview.view text selection {
+    background: $selection_bg;
+    color: $selection_text;
+}
+.markveil-window scrolledwindow, .markveil-window viewport, .markveil-window list,
+.markveil-window row, .markveil-popover viewport, .markveil-popover list {
+    color: $text;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+.markveil-window row { border-radius: 6px; }
+.markveil-window row.activatable:hover, .markveil-window treeview.view:hover {
+    background: $surface_alt;
+    color: $heading;
+}
+.markveil-window row:selected, .markveil-window row:selected:hover,
+.markveil-window treeview.view:selected, .markveil-window treeview.view:selected:backdrop {
+    color: $accent;
+    background: $accent_soft;
+}
+.markveil-window row:selected label, .markveil-window row:selected image {
+    color: inherit;
+    background: transparent;
+}
+.markveil-window treeview.view header button {
+    font-weight: 600;
+    background: $surface;
+    border-bottom: 1px solid $border;
+    border-radius: 0;
+    padding: 4px 8px;
+}
+.markveil-window .muted-label, .markveil-popover .muted-label, .markveil-window .dim-label,
+.markveil-window .env-count, .markveil-window .env-meta, .markveil-window .env-empty,
+.markveil-window .search-match-label, .markveil-popover .menu-secondary {
+    font-size: 9pt;
+    color: $muted;
+    opacity: 1;
+}
+.markveil-window frame > border, .markveil-window .results-frame {
+    border: 1px solid $border;
+    border-radius: 8px;
+}
+.markveil-window scrollbar, .markveil-popover scrollbar {
+    background: transparent;
+    border: none;
+}
+.markveil-window scrollbar slider, .markveil-popover scrollbar slider {
+    border: none;
+    border-radius: 8px;
+    background: $scrollbar_thumb;
+    min-height: 6px;
+    min-width: 6px;
+    margin: 3px;
+}
+.markveil-window scrollbar slider:hover { background: $scrollbar_thumb_hover; }
+.markveil-window paned > separator {
+    background: $border;
+    min-width: 1px;
+    min-height: 1px;
+    padding: 0;
+    border: none;
+    box-shadow: none;
+}
+.markveil-window paned > separator:hover, .markveil-window paned > separator:active,
+.markveil-window paned:focus > separator { background: $accent; }
+
+/* Chrome */
+.studio.background, .studio .workspace-body { background: $surface; }
+.studio .document-sheet {
+    background: $bg;
+    border-radius: 12px;
+    box-shadow: 0 0 0 1px alpha($heading,.045), 0 2px 4px alpha(black,.04);
+}
+.studio .sheets { background: $bg; }
+.markveil-window.studio headerbar.main-headerbar {
+    border-bottom: none;
+    padding-top: 4px;
+    padding-bottom: 4px;
+}
+.markveil-window headerbar, .markveil-window headerbar.main-headerbar {
+    color: $heading;
+    background: $surface;
+    border: none;
+    border-bottom: 1px solid $border;
+    border-radius: 11px 11px 0 0;
+    box-shadow: none;
+    min-height: 42px;
+    padding: 3px 8px;
+}
+.markveil-window headerbar button {
+    color: $muted;
+    background: transparent;
+    border-radius: 6px;
+    padding: 4px 6px;
+    min-height: 24px;
+    min-width: 20px;
+}
+.markveil-window headerbar button:hover { background: $surface_alt; color: $heading; }
+.markveil-window headerbar button.titlebutton {
+    margin: 0;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 50%;
+    padding: 1px;
+}
+.markveil-window headerbar button.titlebutton.close:hover {
+    color: $caution_fg;
+    background: $caution_bg;
+}
+.markveil-window headerbar .title, .markveil-window headerbar .location {
+    font-size: 10pt;
+    font-weight: 600;
+    color: $heading;
+}
+.markveil-window headerbar.compact { padding: 2px 3px; }
+.markveil-window headerbar.compact > box.left, .markveil-window headerbar.compact > box.right {
+    padding: 0;
+    margin: 0;
+}
+.markveil-window headerbar.compact button.titlebutton { padding: 0; }
+.markveil-window headerbar.compact button:not(.titlebutton) {
+    min-width: 18px;
+    min-height: 22px;
+    padding: 4px;
+}
+.markveil-window .mode-selector {
+    background: $surface_alt;
+    border-radius: 8px;
+    padding: 3px;
+}
+.markveil-window headerbar .mode-selector button {
+    color: $muted;
+    font-size: 9.5pt;
+    margin: 0;
+    padding: 2px 10px;
+    min-height: 24px;
+    min-width: 22px;
+}
+.markveil-window headerbar .mode-selector button:hover { color: $heading; }
+.markveil-window headerbar .mode-selector button:checked {
+    color: $heading;
+    background: $bg;
+    box-shadow: 0 1px 3px alpha(black, .13), 0 0 0 1px alpha(black, .035);
+}
+.markveil-window .workspace-rail {
+    background: linear-gradient(to bottom, mix($surface,$accent_soft,.45), $surface 60%, mix($surface,$accent_soft,.28));
+    border-right: 1px solid alpha($border,.7);
+    padding: 11px 8px 10px;
+}
+.markveil-window .workspace-rail button {
+    background: transparent;
+    color: $muted;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 5px;
+    border-radius: 9px;
+}
+.markveil-window .workspace-rail button:hover { color: $heading; background: $surface_alt; }
+.markveil-window .workspace-rail button:checked {
+    color: $accent_contrast;
+    background: $accent;
+    box-shadow: 0 2px 4px alpha(black,.08);
+}
+.markveil-window .workspace-rail button:checked:focus { outline-color: $accent_contrast; }
+.markveil-window .workspace-rail button:checked:hover { background: $accent_hover; }
+.markveil-window .workspace-rail .rail-separator { margin: 5px 7px; }
+.markveil-window .mdv-statusbar {
+    background: $surface;
+    border-top: none;
+    color: $muted;
+    font-size: 9pt;
+    padding: 3px 12px;
+}
+.markveil-window .mdv-statusbar button {
+    color: $muted;
+    min-height: 20px;
+    min-width: 18px;
+    font-size: 9pt;
+    padding: 2px 5px;
+}
+.markveil-window .mdv-statusbar button:hover { color: $heading; }
+.markveil-window .mdv-statusbar .status-message { color: $accent; font-weight: 600; }
+.markveil-window notebook, .markveil-window notebook > stack,
+.markveil-window .preview-scrolled, .markveil-window .source-scrolled {
+    background: $bg;
+    color: $text;
+    border: none;
+    box-shadow: none;
+}
+.markveil-window notebook > header {
+    background: $surface;
+    box-shadow: none;
+    padding: 0 5px;
+    border-bottom: 1px solid $border;
+}
+.markveil-window notebook > header arrow { color: $muted; -gtk-icon-shadow: none; }
+.markveil-window notebook > header arrow:hover { color: $accent; }
+.markveil-window notebook > header arrow:disabled { color: alpha($muted,.55); }
+.markveil-window notebook > header tab {
+    color: $muted;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    min-height: 34px;
+    padding: 2px 10px;
+    margin: 0;
+}
+.markveil-window notebook > header tab:hover { background: $surface_alt; color: $heading; }
+.markveil-window notebook > header tab:checked {
+    background: $bg;
+    color: $heading;
+    box-shadow: inset 0 -2px $accent;
+}
+.markveil-window notebook > header tab button, .markveil-window button.document-close {
+    min-height: 18px;
+    min-width: 18px;
+    padding: 2px;
+    color: $muted;
+}
+.markveil-window .unsaved-dot { color: $warning_fg; }
+
+/* Set the GTK text node too. On GTK 3 the desktop can still paint it
+   over the scheme if only the GtkSourceBuffer has a style. */
+.markveil-window textview.editor-source, .markveil-window textview.editor-source.view,
+.markveil-window textview.editor-source.view text, .markveil-window .editor-source border {
+    color: $text;
+    background: $editor_bg;
+    caret-color: $accent;
+    font-feature-settings: "liga=0, calt=0";
+    font: ${editor_pt}pt "Geist Mono", "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", monospace;
+}
+/* GtkSource 3 also paints the number gutter through the view's .left class. */
+.markveil-window .source-scrolled { padding-left: 7px; }
+.markveil-window textview.editor-source.view.left,
+.markveil-window textview.editor-source.view border,
+.markveil-window textview.editor-source.view border.left {
+    color: $muted;
+}
+.markveil-window textview.editor-source.view text selection {
+    color: $selection_text;
+    background: $selection_bg;
+}
+.markveil-window .search-bar {
+    background: $surface;
+    border-bottom: 1px solid $border;
+    padding: 5px 10px;
+    color: $text;
+    font-size: 9.5pt;
+}
+.markveil-window .search-bar button {
+    min-height: 21px;
+    min-width: 16px;
+    padding: 3px 5px;
+}
+.markveil-window .review-action, .markveil-window .tool-action {
+    color: $accent;
+    font-weight: 600;
+}
+.markveil-window infobar > revealer > box, .markveil-window infobar {
+    background: $note_bg;
+    color: $note_fg;
+    font-size: 9.5pt;
+}
+.markveil-window infobar.warning > revealer > box, .markveil-window infobar.warning {
+    background: $warning_bg;
+    color: $warning_fg;
+}
+.markveil-window infobar.error > revealer > box, .markveil-window infobar.error {
+    background: $caution_bg;
+    color: $caution_fg;
+}
+.markveil-window infobar .notice-actions button {
+    padding: 4px 3px;
+    font-size: 9pt;
+    font-weight: 600;
+}
+.markveil-window infobar .notice-actions button:hover {
+    background: alpha($text, .085);
+}
+
+/* Navigator and inspectors */
+.markveil-window .mdv-sidebar, .markveil-window .mdv-sidebar treeview.document-outline {
+    color: $text;
+    background: $surface;
+}
+.markveil-window .rail-heading { padding: 11px 12px 9px 17px; }
+.markveil-window .rail-title, .markveil-window .sidebar-section-title {
+    color: $heading;
+    font-size: 9.5pt;
+    font-weight: 600;
+}
+.markveil-window .rail-heading button { min-height: 20px; padding: 2px; color: $muted; }
+.markveil-window .rail-title { font-size: 11pt; letter-spacing: -.24px; }
+.markveil-window .document-count {
+    font-size: 9pt;
+    color: $muted;
+    min-width: 12px;
+    padding: 1px 4px;
+    border-radius: 6px;
+    background: $surface_alt;
+}
+.markveil-window .open-documents { padding: 0 8px 6px; }
+.markveil-window .open-documents row { padding: 7px 6px 7px 10px; border-radius: 8px; }
+.markveil-window .open-documents row:selected { font-weight: 600; }
+.markveil-window .open-documents row.drop-before { box-shadow: inset 0 2px $accent; }
+.markveil-window .open-documents row.drop-after { box-shadow: inset 0 -2px $accent; }
+label.markveil-tab-drag {
+    background: $accent;
+    color: $accent_contrast;
+    padding: 5px 11px;
+    border-radius: 6px;
+    font: 500 10pt "Geist", "Noto Sans", sans-serif;
+}
+.studio .document-glyph { color: $muted; }
+.studio .document-glyph.file-markdown { color: $accent; }
+.studio .document-glyph.file-table, .studio .document-glyph.file-diff { color: $tip_fg; }
+.studio .document-glyph.file-mermaid, .studio .document-glyph.file-code { color: $syntax_keyword; }
+.studio .document-glyph.file-data, .studio .document-glyph.file-clipboard { color: $syntax_function; }
+.studio .document-glyph.file-note { color: $warning_fg; }
+.studio .open-documents row:selected .document-glyph { color: $accent; }
+.markveil-window .open-documents row:not(:selected):not(:hover) .document-close:not(:focus) { opacity: 0; }
+.markveil-window .open-documents row .document-close:hover { background: alpha($text, .08); }
+.markveil-window .library-tabs, .markveil-window .sidebar-tabs {
+    background: transparent;
+    border-radius: 0;
+    box-shadow: none;
+    border: none;
+}
+.markveil-window .sidebar-tabs { padding: 10px 10px 8px; }
+.markveil-window .sidebar-tabs button {
+    color: $muted;
+    background: transparent;
+    font-size: 9pt;
+    min-width: 18px;
+    min-height: 22px;
+    padding: 4px 3px;
+    border-radius: 6px;
+    margin: 0;
+}
+.markveil-window .sidebar-tabs button:hover { color: $heading; background: $surface_alt; }
+.markveil-window .sidebar-tabs button:checked {
+    background: $bg;
+    color: $heading;
+    box-shadow: 0 1px 3px alpha(black,.085), 0 0 0 1px alpha($heading,.05);
+}
+.markveil-window .inspector-glyph {
+    margin-bottom: 6px;
+    padding: 9px;
+    border-radius: 12px;
+    background: $accent_soft;
+    color: $accent;
+}
+.markveil-window .mdv-sidebar treeview.document-outline {
+    font-size: 9.5pt;
+    -GtkTreeView-vertical-separator: 1;
+}
+.markveil-window .mdv-sidebar treeview.document-outline:selected {
+    color: $accent;
+    background: transparent;
+    border-radius: 0;
+}
+.markveil-window .mdv-sidebar treeview.document-outline:hover { background: $surface_alt; }
+.markveil-window.studio button.workspace-jump image.emblem {
+    padding: 3px;
+    border-radius: 7px;
+    color: $accent_contrast;
+    background: linear-gradient(145deg, mix($accent,$heading,.22), $accent);
+}
+.markveil-window.studio button.workspace-jump:hover image.emblem { background: $accent_hover; }
+.markveil-window .mdv-sidebar .env-browser { padding: 2px 10px 8px; }
+.markveil-window .mdv-sidebar .env-browser combobox button {
+    font-size: 9pt;
+    min-height: 24px;
+    padding: 2px 4px;
+}
+.markveil-window .mdv-sidebar .env-browser button.image-button { padding: 2px; }
+.markveil-window .env-results row { padding: 7px 8px; }
+.markveil-window .env-name { font-weight: 600; }
+.markveil-window .env-more { color: $accent; }
+.markveil-window .env-empty { padding: 16px; }
+.markveil-window .context-metric-card, .markveil-window .review-comment-card {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid $border;
+    padding: 7px 3px 12px;
+}
+.markveil-window .review-comment-card { padding: 7px 10px 12px; }
+.studio .review-list { padding: 2px 6px; }
+.studio .review-list row { border-radius: 8px; }
+.studio .review-list row:selected { color: $text; background: $bg; }
+.studio .review-list row:focus { outline-color: $accent_border; }
+.studio .review-list .comment-index {
+    background: $accent_soft;
+    color: $accent;
+    min-width: 20px;
+    min-height: 20px;
+    font-size: 8.5pt;
+    font-weight: 600;
+    border-radius: 10px 10px 10px 3px;
+    margin-right: 2px;
+}
+.studio .review-list row:selected .comment-index { background: $accent; color: $accent_contrast; }
+.markveil-window .review-quote {
+    border-left: 2px solid $accent_border;
+    padding: 1px 0 1px 9px;
+    font-style: italic;
+}
+.studio .context-total {
+    color: $heading;
+    font-size: 14pt;
+    letter-spacing: -.55px;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+.studio .context-number { font-feature-settings: "tnum"; font-weight: 500; font-size: 9.5pt; }
+.studio .prose-key, .studio .code-key { color: $accent; font-size: 7pt; }
+.studio label.code-key { color: $syntax_keyword; }
+.studio .context-metric-card .context-breakdown trough { background: $syntax_keyword; }
+.studio .context-metric-card .context-breakdown progress { background: $accent; }
+.studio .context-metric-card .context-breakdown trough,
+.studio .context-metric-card .context-breakdown progress { border-radius: 2px; min-height: 6px; }
+.studio .token-sections progressbar trough, .studio .token-sections progressbar progress { border-radius: 2px; }
+.markveil-window .context-metric-card button { padding: 4px; font-size: 9.5pt; }
+
+/* Popovers are separate GTK windows. Never depend on the parent to set their ink. */
+popover.markveil-popover, popover.markveil-popover.background,
+menu.markveil-menu, .markveil-window menu {
+    color: $text;
+    background: $bg;
+    border: 1px solid $border;
+    border-radius: 10px;
+    box-shadow: 0 4px 14px alpha(black, .12);
+    padding: 4px;
+}
+.markveil-window combobox menu menuitem, .markveil-popover combobox menu menuitem {
+    min-width: 14em;
+}
+.markveil-window.solid-csd menu { border-radius: 0; }
+.markveil-popover modelbutton, .markveil-popover button.menu-action, .markveil-popover checkbutton,
+.markveil-popover radiobutton, .markveil-window menu menuitem {
+    font-family: "Geist", "Inter", "Noto Sans", "Cantarell", sans-serif;
+    font-size: 10pt;
+    font-weight: normal;
+    background: transparent;
+    min-height: 22px;
+    padding: 5px 9px;
+    border-radius: 6px;
+    color: $text;
+}
+.markveil-popover modelbutton:hover, .markveil-popover button.menu-action:hover,
+.markveil-popover checkbutton:hover, .markveil-popover radiobutton:hover,
+.markveil-window menu menuitem:hover {
+    background: $accent_soft;
+    color: $accent;
+}
+.markveil-popover .menu-back, .markveil-popover .theme-title { font-weight: 600; color: $heading; }
+.markveil-window .shortcut-title { color: $heading; font-weight: 600; font-size: 11pt; }
+.markveil-window .shortcut-key, .markveil-window .shortcut-hint {
+    background: $surface;
+    border: 1px solid $border;
+    border-radius: 5px;
+    padding: 2px 6px;
+    color: $muted;
+    font-size: 9pt;
+    font-weight: 500;
+}
+.markveil-window .dialog-action-area { padding: 6px 10px 10px; }
+.markveil-window .dialog-action-area button { padding: 5px 16px; }
+.markveil-window .form-title { color: $heading; font-weight: 600; font-size: 12pt; }
+.markveil-window .form-section { padding: 8px 0; }
+.markveil-window .form-section + .form-section { border-top: 1px solid $border; }
+.markveil-popover .palette-list, .markveil-popover .palette-list viewport { background: transparent; }
+.markveil-popover button.theme-option { font-size: 10pt; padding: 4px 8px; border-radius: 7px; }
+.markveil-popover button.theme-option:hover { background: $surface_alt; color: $heading; }
+.markveil-popover button.theme-option.current { background: $accent_soft; color: $accent; }
+.markveil-popover button.theme-option:focus { outline: 1px solid $accent; outline-offset: -1px; }
+.markveil-window button.theme-field {
+    background: $surface;
+    border: 1px solid $border;
+    padding: 4px 9px;
+}
+.markveil-window button.theme-field:hover { background: $surface_alt; }
+.markveil-window headerbar button.workspace-jump { padding: 3px 6px; margin-right: 2px; }
+.markveil-window headerbar.compact button.workspace-jump { padding: 3px 2px; margin: 0; }
+.markveil-window headerbar .brand-label { color: $heading; font-weight: 600; font-size: 11pt; }
+.markveil-window .workspace-rail button:checked image { color: $accent_contrast; }
+.markveil-window .location-folder { font-size: 9.5pt; color: $muted; }
+.markveil-window.solid-csd decoration {
+    border: 1px solid $border;
+    box-shadow: none;
+    border-radius: 0;
+}
+.markveil-window.solid-csd headerbar.main-headerbar { border-radius: 0; }
+
+/* A persistent grip marks the middle of each divider. The full edge remains a drag target. */
+.markveil-window paned.horizontal > separator.wide, .boards .board-divider {
+    min-width: 9px;
+    background: linear-gradient(alpha($muted,.76), alpha($muted,.76)) center / 3px 30px no-repeat;
+    transition: background-size 120ms ease-out;
+}
+.markveil-window paned.vertical > separator.wide {
+    min-height: 9px;
+    background: linear-gradient(alpha($muted,.76), alpha($muted,.76)) center / 30px 3px no-repeat;
+    transition: background-size 120ms ease-out;
+}
+.markveil-window paned.horizontal.editor-divider > separator.wide {
+    background: linear-gradient(alpha($muted,.76), alpha($muted,.76)) center / 3px 30px no-repeat,
+                linear-gradient($border, $border) center / 1px 100% no-repeat;
+}
+.markveil-window paned.vertical.editor-divider > separator.wide,
+.markveil-window paned.vertical.section-divider > separator.wide {
+    background: linear-gradient(alpha($muted,.76), alpha($muted,.76)) center / 30px 3px no-repeat,
+                linear-gradient($border, $border) center / 100% 1px no-repeat;
+}
+.markveil-window paned.horizontal > separator.wide:hover,
+.markveil-window paned.horizontal:focus > separator.wide,
+.boards .board-divider:hover, .boards .board-divider:focus {
+    background: linear-gradient($accent, $accent) center / 3px 72px no-repeat;
+}
+.markveil-window paned.vertical > separator.wide:hover,
+.markveil-window paned.vertical:focus > separator.wide {
+    background: linear-gradient($accent, $accent) center / 72px 3px no-repeat;
+}
+.markveil-window paned.editor-divider { background-color: $editor_bg; }
+/* In split view the two scroll surfaces meet the same margins as a single page.
+   The space between them is also the resize target. */
+.studio .document-sheet.split-sheet,
+.studio .split-sheet .sheets,
+.studio .split-sheet notebook, .studio .split-sheet notebook > stack,
+.studio .split-sheet paned.horizontal.editor-divider {
+    background: $surface;
+    box-shadow: none;
+}
+.studio .split-sheet .editor-divider .source-scrolled,
+.studio .split-sheet .editor-divider .preview-scrolled {
+    background: $bg;
+    border-radius: 12px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    box-shadow: 0 0 0 1px alpha($heading,.05), 0 2px 4px alpha(black,.04);
+}
+.studio .split-sheet .editor-divider .source-scrolled { background: $editor_bg; }
+.studio .split-sheet paned.horizontal.editor-divider > separator.wide {
+    background: linear-gradient(alpha($muted,.70), alpha($muted,.70)) center / 3px 30px no-repeat;
+}
+.studio .split-sheet paned.horizontal.editor-divider > separator.wide:hover,
+.studio .split-sheet paned.horizontal.editor-divider:focus > separator.wide {
+    background: linear-gradient($accent, $accent) center / 3px 72px no-repeat;
+}
+.markveil-window .token-sections row { padding: 7px 3px; }
+.markveil-window progressbar trough { background: $border; border: none; min-height: 4px; }
+.markveil-window progressbar progress { background: $accent; border: none; min-height: 4px; }
+.markveil-window .review-comment-card .resolved { color: $tip_fg; }
+
+/* The library opens on a folded landscape, with real actions on the cover. */
+.markveil-window .dashboard .welcome-title {
+    font-size: 28pt;
+    font-weight: 600;
+    letter-spacing: -1.55px;
+    color: $heading;
+}
+.markveil-window .dashboard.compact .welcome-title { font-size: 21pt; }
+.markveil-window .dashboard .launch-command {
+    padding: 8px 10px;
+    font-size: 10.5pt;
+    border-radius: 8px;
+}
+.markveil-window .dashboard .launch-command image { color: $muted; }
+.markveil-window .dashboard .start-actions .launch-command {
+    background: $bg;
+    color: $heading;
+    font-size: 10pt;
+    font-weight: 600;
+    padding: 8px 14px;
+    box-shadow: 0 1px 2px alpha(black, .06), 0 0 0 1px alpha(black, .055);
+}
+.markveil-window .dashboard .start-actions .launch-command image { color: inherit; }
+.markveil-window .dashboard.compact .start-actions .launch-command { padding: 7px 10px; }
+.markveil-window .dashboard .start-actions .launch-command:hover { background: $surface; }
+.markveil-window .dashboard .start-actions .launch-command.suggested-action {
+    background: $accent;
+    color: $accent_contrast;
+}
+.markveil-window .dashboard .start-actions .launch-command.suggested-action:hover { background: $accent_hover; }
+.markveil-window .dashboard .launch-command .shortcut-hint {
+    font-size: 8.5pt;
+    font-weight: 500;
+    color: $muted;
+    border: 1px solid alpha($muted, .22);
+    border-radius: 5px;
+    background: alpha($surface, .35);
+    margin-left: 4px;
+    padding: 1px 5px;
+}
+.markveil-window .dashboard .launch-command.suggested-action .shortcut-hint {
+    color: $accent_contrast;
+    background: alpha($accent_contrast, .09);
+    border-color: alpha($accent_contrast, .24);
+}
+.markveil-window .dashboard .launch-history { color: $muted; margin-right: 4px; }
+.markveil-window .library-heading {
+    color: $heading;
+    font-size: 11pt;
+    font-weight: 600;
+    letter-spacing: -.2px;
+    padding: 8px 10px 13px;
+}
+.markveil-window .library-tabs {
+    border-bottom: 1px solid $border;
+    padding-left: 2px;
+}
+.markveil-window .library-tabs button {
+    font-weight: 500;
+    font-size: 11pt;
+    color: $muted;
+    padding: 4px 6px 10px;
+    margin: 0 12px 0 0;
+    border-radius: 0;
+    border: none;
+    min-height: 25px;
+    box-shadow: none;
+}
+.markveil-window .library-tabs button:hover { color: $heading; background: transparent; }
+.markveil-window .library-tabs button:checked {
+    color: $heading;
+    font-weight: 600;
+    background: transparent;
+    box-shadow: inset 0 -2px $accent;
+}
+.markveil-window .dashboard.compact .library-tabs button { margin-right: 6px; font-size: 10pt; }
+.markveil-window .welcome-recent row {
+    min-height: 40px;
+    padding: 8px;
+    color: $text;
+    border-radius: 9px;
+}
+.markveil-window .welcome-recent .recent-name { color: $heading; font-size: 11pt; font-weight: 600; }
+.markveil-window .welcome-recent .recent-date,
+.markveil-window .welcome-recent .muted-label { color: $muted; font-size: 9pt; }
+.markveil-window .welcome-recent .missing-file { color: $caution_fg; font-size: 9pt; }
+.markveil-window .welcome-recent .pin-file,
+.markveil-window .welcome-recent .pinned { color: $muted; padding: 2px 4px; }
+.markveil-window .welcome-recent row:not(:hover):not(:focus) button.pin-file:not(:focus) { opacity: 0; }
+.markveil-window .welcome-recent .pinned { color: $accent; }
+.markveil-window .welcome-recent button:hover { color: $heading; background: alpha($text,.08); }
+.markveil-window .empty-library {
+    padding: 46px 6px;
+    margin: 10px 1px;
+    color: $muted;
+    border-radius: 12px;
+    border: 1px dashed $border_strong;
+}
+.markveil-window .empty-library image { color: $accent; }
+.markveil-window .welcome-env { padding-top: 4px; }
+
+/* Dialog actions stay anchored when a form or reference list scrolls. */
+.studio-dialog .dialog-action-box, .studio-dialog .dialog-action-area {
+    background: $bg;
+    color: $text;
+}
+.studio-dialog .dialog-action-area {
+    padding: 9px 14px;
+    border-top: 1px solid $border;
+}
+.studio-dialog .dialog-action-area button { padding: 5px 14px; }
+.studio-dialog button.theme-field { padding: 6px 9px; }
+.studio-dialog .form-title {
+    font-size: 11pt;
+    font-weight: 600;
+    color: $heading;
+}
+.studio-dialog .shortcut-key { font-size: 9pt; font-weight: 500; padding: 3px 7px; }
+.studio-dialog .form-section { padding: 10px 0 4px; }
+.markveil-window combobox arrow, .markveil-popover combobox arrow { color: $muted; }
+.markveil-window .dialog-footer {
+    padding: 10px 12px;
+    border-top: 1px solid $border;
+}
+.markveil-window scrolledwindow.text-field {
+    border-radius: 7px;
+    border: 1px solid $border_strong;
+    padding: 3px;
+}
+.markveil-window scrolledwindow.text-field:focus-within { border-color: $accent; }
+.agent-dialog .dialog-action-area { border: none; padding: 0; }
+
+/* One search field wherever there is no document breadcrumb. */
+.studio headerbar button.navigator-trigger {
+    border: 1px solid $border;
+    background: alpha($bg,.75);
+    min-width: 260px;
+    padding: 3px 7px 3px 11px;
+    border-radius: 8px;
+    font-weight: 400;
+}
+.studio headerbar button.navigator-trigger:hover {
+    background: $bg;
+    border-color: $border_strong;
+    color: $heading;
+}
+.studio .navigator-keys, .studio button.navigator-keys {
+    font-size: 8.5pt;
+    font-weight: 500;
+    color: $muted;
+    border-radius: 5px;
+    border: 1px solid $kbd_border;
+    background: $kbd_bg;
+    min-width: 11px;
+    min-height: 14px;
+    padding: 1px 5px;
+}
+.studio button.navigator-keys:hover { color: $heading; background: $surface_alt; }
+.studio .navigator-shade { background: alpha(black,.28); }
+.studio .navigator {
+    background: $bg;
+    color: $text;
+    border-radius: 15px;
+    border: 1px solid alpha($heading,.14);
+    box-shadow: 0 13px 36px alpha(black,.23), 0 3px 7px alpha(black,.11);
+}
+.studio .navigator-query {
+    padding: 12px 16px;
+    border-bottom: 1px solid $border;
+    color: $accent;
+}
+.studio .navigator-query entry, .studio .navigator-query entry:focus {
+    border: none;
+    background: transparent;
+    font-weight: 500;
+    font-size: 13pt;
+    padding: 2px 4px;
+    box-shadow: none;
+}
+.studio .navigator list { padding: 0 8px 8px; }
+.studio .navigator-group {
+    color: $muted;
+    padding: 12px 11px 6px;
+    font-weight: 600;
+    font-size: 9pt;
+}
+.studio .navigator row {
+    border-radius: 8px;
+    font-size: 10.5pt;
+    font-weight: 500;
+    min-height: 34px;
+    padding: 3px 12px;
+}
+.studio .navigator row image { color: $muted; }
+.studio .navigator row:selected, .studio .navigator row:selected:hover {
+    background: $accent_soft;
+    color: $heading;
+}
+.studio .navigator row:selected image, .studio .navigator row:selected .navigator-hint { color: $accent; }
+.studio .navigator .navigator-hint { font-size: 9.5pt; color: $muted; font-weight: 400; }
+.studio .navigator-footer {
+    border-top: 1px solid $border;
+    background: $surface;
+    border-radius: 0 0 15px 15px;
+    padding: 6px 10px;
+}
+.studio .navigator-footer button {
+    color: $muted;
+    font-size: 9pt;
+    padding: 2px 5px;
+}
+.studio .navigator-footer button:hover { color: $heading; }
+.studio .navigator-accept { font-size: 9pt; font-weight: 600; color: $accent; }

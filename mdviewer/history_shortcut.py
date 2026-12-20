@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import shlex
 from dataclasses import dataclass
 
@@ -13,6 +12,7 @@ gi.require_version("Gtk", "3.0")
 
 from gi.repository import Gdk, Gio, Gtk  # noqa: E402
 
+from mdviewer.desktop import is_gnome  # noqa: E402
 from mdviewer.history import launch_command  # noqa: E402
 
 MEDIA = "org.gnome.settings-daemon.plugins.media-keys"
@@ -33,10 +33,6 @@ class ShortcutResult:
     message: str
     registered: bool = False
     can_reassign_notifications: bool = False
-
-
-def is_gnome() -> bool:
-    return any("gnome" in desktop.lower() for desktop in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":"))
 
 
 def _uses_super_v(accelerator: str) -> bool:

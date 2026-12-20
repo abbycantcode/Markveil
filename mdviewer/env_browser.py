@@ -12,6 +12,7 @@ gi.require_version("Gtk", "3.0")
 
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
+from mdviewer.controls import search_field  # noqa: E402
 from mdviewer.agentic_env import (  # noqa: E402
     AgenticArtifact,
     AgenticCatalog,
@@ -106,7 +107,7 @@ class AgenticEnvBrowser(Gtk.Box):
         self._title.set_no_show_all(not compact)
         heading.pack_start(self._title, compact, compact, 0)
         if not compact:
-            heading.pack_start(self._search, True, True, 0)
+            heading.pack_start(search_field(self._search), True, True, 0)
         self._count = _label(style="env-count")
         heading.pack_start(self._count, False, False, 0)
         self._refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU)
@@ -134,7 +135,7 @@ class AgenticEnvBrowser(Gtk.Box):
             filters.pack_start(combo, compact, compact, 0)
 
         if compact:
-            self.pack_start(self._search, False, False, 0)
+            self.pack_start(search_field(self._search), False, False, 0)
         self.pack_start(filters, False, False, 0)
         self._search.connect("search-changed", self._render)
 
@@ -213,9 +214,11 @@ class AgenticEnvBrowser(Gtk.Box):
         self._title.set_visible(self._compact or self._environment is not None)
         if self._scrolled.get_propagate_natural_height():
             self._scrolled.set_max_content_height(260 if self._environment else -1)
-        self._title.set_text(
-            _environment_name(self._environment) if self._environment else "Agent environments"
-        )
+        title = "Environments" if self._compact else "Agent environments"
+        if self._environment:
+            title = _environment_name(self._environment)
+        self._title.set_text(title)
+        self._title.set_tooltip_text(title)
 
         scope = self._scope.get_active_id() or "all"
         kind = self._kind.get_active_id() or "all"

@@ -9,7 +9,7 @@ from tempfile import mkstemp
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GdkPixbuf, Gtk, Pango  # noqa: E402
+from gi.repository import Gtk, Pango  # noqa: E402
 
 
 class ImagePasteDialog(Gtk.Dialog):
@@ -26,14 +26,30 @@ class ImagePasteDialog(Gtk.Dialog):
         area = self.get_content_area()
         area.set_border_width(16)
         area.set_spacing(10)
+        width = min(480, parent.get_size()[0] - 30) if parent and parent.get_mapped() else 480
+        self.set_default_size(max(320, width), 430)
         w, h = image.get_width(), image.get_height()
-        scale = min(380 / w, 210 / h, 1)
-        preview = image.scale_simple(max(1, round(w * scale)), max(1, round(h * scale)),
-                                     GdkPixbuf.InterpType.BILINEAR)
-        area.add(Gtk.Image.new_from_pixbuf(preview))
+        preview = Gtk.DrawingArea(height_request=90)
+        preview.get_accessible().set_name(f"Clipboard image, {w} by {h} pixels")
+
+        def paint(_widget, cr):
+            from gi.repository import Gdk
+
+            available = preview.get_allocation()
+            scale = min(available.width / w, available.height / h, 1)
+            cr.translate(round((available.width - w * scale) / 2), round((available.height - h * scale) / 2))
+            cr.scale(scale, scale)
+            Gdk.cairo_set_source_pixbuf(cr, image, 0, 0)
+            cr.paint()
+            return False
+
+        preview.connect("draw", paint)
+        area.pack_start(preview, True, True, 0)
         self.alt = Gtk.Entry(placeholder_text="Describe the image", activates_default=True)
         self.alt.get_accessible().set_name("Alternative text")
-        area.add(Gtk.Label(label="Alternative text", xalign=0))
+        heading = Gtk.Label(label="Alternative text", xalign=0)
+        heading.get_style_context().add_class("form-title")
+        area.add(heading)
         area.add(self.alt)
         info = Gtk.Label(label=f"{w} × {h} · Saves a PNG beside {document.name}. "
                                "Undo removes the link and keeps the file.",

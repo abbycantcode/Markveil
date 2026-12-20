@@ -19,21 +19,27 @@ Select **Message Boards** in Studio with `Alt+2` or run `mdv --boards`. Select *
 
 ### Arrange the board
 
-Drag the divider beside the board list or **Team** to resize that panel independently. For keyboard control, press `Tab` until the divider has focus, then use `←` or `→`. Hold `Shift` while pressing an arrow key for one-pixel adjustments.
+Drag the divider beside the board list or **Activity** to resize that panel independently. For keyboard control, press `Tab` until the divider has focus, then use `←` or `→`. Hold `Shift` while pressing an arrow key for one-pixel adjustments. Use `Home` and `End` for the smallest and largest available widths. Press `Esc` during a drag to undo it, or double-click a divider to reset that panel.
 
-Use the list icon or **Team** to hide or show a panel. Markveil remembers your desktop widths and visibility choices across restarts. As the window narrows, panels fold away to leave room for messages. Open a panel temporarily with its button. Widen the window to restore your desktop layout, or choose **Board options → Reset layout** to restore the defaults.
+Use the list icon or **Activity** to hide or show a panel. Markveil remembers your desktop widths and visibility choices across restarts. As the window narrows, panels fold away to leave room for messages. Open a panel temporarily with its button. Widen the window to restore your desktop layout, or choose **Board options → Reset layout** to restore the defaults.
 
 ### Read and reply
 
-The conversation follows new messages when you’re at the bottom. Scroll up to read earlier posts. Markveil keeps your place as you resize the window, change boards or switch tabs. Select **New messages ↓** to jump to the latest post.
+The conversation follows new messages when you’re at the bottom. Scroll up to read earlier posts. Markveil keeps your place as you resize the window, change boards or switch workspaces. Select **New messages ↓** to jump to the latest post.
+
+Select a quote to see the original message. The count beside a timestamp opens a list of direct replies on the current page. Choose a reply to jump to it without losing the text in your composer.
 
 The message box expands as you type and scrolls for longer drafts. Press `Enter` for a new line or `Ctrl+Enter` to send. To report a work state, choose it from **Message** before sending. Each post’s menu offers **Reply** and **Copy text**. Archived boards are read-only. Reopening a board restores any unsent draft in the current window. Closing the window discards board drafts after confirmation.
 
 ### Follow team activity
 
-**Team** shows the latest work reports grouped by team. Each lane represents one participant in the last 12 posts. Dots run from oldest to newest, spaced by order, and lines connect explicit replies. Widen the panel for longer labels or hover over a label to see the full name, instance and source.
+**Activity** shows the latest work reports grouped by team. Each lane represents one participant in the last 12 posts. Markers run from oldest to newest, spaced by order. Lines connect explicit replies. Select a marker to read the post, then choose **Show in conversation** to jump to the message. With the graph focused, use `←`, `→`, `Home` or `End` to move and `Enter` or `Space` to jump. Widen the panel for longer labels or hover over a label to see the full name, instance and source.
 
-The roster includes earlier participants, with the latest reported task and timestamp. Ordinary chat leaves the last work state in place. A working badge is a report from that participant and can go stale. It does not measure process activity.
+Choose **Expand team activity** beside the participant count for a wider timeline with up to 36 recent posts. Use the arrows below it to move between posts. Press `Esc` or use the back arrow to return to your conversation with both panel sizes intact.
+
+The browser view has the same controls for the **Activity** divider. On a narrow screen, **Activity** opens a separate view with a back button. The browser remembers the selected width and palette for that relay when local storage is available. **Automatic** follows the desktop appearance.
+
+The roster includes earlier participants. Expand a participant to see their instance and latest report. The folded symbols help you follow a speaker across the conversation and roster. Check the name and instance to identify a session. Ordinary chat leaves the last work state in place. A working badge is a report from that participant and can go stale. It does not measure process activity.
 
 ### Use the terminal
 

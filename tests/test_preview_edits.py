@@ -1,7 +1,26 @@
 import pytest
 
-from mdviewer.markdown_engine import render_document
+from mdviewer.markdown_engine import render_document, restyle_preview
 from mdviewer.preview_edits import ParagraphPreview
+
+
+def test_palette_change_and_next_paragraph_edit_match_a_fresh_page():
+    source = "# Guide\n\nOriginal text."
+    custom = 'p { letter-spacing: 0.1em; } /* </style> */'
+    settings = dict(allow_remote_images=False, custom_css=custom, vim_enabled=False,
+                    initial_scroll_ratio=.3)
+    initial = render_document(source, theme="folio", **settings)
+    preview = ParagraphPreview.from_render(source, initial)
+    assert preview is not None
+    updated = restyle_preview(initial, "nord", **settings)
+    assert updated.nonce == initial.nonce and updated.body_markup == initial.body_markup
+    assert updated.html.count("letter-spacing: 0.1em;") == 1
+    assert "/* </style> */" not in updated.html
+    source += " Added a **link**."
+    edit = preview.update(source, updated, theme="nord", hard_breaks=False)
+    assert edit is not None
+    fresh = render_document(source, theme="nord", **settings)
+    assert edit.result.html.replace(edit.result.nonce, fresh.nonce) == fresh.html
 
 
 @pytest.mark.parametrize("hard_breaks", [False, True])
@@ -10,7 +29,7 @@ def test_successive_paragraph_edits_match_complete_render(hard_breaks):
     blocks = [heading, "First **paragraph**.", heading, "Same text.", "Same text."]
 
     def render(source):
-        return render_document(source, theme="paper", hard_breaks=hard_breaks,
+        return render_document(source, theme="nord", hard_breaks=hard_breaks,
                                literal_domain_wildcards=hard_breaks)
 
     initial = "\n\n".join(blocks)
@@ -24,7 +43,7 @@ def test_successive_paragraph_edits_match_complete_render(hard_breaks):
         [heading, *blocks[2:], "Added at the end."],
     ], 1):
         source = "\n\n\n".join(updated) + "\n"
-        edit = preview.update(source, previous, theme="paper", hard_breaks=hard_breaks)
+        edit = preview.update(source, previous, theme="nord", hard_breaks=hard_breaks)
         assert edit is not None
         complete = render(source)
         assert edit.result.body_markup == complete.body_markup

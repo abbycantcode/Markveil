@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from mdviewer.config import get_config_dir
+from mdviewer.search_text import match_ranges
 
 HARD_BYTES = 16 * 1024 * 1024
 MAX_ITEM_BYTES = 1024 * 1024
@@ -75,6 +76,16 @@ class HistoryEntry:
     size: int
     preview: str
     key: str = field(default_factory=lambda: secrets.token_hex(12), repr=False)
+
+    def excerpt(self, query: str) -> str:
+        """A single safe display line near the match, even in a long clip."""
+        preview = self.preview
+        if query and (match := next(match_ranges(self.text, query, limit=1), None)):
+            offset, _ = match
+            line = self.text.rfind("\n", 0, offset) + 1
+            start = max(line, offset - 16)
+            preview = ("…" if start > line else "") + _preview(self.text[start:start + 181])
+        return next((line.strip() for line in preview.splitlines() if line.strip()), "(blank)")
 
 
 class History:

@@ -9,6 +9,8 @@ navigation, and deterministic scroll/section/watch-follow restoration.
 from __future__ import annotations
 
 import json
+from functools import lru_cache
+from pathlib import Path
 
 from mdviewer.themes import get_mermaid_theme_vars, is_dark_theme, resolve_theme_id
 
@@ -18,12 +20,18 @@ def _js_json(value: object) -> str:
     return json.dumps(value, ensure_ascii=True).replace("</", "<\\/")
 
 
+@lru_cache(maxsize=1)
+def _review_script() -> str:
+    path = Path(__file__).resolve().parents[1] / "assets" / "scripts" / "review.js"
+    return path.read_text(encoding="utf-8")
+
+
 def get_client_js(
     vim_enabled: bool = True,
     initial_scroll_ratio: float = 0.0,
     initial_section: str | None = None,
     follow_changed: bool = False,
-    theme_id: str = "paper",
+    theme_id: str = "folio",
     custom_layout: bool = False,
 ) -> str:
     """Return the inline client-side JS bundle configured for the active view."""
@@ -252,27 +260,42 @@ def get_client_js(
         toolbar.setAttribute("role", "toolbar");
         toolbar.setAttribute("aria-label", "Diagram controls");
 
-        var scale = 1.0;
+        var svg = el.querySelector("svg");
+        if (!svg) return;
+        var viewport = el.closest(".mermaid-viewport");
+        var nativeWidth = svg.viewBox.baseVal.width || svg.getBoundingClientRect().width || 600;
+        var originalWidth = svg.style.width;
+        var originalMax = svg.style.maxWidth;
+        var scale = null;  // Fit the viewport until the user explicitly zooms.
 
-        function applyScale(nextScale) {{
-            scale = Math.max(0.5, Math.min(2.5, Math.round(nextScale * 100) / 100));
-            resetBtn.textContent = Math.round(scale * 100) + "%";
-            var svg = el.querySelector("svg");
-            if (!svg) return;
-            if (!svg.dataset.baseWidth) {{
-                var rect = svg.getBoundingClientRect();
-                var attrW = parseFloat(svg.getAttribute("width") || "0");
-                var baseW = (rect && rect.width > 10) ? rect.width : (attrW > 10 ? attrW : 600);
-                svg.dataset.baseWidth = String(baseW);
-            }}
-            var base = parseFloat(svg.dataset.baseWidth);
-            if (scale === 1.0) {{
-                svg.style.width = "";
-                svg.style.maxWidth = "100%";
+        function updateZoom() {{
+            var actual = svg.getBoundingClientRect().width / nativeWidth;
+            if (!actual) return;
+            var percent = Math.round(100 * actual);
+            resetBtn.textContent = percent + "%";
+            resetBtn.setAttribute("aria-label", "Reset diagram zoom, currently " + percent + "%");
+            zoomOutBtn.disabled = percent <= 50 && (scale === null || actual <= el.clientWidth / nativeWidth);
+            zoomInBtn.disabled = percent >= 250;
+            if (viewport) viewport.tabIndex = viewport.scrollWidth > viewport.clientWidth ? 0 : -1;
+        }}
+
+        function applyScale(step) {{
+            if (step === 0) {{
+                scale = null;
+                svg.style.width = originalWidth;
+                svg.style.maxWidth = originalMax;
+                if (viewport) viewport.scrollLeft = 0;
             }} else {{
+                // A long flowchart may initially fit at less than 10%. Always
+                // let the reader reach 100% of the original drawing or higher.
+                var fit = Math.min(1, el.clientWidth / nativeWidth);
+                var current = scale === null ? svg.getBoundingClientRect().width / nativeWidth : scale;
+                var target = Math.round((current + step) * 100) / 100;
+                scale = Math.max(Math.min(fit, 0.5), Math.min(2.5, target));
                 svg.style.maxWidth = "none";
-                svg.style.width = Math.round(base * scale) + "px";
+                svg.style.width = (nativeWidth * scale) + "px";
             }}
+            updateZoom();
         }}
 
         var zoomOutBtn = document.createElement("button");
@@ -281,15 +304,15 @@ def get_client_js(
         zoomOutBtn.textContent = "−";
         zoomOutBtn.title = "Zoom out diagram";
         zoomOutBtn.setAttribute("aria-label", "Zoom out diagram");
-        zoomOutBtn.addEventListener("click", function() {{ applyScale(scale - 0.15); }});
+        zoomOutBtn.addEventListener("click", function() {{ applyScale(-0.15); }});
 
         var resetBtn = document.createElement("button");
         resetBtn.type = "button";
         resetBtn.className = "mermaid-toolbar-btn";
         resetBtn.textContent = "100%";
-        resetBtn.title = "Reset diagram zoom";
+        resetBtn.title = "Reset zoom to fit the diagram";
         resetBtn.setAttribute("aria-label", "Reset diagram zoom");
-        resetBtn.addEventListener("click", function() {{ applyScale(1.0); }});
+        resetBtn.addEventListener("click", function() {{ applyScale(0); }});
 
         var zoomInBtn = document.createElement("button");
         zoomInBtn.type = "button";
@@ -297,7 +320,7 @@ def get_client_js(
         zoomInBtn.textContent = "+";
         zoomInBtn.title = "Zoom in diagram";
         zoomInBtn.setAttribute("aria-label", "Zoom in diagram");
-        zoomInBtn.addEventListener("click", function() {{ applyScale(scale + 0.15); }});
+        zoomInBtn.addEventListener("click", function() {{ applyScale(0.15); }});
 
         var copySvgBtn = document.createElement("button");
         copySvgBtn.type = "button";
@@ -306,10 +329,11 @@ def get_client_js(
         copySvgBtn.title = "Copy diagram SVG markup";
         copySvgBtn.setAttribute("aria-label", "Copy diagram SVG markup");
         copySvgBtn.addEventListener("click", function() {{
-            var svg = el.querySelector("svg");
-            if (!svg) return;
             var serializer = new XMLSerializer();
-            var svgMarkup = serializer.serializeToString(svg);
+            var copy = svg.cloneNode(true);
+            copy.style.width = originalWidth;
+            copy.style.maxWidth = originalMax;
+            var svgMarkup = serializer.serializeToString(copy);
             copyText(svgMarkup, function() {{
                 copySvgBtn.classList.add("copied");
                 copySvgBtn.textContent = "Copied";
@@ -325,6 +349,8 @@ def get_client_js(
         toolbar.appendChild(zoomInBtn);
         toolbar.appendChild(copySvgBtn);
         header.appendChild(toolbar);
+        updateZoom();
+        window.addEventListener("resize", updateZoom, {{ passive: true }});
     }}
 
     function renderMermaidDiagrams() {{
@@ -966,7 +992,35 @@ def get_client_js(
         }}
     }}
 
+    {_review_script()}
+    let reviews = null;
     window.__mdv = {{
+        reviewMarks: function(token, anchors) {{
+            if (token !== previewToken) return false;
+            if (!reviews && !anchors.length) return true;
+            if (!reviews) {{
+                reviews = reviewLayer(document.querySelector(".markdown-container"), function(id) {{
+                    postToGtk({{ type: "open-comment", token: previewToken, id: id }});
+                }});
+            }}
+            reviews.update(anchors);
+            return true;
+        }},
+        revealReview: function(token, id) {{
+            return token === previewToken && Boolean(reviews?.reveal(id));
+        }},
+        setTheme: function(token, id, dark, background, css) {{
+            const sheet = document.head.querySelector("style#markveil-theme");
+            if (!sheet || token !== previewToken) return false;
+            // Leave the reader's selection, expanded sections and scroll anchors in place.
+            const root = document.documentElement;
+            root.style.backgroundColor = background;
+            root.style.colorScheme = dark ? "dark" : "light";
+            root.dataset.theme = id;
+            document.body.classList.toggle("dark", dark);
+            sheet.textContent = css;
+            return true;
+        }},
         replaceBody: function(previous, next, markup, ratio) {{
             if (previous !== previewToken) return false;
             var root = document.querySelector(".markdown-container");

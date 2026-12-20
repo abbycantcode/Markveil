@@ -341,7 +341,7 @@ def test_render_markdown_compat_and_body_html_override() -> None:
     wrapped = render_document(
         "",
         file_kind="diff",
-        theme="obsidian",
+        theme="tokyo-night",
         body_html_override='<div class="diff-report"><ins>added</ins><script>bad()</script></div>',
     )
     assert '<div class="diff-report"><ins>added</ins></div>' in wrapped.html
@@ -597,7 +597,7 @@ def test_client_js_helpers_and_theme_css_invariants() -> None:
     assert "mdv-line-highlight" in js
     assert "(preamble)" in js
 
-    for theme_id in ("folio", "paper", "obsidian", "sepia", "nordic"):
+    for theme_id in themes.THEME_ORDER:
         css = themes.get_document_css(theme_id)
         for cls in (
             ".mdv-agentic-strip",
@@ -611,16 +611,11 @@ def test_client_js_helpers_and_theme_css_invariants() -> None:
             assert cls in css, f"Missing {cls} in theme {theme_id}"
         copy_btn_block = css.split(".code-copy-btn {")[1].split("}")[0]
         assert "user-select: none;" in copy_btn_block
-        assert "Bitstream Charter" in css
-        assert "IBM Plex Sans" in css
-        assert "JetBrains Mono" in css
-
-    # Verify sacred theme backgrounds are untouched.
-    assert themes.THEMES["folio"].bg == "#FAFAF2"
-    assert themes.THEMES["paper"].bg == "#FCFCFA"
-    assert themes.THEMES["obsidian"].bg == "#0E1116"
-    assert themes.THEMES["sepia"].bg == "#F8F3E6"
-    assert themes.THEMES["nordic"].bg == "#1A1F29"
+        spec = themes.THEMES[theme_id]
+        assert f"--bg-color: {spec.bg};" in css
+        assert f"--text-color: {spec.text};" in css
+        assert f"--accent-color: {spec.accent};" in css
+        assert "Inter" in css and "JetBrains Mono" in css
 
 
 def test_duplicate_headings_fast_slugs_match_toc_parity() -> None:
@@ -663,6 +658,23 @@ def test_literal_text_shortcut_preserves_inline_and_task_rules(monkeypatch):
     ]
     optimized = [render_document(text).body_markup for text in examples]
     monkeypatch.setattr(_PlainInlineText, "run", lambda self, root: None)
+    assert optimized == [render_document(text).body_markup for text in examples]
+
+
+def test_link_labels_match_the_standard_inline_processors(monkeypatch) -> None:
+    from mdviewer.markdown_engine import _ShortLinkLabel
+
+    examples = [
+        'An [ordinary link](doc.md "Title") and [another](foo_(bar)).',
+        "See [**Résumé** · 漢字][guide], [guide][], [unknown][id].\n\n[guide]: ./guide.md",
+        "[](#empty) and [outer [inner] here](x) and [![alt](image.png)](y)",
+        r"[escaped \] label](a) or [`[]`](b) and [\[literal\]](c)",
+        "[a\nb](a) [unclosed [nested](b) and [open](",
+        "- [x] [label](link)\n- [ ] [another][ref]\n\n[ref]: ./link",
+        *("[" + "a" * n + "](target)" for n in (255, 256, 1000)),
+    ]
+    optimized = [render_document(text).body_markup for text in examples]
+    monkeypatch.delattr(_ShortLinkLabel, "getText")
     assert optimized == [render_document(text).body_markup for text in examples]
 
 
@@ -709,6 +721,17 @@ def test_performance_budgets_50kb_render_code_and_diff() -> None:
     assert prose_ms < 90.0, f"50KB render too slow: {prose_ms:.1f}ms (budget < 90ms)"
     assert code_ms < 220.0, f"50KB code-heavy render too slow: {code_ms:.1f}ms (budget < 220ms)"
     assert diff_ms < 30.0, f"50KB diff too slow: {diff_ms:.1f}ms (budget < 30ms)"
+
+
+def test_math_uses_literal_code_text_instead_of_internal_markers() -> None:
+    sample = '`a < b & "c"`'
+    for left, right in [("$", "$"), ("$$", "$$"), (r"\(", r"\)"), (r"\[", r"\]")]:
+        equation = f"{left}x + {sample}{right}"
+        html = render_document(f"{equation}\n\n![{equation}](plot.png)").body_markup
+        assert "XMDPX" not in html
+        assert 'data-math="x + `a &lt; b &amp; &quot;c&quot;`"' in html
+        assert f'alt="{left}x + `a &lt; b &amp; &quot;c&quot;`{right}"' in html
+        assert "<code>" not in html
 
 
 def test_math_in_attributes_stays_literal_while_text_is_rendered() -> None:

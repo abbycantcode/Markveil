@@ -38,6 +38,7 @@ import os
 import sys
 import py_compile
 
+root = sys.argv[1]
 try:
     import gi
     gi.require_foreign('cairo')
@@ -52,16 +53,18 @@ try:
             continue
     else:
         gi.require_version('GtkSource', '3.0')
-    from gi.repository import Gtk, WebKit2, GtkSource
+    from gi.repository import GdkPixbuf, Gtk, WebKit2, GtkSource
+    # Minimal GTK installations can omit the loader used by the dashboard and icons.
+    GdkPixbuf.Pixbuf.new_from_file(os.path.join(root, 'assets', 'icons', 'markveil.svg'))
     import markdown
     import yaml
     from pygments.formatters import HtmlFormatter
 except Exception as exc:
     sys.stderr.write(
         f'[!] Missing system dependency: {exc}\n'
-        '    Ubuntu/Debian: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 python3-pygments\n'
-        '    Fedora:        sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 python3-gobject python3-cairo python3-pygments python3-markdown python3-pyyaml\n'
-        '    Arch Linux:    sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 python-gobject python-cairo python-pygments python-markdown python-yaml\n'
+        '    Ubuntu/Debian: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-gtksource-3.0 librsvg2-common python3-pygments\n'
+        '    Fedora:        sudo dnf install gtk3 webkit2gtk4.1 gtksourceview3 rsvg-pixbuf-loader python3-gobject python3-cairo python3-pygments python3-markdown python3-pyyaml\n'
+        '    Arch Linux:    sudo pacman -S gtk3 webkit2gtk-4.1 gtksourceview3 librsvg python-gobject python-cairo python-pygments python-markdown python-yaml\n'
     )
     sys.exit(1)
 
@@ -69,10 +72,16 @@ import mdviewer
 import mdviewer.markdown_engine
 import mdviewer.sanitizer
 import mdviewer.cli
+from mdviewer.themes import THEME_ORDER
 
-root = '$SCRIPT_DIR'
 py_compile.compile(os.path.join(root, 'md_viewer.py'), doraise=True)
 
+for name in ('studio.css', 'document.css', *(theme + '.xml' for theme in THEME_ORDER)):
+    assert os.path.isfile(os.path.join(root, 'assets', 'styles', name)), f'Missing theme asset {name}'
+assert os.path.isfile(os.path.join(root, 'assets', 'scripts', 'review.js')), 'Missing review markers'
+assert os.path.isfile(os.path.join(root, 'assets', 'artwork', 'horizon.svg')), 'Missing dashboard artwork'
+for name in ('Geist.ttf', 'GeistMono.ttf', 'Geist.woff2', 'GeistMono.woff2', 'OFL.txt'):
+    assert os.path.isfile(os.path.join(root, 'assets', 'vendor', 'geist', name)), f'Missing type asset {name}'
 for name in ('index.html', 'board.css', 'board.js'):
     assert os.path.isfile(os.path.join(root, 'assets', 'boards', name)), f'Missing board asset {name}'
 assets_dir = os.path.join(root, 'assets', 'vendor')
@@ -80,14 +89,16 @@ katex_js = os.path.join(assets_dir, 'katex', 'katex.min.js')
 katex_css = os.path.join(assets_dir, 'katex', 'katex.min.css')
 katex_auto = os.path.join(assets_dir, 'katex', 'contrib', 'auto-render.min.js')
 mermaid_js = os.path.join(assets_dir, 'mermaid', 'mermaid.min.js')
-icon_svg = os.path.join(root, 'assets', 'icons', 'markveil.svg')
 assert os.path.isfile(katex_js), f'Missing KaTeX bundle at {katex_js}'
 assert os.path.isfile(katex_css), f'Missing KaTeX CSS at {katex_css}'
 assert os.path.isfile(katex_auto), f'Missing KaTeX auto-render at {katex_auto}'
 assert os.path.isfile(mermaid_js), f'Missing Mermaid bundle at {mermaid_js}'
-assert os.path.isfile(icon_svg), f'Missing Markveil icon at {icon_svg}'
+for icon in ('markveil', 'markveil-history'):
+    for suffix in ('.svg', '-48.png', '-128.png', '-256.png'):
+        path = os.path.join(root, 'assets', 'icons', icon + suffix)
+        assert os.path.isfile(path), f'Missing desktop icon at {path}'
 print('[+] All dependencies, mdviewer modules, and bundled assets verified.')
-"
+" "$SCRIPT_DIR"
 
 echo "[*] Adding launchers to ~/.local/bin..."
 mkdir -p ~/.local/bin
@@ -103,10 +114,12 @@ mkdir -p \
     "$ICON_BASE/256x256/apps" \
     "$ICON_BASE/128x128/apps" \
     "$ICON_BASE/48x48/apps"
-cp "$SCRIPT_DIR/assets/icons/markveil.svg" "$ICON_BASE/scalable/apps/markveil.svg"
-cp "$SCRIPT_DIR/assets/icons/markveil-256.png" "$ICON_BASE/256x256/apps/markveil.png"
-cp "$SCRIPT_DIR/assets/icons/markveil-128.png" "$ICON_BASE/128x128/apps/markveil.png"
-cp "$SCRIPT_DIR/assets/icons/markveil-48.png" "$ICON_BASE/48x48/apps/markveil.png"
+for icon in markveil markveil-history; do
+    cp "$SCRIPT_DIR/assets/icons/$icon.svg" "$ICON_BASE/scalable/apps/$icon.svg"
+    for size in 48 128 256; do
+        cp "$SCRIPT_DIR/assets/icons/$icon-$size.png" "$ICON_BASE/${size}x${size}/apps/$icon.png"
+    done
+done
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$ICON_BASE" 2>/dev/null || true
 fi

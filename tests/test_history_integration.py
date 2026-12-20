@@ -95,7 +95,7 @@ def test_x11_capture_restore_and_session_lifecycle(tmp_path, monkeypatch):
     # Enter a visible purpose and keeps preview behind the actions menu.
     assert not picker.results.get_activate_on_single_click()
     assert not picker.results.get_headers_visible()
-    assert picker.copy_hint.get_text() == "Enter to copy"
+    assert picker.copy_hint.get_accessible().get_name() == "Enter to copy"
     assert picker.get_title() == "Markveil Clipboard History"
     assert picker.get_style_context().has_class("markveil-window")
     path = Gtk.TreePath.new_from_indices([0])

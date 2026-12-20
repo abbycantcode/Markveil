@@ -1,4 +1,14 @@
 from mdviewer.history import History, HistoryLimits, HistoryPreferences, payload_size
+from mdviewer.search_text import match_ranges
+
+
+def test_highlights_use_original_offsets_and_limit_nonoverlapping_matches():
+    text = "👋 Straße <strasse> ß"
+    assert [text[i:j] for i, j in match_ranges(text, "STRASSE")] == ["Straße", "strasse"]
+    assert list(match_ranges("ßß", "s")) == [(0, 1), (1, 2)]
+    assert list(match_ranges("ßÀßÀ", "sÀ")) == [(0, 2), (2, 4)]
+    assert list(match_ranges("x" * 1000, "xx", limit=2)) == [(0, 2), (2, 4)]
+    assert not list(match_ranges("text", ""))
 
 
 def test_exact_fidelity_and_search_past_preview():

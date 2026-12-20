@@ -1,5 +1,6 @@
 """Record the Watch scenario using the same GTK controls as the application."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -36,7 +37,8 @@ Restore the previous index if the error rate exceeds 1% for five minutes.
 
 def record(directory):
     subprocess.run(["xsetroot", "-cursor_name", "left_ptr"], check=True)
-    p = Path.home() / "Release plan.md"
+    p = Path.home() / "Library" / "Release plan.md"
+    p.parent.mkdir()
     before = PLAN
     second = before.replace("10%", "25%")
     third = second.replace("Friday handoff", "Friday handoff with Sam")
@@ -61,6 +63,8 @@ def record(directory):
         _wait_for(lambda: not tab.webview.is_loading(), "waiting for preview")
         _pump_events(1.1)
         assert tab.watch_enabled and tab.revision_count == 1
+        assert studio._rail.get_mapped() and studio.sidebar.get_active_tab() == "comments"
+        assert tab._watch_mark_btn.get_accessible().get_name() == "Mark reviewed"
         assert len(tab.review_session.list()) == 1
         w = studio.window.get_window()
         if (w.get_width(), w.get_height()) != (1280, 800):
@@ -173,16 +177,36 @@ def record(directory):
             at(15)
             click(tab._diff_mark)
             assert tab._reviewed.revision == 3 and not tab.diff_active
-            glide((939, 241))
-            at(17)
+            def comment_target():
+                if tab.webview.is_loading():
+                    return None
+                positions = []
+                tab._eval_js("""(() => {
+                    const marker = document.querySelector('.mdv-review-marker:not([hidden])');
+                    if (!marker) return null;
+                    const b = marker.getBoundingClientRect();
+                    return JSON.stringify([b.left + b.width / 2, b.top + b.height / 2]);
+                })()""", positions.append)
+                _wait_for(lambda: positions, "Marker measurement")
+                return positions[0]
+
+            _wait_for(comment_target, "No marker for the handoff")
+            x, y = json.loads(comment_target())
+            assert 0 < x < tab.webview.get_allocated_width() and 0 < y < tab.webview.get_allocated_height()
+            ox, oy = tab.webview.translate_coordinates(studio.window, 0, 0)
+            glide((x0 + ox + x, y0 + oy + y))
+            tab._eval_js("document.querySelector('.mdv-review-marker').click()")
             row = studio.sidebar._comments_list.get_row_at_index(0)
+            _wait_for(lambda: studio.sidebar._comments_list.get_selected_row() is row, "Comment not selected")
+            at(17)
             (menu,) = [item for item in buttons(row) if isinstance(item, ActionMenu)]
             click(menu)
             _pump_events(0.1)
             (resolve,) = [item for item in buttons(menu.items) if item.get_label() == "Resolve"]
             click(resolve, pause=0.85)
             assert tab.review_session.list()[0].resolved
-            assert studio.sidebar._comments_count_label.get_text() == "0 open"
+            assert studio.sidebar._comments_count_label.get_text() == "All resolved"
+            assert not comment_target()
             glide((501, 620))
             check_window(studio.window)
             assert time.monotonic() - start < SECONDS - 1, "Missing resolved state"

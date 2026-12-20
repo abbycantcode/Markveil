@@ -4,18 +4,20 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from gi.repository import Atk, Gdk, Gtk, Pango
+from gi.repository import Atk, Gdk, GLib, Gtk, Pango
 
 from mdviewer.clip_batch import FORMATS, format_clips
+from mdviewer.clip_views import ClipFilter, clip_column, clip_row
 from mdviewer.controls import icon_button
 from mdviewer.gtk_styles import install_note_header
 from mdviewer.history import HistoryEntry
 from mdviewer.notes_store import NoteConflict, NoteStore
 
 
-def _scroll(widget):
-    scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, min_content_height=80)
-    scroll.get_style_context().add_class("results-frame")
+def _scroll(widget, *, preview=False):
+    policy = Gtk.PolicyType.AUTOMATIC if preview else Gtk.PolicyType.NEVER
+    scroll = Gtk.ScrolledWindow(hscrollbar_policy=policy, min_content_height=88)
+    scroll.get_style_context().add_class("capture-preview-frame" if preview else "capture-list-frame")
     scroll.add(widget)
     return scroll
 
@@ -23,7 +25,8 @@ def _scroll(widget):
 def _list(name, model):
     tree = Gtk.TreeView(model=model, headers_visible=False, enable_search=False)
     tree.get_accessible().set_name(name)
-    cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xpad=8, ypad=6)
+    tree.get_style_context().add_class("capture-table")
+    cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xpad=10, ypad=8)
     column = Gtk.TreeViewColumn(name, cell, text=0)
     column.set_expand(True)
     tree.append_column(column)
@@ -43,7 +46,7 @@ class ClipBatchWindow(Gtk.Window):
     def __init__(self, picker):
         super().__init__(title="Select clips", transient_for=picker.get_toplevel(), modal=True, destroy_with_parent=True)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
-        self.set_default_size(500, 544)
+        self.set_default_size(688, 544)
         self.get_style_context().add_class("markveil-window")
         self.get_style_context().add_class("clip-batch")
         self.app = picker.app
@@ -55,9 +58,12 @@ class ClipBatchWindow(Gtk.Window):
         self.projects = {}
         self.sending = False
         self.closed = False
+        self._fit_source = 0
+        self._review_wide = False
         self.connect("destroy", self._closed)
         self.connect("key-press-event", self._key)
         self.header = install_note_header(self)
+        self.header.get_style_context().add_class("capture-header")
         self.back = icon_button("go-previous-symbolic", "Back to clip selection")
         self.back.connect("clicked", lambda *_: self._select())
         self.header.pack_start(self.back)
@@ -67,29 +73,39 @@ class ClipBatchWindow(Gtk.Window):
         self.confirm.connect("clicked", self._confirm)
         self.header.pack_end(self.confirm)
 
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=14)
         self.add(content)
         self.pages = Gtk.Stack()
         content.pack_start(self.pages, True, True, 0)
-        self.status = Gtk.Label(xalign=0, wrap=True, max_width_chars=45)
-        self.status.get_style_context().add_class("muted-label")
+        self.status = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=45)
+        self.status.get_style_context().add_class("capture-status")
+        self.status.get_style_context().add_class("capture-footer")
         self.status.get_accessible().set_role(Atk.Role.STATUSBAR)
         content.pack_start(self.status, False, False, 0)
-        self._build_selection(picker.search.get_text())
+        self._build_selection(picker.search.get_text(), picker.filter_menu.kind)
         self._build_review()
+        self.connect("size-allocate", self._queue_fit)
         self.show_all()
         self._select()
 
-    def _build_selection(self, query):
+    def _build_selection(self, query, kind):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.pages.add_named(page, "select")
         self.search = Gtk.SearchEntry(placeholder_text="Search clips", text=query, max_length=1024)
         self.search.get_accessible().set_name("Filter clips")
-        page.pack_start(self.search, False, False, 0)
-        self.rows = Gtk.ListStore(str, object, bool)
-        self.clips = _list("Choose clips", self.rows)
-        check = Gtk.CellRendererToggle(activatable=False, xpad=6)
-        self.clips.insert_column(Gtk.TreeViewColumn("Selected", check, active=2), 0)
+        self.search.get_style_context().add_class("clipboard-search")
+        self.filter_menu = ClipFilter(self, kind)
+        page.pack_start(self.filter_menu.field(), False, False, 0)
+        self.rows = Gtk.ListStore(str, object, bool, str)
+        self._excerpt_query = ""
+        self.clips = Gtk.TreeView(model=self.rows, headers_visible=False, enable_search=False)
+        self.clips.get_accessible().set_name("Choose clips")
+        self.clips.get_style_context().add_class("capture-table")
+        check = Gtk.CellRendererToggle(activatable=False, xpad=9)
+        column = clip_column(3, lambda: self._excerpt_query)
+        column.pack_end(check, False)
+        column.add_attribute(check, "active", 2)
+        self.clips.append_column(column)
         self.clips.set_activate_on_single_click(True)
         self.clips.connect("row-activated", lambda _, path, col: self._toggle(path))
         self.search.connect("changed", lambda *_: self.refresh())
@@ -97,12 +113,22 @@ class ClipBatchWindow(Gtk.Window):
         page.pack_start(_scroll(self.clips), True, True, 0)
 
     def _build_review(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.pages.add_named(page, "review")
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.review_scroll = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER, overlay_scrolling=False,
+        )
+        self.review_scroll.add(page)
+        self.pages.add_named(self.review_scroll, "review")
+        self.review_panes = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, wide_handle=True)
+        page.pack_start(self.review_panes, True, True, 0)
+
+        order = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.review_panes.pack1(order, resize=False, shrink=False)
         tools = Gtk.Box(spacing=4)
-        tools.get_style_context().add_class("clip-order")
-        page.pack_start(tools, False, False, 0)
-        tools.pack_start(Gtk.Label(label="Clip order", xalign=0), True, True, 0)
+        order.pack_start(tools, False, False, 0)
+        order_label = Gtk.Label(label="Clip order", xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        order_label.get_style_context().add_class("capture-pane-title")
+        tools.pack_start(order_label, True, True, 0)
         self.up = icon_button("go-up-symbolic", "Move clip up (Alt+Up)")
         self.down = icon_button("go-down-symbolic", "Move clip down (Alt+Down)")
         for button, step in ((self.up, -1), (self.down, 1)):
@@ -110,45 +136,88 @@ class ClipBatchWindow(Gtk.Window):
             tools.add(button)
         self.order = _list("Clip order", Gtk.ListStore(str))
         self.order.connect("cursor-changed", self._movement)
-        page.pack_start(_scroll(self.order), True, True, 0)
+        order.pack_start(_scroll(self.order), True, True, 0)
 
-        controls = Gtk.Box(spacing=8)
-        page.pack_start(controls, False, False, 0)
-        controls.pack_start(Gtk.Label(label="Markdown preview", xalign=0), True, True, 0)
+        preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.review_panes.pack2(preview, resize=True, shrink=False)
+        self.preview_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        preview.pack_start(self.preview_controls, False, False, 0)
+        preview_label = Gtk.Label(label="Markdown preview", xalign=0, wrap=True)
+        preview_label.get_style_context().add_class("capture-pane-title")
+        self.preview_controls.pack_start(preview_label, True, True, 0)
         self.style = _selector("Clip format", FORMATS)
-        controls.add(self.style)
+        self.style.get_cells()[0].set_property("ellipsize", Pango.EllipsizeMode.END)
+        self.style.set_valign(Gtk.Align.CENTER)
+        self.preview_controls.pack_start(self.style, False, False, 0)
         self.preview = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
-                                    top_margin=6, bottom_margin=6, left_margin=8, right_margin=8)
+                                    top_margin=10, bottom_margin=10, left_margin=12, right_margin=12,
+                                    pixels_above_lines=2, pixels_below_lines=2)
         self.preview.get_accessible().set_name("Markdown preview")
-        page.pack_start(_scroll(self.preview), True, True, 0)
+        self.preview.get_style_context().add_class("clipboard-preview")
+        preview.pack_start(_scroll(self.preview, preview=True), True, True, 0)
 
-        details = Gtk.Expander(label="Source and annotation")
-        fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6)
-        details.add(fields)
-        page.pack_start(details, False, False, 0)
+        self.annotation = Gtk.Expander(label="Source and annotation")
+        fields = Gtk.Grid(row_spacing=6, column_spacing=10, margin_top=8)
+        fields.get_style_context().add_class("capture-fields")
+        self.annotation.add(fields)
+        page.pack_start(self.annotation, False, False, 0)
         self.details = {}
-        for key, label in (("title", "Source title"), ("url", "Source URL"), ("annotation", "Annotation")):
-            field = Gtk.Entry(placeholder_text=label)
+        for row, (key, label) in enumerate((
+            ("title", "Source title"), ("url", "Source URL"), ("annotation", "Annotation"),
+        )):
+            caption = Gtk.Label(label=label, xalign=0)
+            caption.get_style_context().add_class("capture-field-name")
+            field = Gtk.Entry(hexpand=True)
+            caption.set_mnemonic_widget(field)
             field.get_accessible().set_name(label)
             field.connect("changed", self._render)
-            fields.add(field)
+            fields.attach(caption, 0, row, 1, 1)
+            fields.attach(field, 1, row, 1, 1)
             self.details[key] = field
 
         destination = Gtk.Box(spacing=8)
         page.pack_start(destination, False, False, 0)
+        destination_label = Gtk.Label(label="Destination", xalign=0, valign=Gtk.Align.START)
+        destination_label.get_style_context().add_class("capture-field-name")
+        destination_label.set_margin_top(7)
+        destination.pack_start(destination_label, False, False, 0)
+        self.destination_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        destination.pack_start(self.destination_controls, True, True, 0)
         self.destination = _selector("Destination", {
             "new": "New note", "append": "Append to note", "project": "Send to project",
         })
-        destination.add(self.destination)
+        self.destination.get_cells()[0].set_property("ellipsize", Pango.EllipsizeMode.END)
+        destination_label.set_mnemonic_widget(self.destination)
+        self.destination_controls.pack_start(self.destination, False, False, 0)
         self.target = Gtk.ComboBoxText()
         self.target.get_cells()[0].set_property("ellipsize", Pango.EllipsizeMode.END)
-        destination.pack_start(self.target, True, True, 0)
+        self.target.set_no_show_all(True)
+        self.destination_controls.pack_start(self.target, True, True, 0)
         self.target.connect("changed", self._ready)
         self.destination.connect("changed", self._targets)
         self.style.connect("changed", self._render)
 
+    def _queue_fit(self, *_):
+        if not self._fit_source and not self.closed:
+            self._fit_source = GLib.idle_add(self._fit_review)
+
+    def _fit_review(self):
+        self._fit_source = 0
+        wide = self.get_size()[0] >= 660
+        if wide != self._review_wide:
+            self._review_wide = wide
+            orientation = Gtk.Orientation.HORIZONTAL if wide else Gtk.Orientation.VERTICAL
+            self.review_panes.set_orientation(orientation)
+            self.preview_controls.set_orientation(orientation)
+            self.destination_controls.set_orientation(orientation)
+            self.review_panes.set_position(242 if wide else 156)
+        return GLib.SOURCE_REMOVE
+
     def _closed(self, *_):
         self.closed = True
+        if self._fit_source:
+            GLib.source_remove(self._fit_source)
+            self._fit_source = 0
         self.markdown = ""
         self.selected.clear()
         self.ordered.clear()
@@ -186,11 +255,14 @@ class ClipBatchWindow(Gtk.Window):
             return
         model, row = self.clips.get_selection().get_selected()
         prior = model[row][1] if row is not None else None
-        matches = history.search(self.search.get_text())
-        if [row[1] for row in model] != matches:
+        query = self.search.get_text()
+        matches = self.filter_menu.matches(history.search(query))
+        if query != self._excerpt_query or [row[1] for row in model] != matches:
+            self._excerpt_query = query
             model.clear()
             for entry in matches:
-                model.append((" ".join(entry.preview.split()), entry, entry in self.selected))
+                markup, icon = clip_row(entry, query)
+                model.append((markup, entry, entry in self.selected, icon))
             if matches:
                 self.clips.set_cursor(matches.index(prior) if prior in matches else 0)
         self._count()
@@ -219,7 +291,13 @@ class ClipBatchWindow(Gtk.Window):
         key = event.keyval
         mask = event.state & Gtk.accelerator_get_default_mod_mask()
         choosing = self.pages.get_visible_child_name() == "select"
+        if choosing and mask == Gdk.ModifierType.MOD1_MASK and Gdk.keyval_to_lower(key) == Gdk.KEY_t:
+            self.filter_menu.clicked()
+            return True
         if key == Gdk.KEY_Escape:
+            if self.filter_menu.panel.get_visible():
+                self.filter_menu.panel.popdown()
+                return True
             if not self.sending:
                 if choosing:
                     self.destroy()
@@ -262,6 +340,7 @@ class ClipBatchWindow(Gtk.Window):
         self.header.set_title("Review clips")
         self.back.show()
         self.pages.set_visible_child_name("review")
+        self.review_scroll.get_vadjustment().set_value(0)
         self._order_rows(0)
         self._render()
         self._targets()
@@ -339,6 +418,7 @@ class ClipBatchWindow(Gtk.Window):
         self._ready()
 
     def _ready(self, *_):
+        self.target.set_tooltip_text(self.target.get_active_text())
         target = self.destination.get_active_id() == "new" or self.target.get_active_id()
         self.confirm.set_sensitive(bool(self.markdown and target))
 

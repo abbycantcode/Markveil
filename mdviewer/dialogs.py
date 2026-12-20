@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from os.path import isfile
+from datetime import datetime
 from pathlib import Path
+from stat import S_ISREG
 from typing import Callable
 from urllib.parse import urlparse
 
@@ -15,6 +16,7 @@ gi.require_version("WebKit2", "4.1")
 
 from gi.repository import Gdk, GLib, Gtk, Pango, WebKit2  # noqa: E402
 
+from mdviewer.artwork import DocumentGlyph, Horizon  # noqa: E402
 from mdviewer.agent_cli import (  # noqa: E402
     PROMPT_PRESETS,
     SUPPORTED_AGENT_IDS,
@@ -27,10 +29,32 @@ from mdviewer.clipboard import (  # noqa: E402
     get_clipboard_history, show_clipboard_history, write_clipboard_text,
 )
 from mdviewer.config import AppConfig  # noqa: E402
+from mdviewer.controls import ActionMenu, attach_menu, fit_dialog_width, icon_button, register_icons, search_field, text_scale  # noqa: E402
+from mdviewer.appearance import ThemeMenu  # noqa: E402
 from mdviewer.env_browser import AgenticEnvBrowser  # noqa: E402
-from mdviewer.gtk_styles import get_webview_bg_rgba  # noqa: E402
+from mdviewer.typography import preview_fonts  # noqa: E402
+from mdviewer.gtk_styles import get_webview_bg_rgba, install_note_header  # noqa: E402
 from mdviewer.markdown_engine import render_document  # noqa: E402
-from mdviewer.themes import THEMES, THEME_ORDER  # noqa: E402
+
+
+def _dialog_layout(dialog: Gtk.Dialog, width: int, height: int) -> None:
+    """Fit the initial size to the owner and keep actions outside the scrolling form."""
+    register_icons()
+    dialog.get_style_context().add_class("markveil-window")
+    dialog.get_style_context().add_class("studio-dialog")
+    parent = dialog.get_transient_for()
+    if parent is not None and parent.get_mapped():
+        width = min(width, max(340, parent.get_size()[0] - 24))
+        height = min(height, max(300, parent.get_size()[1] - 76))
+    dialog.set_default_size(width, height)
+    install_note_header(dialog)
+
+
+def _field_label(text: str, style: str = "") -> Gtk.Label:
+    label = Gtk.Label(label=text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+    if style:
+        label.get_style_context().add_class(style)
+    return label
 
 
 def clipboard_history_button(
@@ -43,13 +67,12 @@ def clipboard_history_button(
     button = Gtk.MenuButton(label="History ▾", tooltip_text=tooltip)
     popover = Gtk.Popover.new(button)
     popover.get_style_context().add_class("markveil-popover")
-    box = Gtk.Box(
-        orientation=Gtk.Orientation.VERTICAL,
-        spacing=2,
-        margin=6,
-        width_request=260,
-    )
-    popover.add(box)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4)
+    scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                propagate_natural_height=True)
+    scroll.add(box)
+    popover.add(scroll)
+    scroll.show_all()
 
     def open_entry(_button: Gtk.ModelButton, text: str, was_html: bool) -> None:
         popover.popdown()
@@ -63,11 +86,17 @@ def clipboard_history_button(
     def refresh(_popover: Gtk.Popover) -> None:
         for child in box.get_children():
             box.remove(child)
+        window = button.get_toplevel()
+        box.set_size_request(max(210, min(408, window.get_allocated_width() - 66)), -1)
+        scroll.set_max_content_height(max(120, min(400, window.get_allocated_height() - 170)))
+        scroll.get_vadjustment().set_value(0)
 
         from mdviewer.history import load_preferences
 
         picker = Gtk.ModelButton()
         picker.set_label("Open Clipboard History…")
+        picker.get_child().set_line_wrap(True)
+        picker.get_child().set_xalign(0)
         picker.connect("clicked", lambda _button: (popover.popdown(), show_clipboard_history()))
         box.pack_start(picker, False, False, 0)
         if load_preferences().enabled:
@@ -87,6 +116,8 @@ def clipboard_history_button(
                 tag = "HTML → MD" if was_html else "Text"
                 item = Gtk.ModelButton()
                 item.set_label(f"[{tag}] {first_line}")
+                item.get_child().set_ellipsize(Pango.EllipsizeMode.END)
+                item.get_child().set_xalign(0)
                 item.connect("clicked", open_entry, entry.text, was_html)
                 box.pack_start(item, False, False, 0)
 
@@ -96,12 +127,14 @@ def clipboard_history_button(
                 )
                 clear = Gtk.ModelButton()
                 clear.set_label("Clear History")
+                clear.get_child().set_xalign(0)
                 clear.connect("clicked", clear_history)
                 box.pack_start(separator, False, False, 0)
                 box.pack_start(clear, False, False, 0)
         else:
             label = Gtk.Label(
                 label="No clipboard captures yet.",
+                wrap=True,
                 xalign=0.0,
                 margin_start=6,
                 margin_end=6,
@@ -114,7 +147,7 @@ def clipboard_history_button(
         box.show_all()
 
     popover.connect("show", refresh)
-    button.set_popover(popover)
+    attach_menu(button, popover)
     return button
 
 
@@ -133,7 +166,7 @@ def prompt_discard_changes(
     )
     dialog.get_style_context().add_class("markveil-window")
     dialog.format_secondary_text(detail)
-    dialog.add_button("Discard", Gtk.ResponseType.NO)
+    dialog.add_button("Discard", Gtk.ResponseType.NO).get_style_context().add_class("destructive-action")
     dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
     if action_label is None:
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
@@ -141,6 +174,7 @@ def prompt_discard_changes(
         action_button = dialog.add_button(action_label, Gtk.ResponseType.YES)
         action_button.get_style_context().add_class("suggested-action")
         dialog.set_default_response(Gtk.ResponseType.YES)
+    fit_dialog_width(dialog)
     try:
         return dialog.run()
     finally:
@@ -154,8 +188,10 @@ class _WelcomeColumn(Gtk.Box):
     """Center the launch controls at a readable width and shrink with the window."""
 
     def do_get_preferred_width(self) -> tuple[int, int]:
-        minimum, natural = Gtk.Box.do_get_preferred_width(self)
-        return minimum, max(640, natural)
+        return 246, 902
+
+    def do_get_preferred_width_for_height(self, _height):
+        return self.do_get_preferred_width()
 
 
 class WelcomeView(Gtk.ScrolledWindow):
@@ -165,6 +201,10 @@ class WelcomeView(Gtk.ScrolledWindow):
         self,
         *,
         recent_files: list[str] | None = None,
+        pinned_files: list[str] | None = None,
+        on_pin: Callable[[str, bool], None] | None = None,
+        theme: str = "folio",
+        on_quick_note: Callable[[], None] | None = None,
         on_open_file: Callable[[], None] | None = None,
         on_find_notes: Callable[[], None] | None = None,
         on_open_inbox: Callable[[], None] | None = None,
@@ -179,47 +219,50 @@ class WelcomeView(Gtk.ScrolledWindow):
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.get_style_context().add_class("preview-scrolled")
 
+        register_icons()
         self._on_open_recent = on_open_recent
-        outer = _WelcomeColumn(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        outer.set_halign(Gtk.Align.CENTER)
-        outer.set_valign(Gtk.Align.START)
-        outer.set_margin_start(16)
-        outer.set_margin_end(16)
-        outer.set_margin_top(44)
-        outer.set_margin_bottom(24)
-
-        brand = Gtk.Box(spacing=12, margin_bottom=24)
-        logo = Path(__file__).resolve().parent.parent / "assets" / "icons" / "markveil-48.png"
-        if logo.is_file():
-            brand.add(Gtk.Image.new_from_file(str(logo)))
-        title = Gtk.Label(label="Markveil", xalign=0)
-        title.get_style_context().add_class("welcome-title")
-        brand.add(title)
-        outer.pack_start(brand, False, False, 0)
-
-        actions = Gtk.Grid(column_homogeneous=True, column_spacing=12, row_spacing=4)
-        actions.get_style_context().add_class("welcome-actions")
-        outer.pack_start(actions, False, False, 0)
+        self._on_pin = on_pin
+        self._outer = outer = _WelcomeColumn(
+            orientation=Gtk.Orientation.VERTICAL, spacing=26, halign=Gtk.Align.CENTER,
+            valign=Gtk.Align.START, margin_start=28, margin_end=28, margin_top=64, margin_bottom=24,
+        )
+        outer.get_style_context().add_class("dashboard")
+        self.horizon = Horizon(theme)
+        self._cover = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=19)
+        self._cover.set_halign(Gtk.Align.START)
+        self._cover.set_valign(Gtk.Align.CENTER)
+        self.horizon.pack_start(self._cover, True, True, 0)
+        outer.add(self.horizon)
+        self._title = Gtk.Label(label="Documents", xalign=0)
+        self._title.get_style_context().add_class("welcome-title")
+        self._cover.add(self._title)
+        self._start = Gtk.Box(spacing=10)
+        self._start.get_style_context().add_class("start-actions")
+        self._cover.add(self._start)
+        self._layout = Gtk.Box(spacing=44)
+        outer.pack_start(self._layout, True, True, 0)
+        self._commands = commands = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        tools = Gtk.Label(label="Shortcuts", xalign=0)
+        tools.get_style_context().add_class("library-heading")
+        commands.add(tools)
         self._shortcut_hints: list[Gtk.Label] = []
 
-        def launch_button(
-            column: int, row: int, title: str, icon: str, shortcut: str,
-            callback: Callable[[], None] | None,
-        ) -> Gtk.Box:
+        def launch_button(title, icon, callback, shortcut="", *, start=False, primary=False):
             group = Gtk.Box(spacing=2)
             button = Gtk.Button()
-            button.get_style_context().add_class("launch-command" if row else "launch-primary")
-            if (column, row) == (0, 0):
+            button.get_style_context().add_class("launch-command")
+            if primary:
                 button.get_style_context().add_class("suggested-action")
             button.get_accessible().set_name(title)
             button.set_tooltip_text(f"{title} ({shortcut})" if shortcut else title)
             content = Gtk.Box(spacing=10)
-            content.add(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON))
-            label = Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            glyph = Gtk.Image.new_from_icon_name(f"markveil-{icon}-symbolic", Gtk.IconSize.MENU)
+            glyph.set_pixel_size(17 if start else 18)
+            content.add(glyph)
+            label = Gtk.Label(label=title, xalign=0)
             content.pack_start(label, True, True, 0)
             if shortcut:
-                hint = Gtk.Label(label=shortcut, valign=Gtk.Align.CENTER,
-                                 ellipsize=Pango.EllipsizeMode.END)
+                hint = Gtk.Label(label=shortcut.replace("+", " "), valign=Gtk.Align.CENTER)
                 hint.get_style_context().add_class("shortcut-hint")
                 hint.set_no_show_all(True)
                 self._shortcut_hints.append(hint)
@@ -228,42 +271,39 @@ class WelcomeView(Gtk.ScrolledWindow):
             if callback:
                 button.connect("clicked", lambda _b: callback())
             group.pack_start(button, True, True, 0)
-            actions.attach(group, column, row, 1, 1)
+            (self._start if start else commands).add(group)
             return group
 
-        launch_button(0, 0, "Open file…", "document-open-symbolic", "Ctrl+O", on_open_file)
-        launch_button(1, 0, "New document", "document-new-symbolic", "Ctrl+N", on_new_document)
-        clipboard_row = launch_button(
-            0, 1, "Open clipboard", "edit-paste-symbolic", "Ctrl+Shift+V", on_open_clipboard
-        )
-        clipboard_row.get_style_context().add_class("launch-clipboard")
-        launch_button(1, 1, "Find Notes", "edit-find-symbolic", "Ctrl+Shift+F", on_find_notes)
-        launch_button(0, 2, "Resume work…", "document-revert-symbolic", "", on_resume_work)
-        inbox_icon = "mail-inbox-symbolic"
-        if not Gtk.IconTheme.get_default().has_icon(inbox_icon):
-            inbox_icon = "mail-unread-symbolic"
-        launch_button(1, 2, "Inbox", inbox_icon, "", on_open_inbox)
-
+        launch_button("Open file…", "folder", on_open_file, "Ctrl+O", start=True, primary=True)
+        launch_button("New document", "note", on_new_document, "Ctrl+N", start=True)
+        launch_button("Resume work…", "history", on_resume_work)
+        if on_quick_note:
+            launch_button("Quick Note", "note", on_quick_note)
+        launch_button("Find Notes", "search", on_find_notes, "Ctrl+Shift+F")
+        launch_button("Inbox", "inbox", on_open_inbox)
+        clipboard_row = launch_button("Open clipboard", "clipboard", on_open_clipboard, "Ctrl+Shift+V")
         self._clip_history_btn = clipboard_history_button(
             "Recent clipboard captures", on_open_clipboard_entry, label_limit=48
         )
-        self._clip_history_btn.get_style_context().add_class("launch-command")
         self._clip_history_btn.get_style_context().add_class("launch-history")
         self._clip_history_btn.set_label("")
         self._clip_history_btn.set_image(
-            Gtk.Image.new_from_icon_name("document-open-recent-symbolic", Gtk.IconSize.MENU)
+            Gtk.Image.new_from_icon_name("markveil-history-symbolic", Gtk.IconSize.MENU)
         )
         self._clip_history_btn.set_always_show_image(True)
         self._clip_history_btn.get_accessible().set_name("Clipboard history")
         clipboard_row.pack_end(self._clip_history_btn, False, False, 0)
 
-        library = Gtk.Stack()
-        library.set_vhomogeneous(False)
-        library.set_hhomogeneous(False)
+        browse = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._library = library = Gtk.Stack(vhomogeneous=False, hhomogeneous=False)
+        library.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        library.set_transition_duration(125)
         switcher = Gtk.StackSwitcher(stack=library)
         switcher.get_style_context().add_class("library-tabs")
-        outer.pack_start(switcher, False, False, 0)
-        outer.pack_start(library, False, False, 0)
+        browse.add(switcher)
+        browse.pack_start(library, True, True, 0)
+        self._layout.pack_start(browse, True, True, 0)
+        self._layout.pack_end(commands, False, False, 0)
 
         self._recent_list = Gtk.ListBox()
         self._recent_list.get_style_context().add_class("welcome-recent")
@@ -272,8 +312,11 @@ class WelcomeView(Gtk.ScrolledWindow):
         self._recent_list.connect("row-activated", self._handle_recent_activated)
         empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         empty.get_style_context().add_class("empty-library")
-        empty.add(Gtk.Image.new_from_icon_name("folder-open-symbolic", Gtk.IconSize.DND))
+        empty.add(Gtk.Image.new_from_icon_name("markveil-folder-symbolic", Gtk.IconSize.DND))
         empty.add(Gtk.Label(label="Drop a file here to open it"))
+        hint = Gtk.Label(label="Files you open will appear here.")
+        hint.get_style_context().add_class("muted-label")
+        empty.add(hint)
         self._recent_list.set_placeholder(empty)
         empty.show_all()
         library.add_titled(self._recent_list, "recent", "Recent files")
@@ -284,46 +327,121 @@ class WelcomeView(Gtk.ScrolledWindow):
         library.show_all()
 
         self.add(outer)
-        self.set_recent_files(recent_files or [])
+        self._short_titles = False
+        self._recent_dates = []
+        self.set_recent_files(recent_files or [], pinned_files or [])
 
-    def set_compact(self, compact: bool) -> None:
-        # Keep the shortcuts available in tooltips when the labels need the space.
+    def do_size_allocate(self, allocation) -> None:
+        scale = text_scale(self)
+        width = allocation.width
+        compact = width < 728 + 390 * (scale - 1)
+        tight = width / scale < 455
+        if tight != self._short_titles:
+            self._short_titles = tight
+            self._library.child_set_property(self._recent_list, "title", "Recent" if tight else "Recent files")
+            self._library.child_set_property(self.env_browser, "title", "Agent files" if tight else "Agent environments")
+        self._layout.set_orientation(Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL)
+        self._layout.set_spacing(20 if compact else 44)
+        self._outer.set_margin_top(18 if compact else max(26, min(88, (allocation.height - 468) // 4)))
+        self._outer.set_margin_start(16 if tight else 32)
+        self._outer.set_margin_end(16 if tight else 32)
+        self._outer.set_spacing(17 if compact else 28)
+        self._commands.set_size_request(-1 if compact else 264, -1)
+        self._start.set_orientation(
+            Gtk.Orientation.VERTICAL if width / scale < 366 else Gtk.Orientation.HORIZONTAL
+        )
+        self._cover.set_margin_top(16 if tight else 28)
+        self._cover.set_margin_bottom(18 if tight else 30)
+        self._cover.set_margin_start(16 if tight else 30)
+        self._cover.set_spacing(10 if tight else 20)
+        self.horizon.set_size_request(-1, 120 if tight else 176)
+        context = self._outer.get_style_context()
+        if tight:
+            context.add_class("compact")
+        else:
+            context.remove_class("compact")
         for hint in self._shortcut_hints:
-            hint.set_visible(not compact)
+            hint.set_visible(width / scale >= 546)
+        for date in self._recent_dates:
+            date.set_visible(width / scale >= 540)
+        Gtk.ScrolledWindow.do_size_allocate(self, allocation)
 
-    def set_recent_files(self, paths: list[str]) -> None:
-        for child in list(self._recent_list.get_children()):
-            self._recent_list.remove(child)
-
-        existing = [p for p in paths if isfile(p)]
-        for file_path in existing[:8]:
+    def set_recent_files(self, paths: list[str], pinned: list[str] | None = None) -> None:
+        pinned = pinned or []
+        pins = set(pinned)
+        focus = None
+        for row in self._recent_list.get_children():
+            if row.pin and row.pin.is_focus():
+                focus = row.file_path
+            row.destroy()
+        self._recent_dates.clear()
+        today = datetime.now().date()
+        unpinned = 0
+        for file_path in dict.fromkeys([*pinned, *paths]):
             path = Path(file_path)
-            row = Gtk.ListBoxRow()
-            row.file_path = file_path  # type: ignore[attr-defined]
+            is_pinned = file_path in pins
+            if not is_pinned and unpinned >= 8:
+                break
+            try:
+                info = path.stat()
+                available = S_ISREG(info.st_mode)
+            except (OSError, ValueError):
+                available = False
+            if not available and not is_pinned:
+                continue
+            if not is_pinned:
+                unpinned += 1
+            row = Gtk.ListBoxRow(activatable=available)
+            row.file_path = file_path
+            row.pin = None
             row.set_tooltip_text(file_path)
-
-            labels = Gtk.Box(spacing=10)
-            labels.pack_start(
-                Gtk.Image.new_from_icon_name("text-x-generic-symbolic", Gtk.IconSize.MENU),
-                False, False, 0,
-            )
+            row.get_accessible().set_name(path.name)
+            row.get_accessible().set_description(file_path)
+            content = Gtk.Box(spacing=12)
+            content.pack_start(DocumentGlyph(file_path, large=True), False, False, 0)
+            labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, valign=Gtk.Align.CENTER)
+            content.pack_start(labels, True, True, 0)
             name = Gtk.Label(label=path.name, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
-            name.set_max_width_chars(32)
             name.get_style_context().add_class("recent-name")
-            labels.pack_start(name, False, True, 0)
-
-            parent_path = path.parent
-            if parent_path.is_relative_to(Path.home()):
-                parent_path = Path("~") / parent_path.relative_to(Path.home())
-            parent = Gtk.Label(label=str(parent_path), xalign=1, ellipsize=Pango.EllipsizeMode.START)
-            parent.get_style_context().add_class("muted-label")
-            parent.set_max_width_chars(32)
-            labels.pack_end(parent, True, True, 0)
-
-            row.add(labels)
+            labels.add(name)
+            folder = path.parent
+            if folder.is_relative_to(Path.home()):
+                folder = Path("~") / folder.relative_to(Path.home())
+            location = str(folder) if available else f"Unavailable · {folder}"
+            parent = Gtk.Label(label=location, xalign=0, ellipsize=(Pango.EllipsizeMode.START if available
+                                                                  else Pango.EllipsizeMode.END))
+            parent.get_style_context().add_class("muted-label" if available else "missing-file")
+            labels.add(parent)
+            if available:
+                try:
+                    changed = datetime.fromtimestamp(info.st_mtime)
+                except (ValueError, OverflowError, OSError):
+                    changed = None
+                if changed:
+                    days = (today - changed.date()).days
+                    date = {0: "Today", 1: "Yesterday"}.get(days, changed.strftime(
+                        "%b %-d" if changed.year == today.year else "%b %-d, %Y"))
+                    modified = Gtk.Label(label=date, xalign=1)
+                    modified.set_tooltip_text(changed.strftime("Modified %b %-d, %Y at %H:%M"))
+                    modified.get_style_context().add_class("recent-date")
+                    modified.set_no_show_all(True)
+                    self._recent_dates.append(modified)
+                    content.add(modified)
+            if self._on_pin:
+                title = f"Unpin {path.name}" if is_pinned else f"Pin {path.name} to Home"
+                icon = "markveil-pinned-symbolic" if is_pinned else "markveil-pin-symbolic"
+                row.pin = icon_button(icon, title)
+                row.pin.get_style_context().add_class("pinned" if is_pinned else "pin-file")
+                row.pin.set_valign(Gtk.Align.CENTER)
+                row.pin.connect("clicked", lambda _, p=file_path, value=not is_pinned: self._on_pin(p, value))
+                content.add(row.pin)
+            row.add(content)
             self._recent_list.add(row)
-
         self._recent_list.show_all()
+        if focus:
+            rows = self._recent_list.get_children()
+            if rows:
+                next((r for r in rows if r.file_path == focus), rows[0]).pin.grab_focus()
 
     def _handle_recent_activated(
         self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None
@@ -357,8 +475,9 @@ class AskAgentDialog(Gtk.Dialog):
             transient_for=parent,
             modal=False,
         )
-        self.get_style_context().add_class("markveil-window")
-        self.set_default_size(760, 560)
+        _dialog_layout(self, 700, 590)
+        self.set_destroy_with_parent(True)
+        self.get_style_context().add_class("agent-dialog")
         self._document_text = document_text
         self._file_path = file_path
         self._theme_id = theme_id
@@ -371,84 +490,93 @@ class AskAgentDialog(Gtk.Dialog):
         self.connect("destroy", self._on_destroy)
 
         content = self.get_content_area()
-        content.set_spacing(8)
-        content.set_margin_top(10)
-        content.set_margin_bottom(10)
-        content.set_margin_start(12)
-        content.set_margin_end(12)
-
         self._backends = list(detect_installed_agents())
+        self._answer_source = ""
+        self._generation = 0
+        self._split = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, wide_handle=True)
+        self._split.get_style_context().add_class("editor-divider")
+        self._split.get_accessible().set_name("Question and answer")
+        content.pack_start(self._split, True, True, 0)
 
-        # Backend selector + preset buttons
-        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        agent_lbl = Gtk.Label(label="Agent:")
-        agent_lbl.get_style_context().add_class("muted-label")
-        top_row.pack_start(agent_lbl, False, False, 0)
-
+        prompt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9,
+                         margin_start=18, margin_end=18, margin_top=12, margin_bottom=8)
+        self._split.pack1(prompt, False, False)
+        top = Gtk.Box(spacing=10)
+        filename = Path(file_path).name if file_path else "Current document"
+        name = Gtk.Label(label=filename, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
+        name.get_style_context().add_class("form-title")
+        name.set_tooltip_text(file_path or filename)
+        top.pack_start(name, True, True, 0)
         self._backend_combo = Gtk.ComboBoxText()
-        selected_idx = 0
-        for idx, backend in enumerate(self._backends):
+        self._backend_combo.get_accessible().set_name("Local agent")
+        for backend in self._backends:
             self._backend_combo.append(backend.id, f"{backend.name} ({backend.id})")
-            if backend.id == preferred_agent:
-                selected_idx = idx
         if self._backends:
-            self._backend_combo.set_active(selected_idx)
+            if not self._backend_combo.set_active_id(preferred_agent):
+                self._backend_combo.set_active(0)
             self._backend_combo.connect("changed", self._on_backend_changed)
         else:
-            self._backend_combo.append("none", "No local agent CLI found")
+            self._backend_combo.append("none", "No agent found")
             self._backend_combo.set_active(0)
             self._backend_combo.set_sensitive(False)
-        top_row.pack_start(self._backend_combo, False, False, 0)
+        top.add(self._backend_combo)
+        prompt.add(top)
 
-        self._spinner = Gtk.Spinner()
-        top_row.pack_end(self._spinner, False, False, 0)
-
-        supported_list = ", ".join(SUPPORTED_AGENT_IDS)
-        self._status_lbl = Gtk.Label(
-            label=(
-                "Ready"
-                if self._backends
-                else f"Install a supported CLI ({supported_list}) to enable."
-            )
-        )
-        self._status_lbl.get_style_context().add_class("muted-label")
-        self._status_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        top_row.pack_end(self._status_lbl, True, True, 4)
-        content.pack_start(top_row, False, False, 0)
-
-        # Preset prompt buttons
-        presets_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        for _preset_key, (label, prompt_text) in PROMPT_PRESETS.items():
-            btn = Gtk.Button(label=label)
-            btn.set_sensitive(bool(self._backends))
-            btn.connect("clicked", self._on_preset_clicked, prompt_text)
-            presets_row.pack_start(btn, False, False, 0)
-        content.pack_start(presets_row, False, False, 0)
-
-        # Custom question row
-        q_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self._question_entry = Gtk.Entry()
-        self._question_entry.set_placeholder_text(
-            "Ask a question about this document…"
+        self._question_entry = Gtk.TextView(
+            wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=11, right_margin=11,
+            top_margin=9, bottom_margin=9, accepts_tab=False,
         )
         self._question_entry.set_sensitive(bool(self._backends))
-        self._question_entry.connect("activate", lambda _e: self._run_query())
-        q_row.pack_start(self._question_entry, True, True, 0)
-
+        self._question_entry.get_accessible().set_name("Question about the document")
+        self._question_entry.set_tooltip_text("Enter to ask · Shift+Enter for a new line")
+        self._question_entry.connect("key-press-event", self._question_key)
+        scroll = Gtk.ScrolledWindow(min_content_height=54)
+        scroll.get_style_context().add_class("text-field")
+        scroll.add(self._question_entry)
+        overlay = Gtk.Overlay()
+        overlay.add(scroll)
+        placeholder = _field_label("Ask about this document…" if self._backends else "No local agent available",
+                                   "muted-label")
+        placeholder.set_no_show_all(True)
+        placeholder.set_valign(Gtk.Align.START)
+        placeholder.set_margin_start(15)
+        placeholder.set_margin_top(13)
+        overlay.add_overlay(placeholder)
+        overlay.set_overlay_pass_through(placeholder, True)
+        placeholder.show()
+        self._question_entry.get_buffer().connect(
+            "changed", lambda buf: placeholder.set_visible(buf.get_char_count() == 0)
+        )
+        prompt.pack_start(overlay, True, True, 0)
+        actions = Gtk.Box(spacing=6)
+        presets = ActionMenu("Prompt presets", label="Presets")
+        presets.set_sensitive(bool(self._backends))
+        for label, question in PROMPT_PRESETS.values():
+            button = presets.action(label, lambda value=question: self._on_preset_clicked(value))
+            button.set_tooltip_text(question)
+        actions.add(presets)
+        self._spinner = Gtk.Spinner()
+        actions.add(self._spinner)
+        self._status_lbl = Gtk.Label(label="Ready" if self._backends else "", xalign=0,
+                                     ellipsize=Pango.EllipsizeMode.END)
+        self._status_lbl.get_style_context().add_class("muted-label")
+        actions.pack_start(self._status_lbl, True, True, 0)
         self._ask_btn = Gtk.Button(label="Ask")
+        self._ask_btn.set_tooltip_text("Ask the selected agent (Enter)")
         self._ask_btn.get_style_context().add_class("suggested-action")
         self._ask_btn.set_sensitive(bool(self._backends))
         self._ask_btn.connect("clicked", lambda _b: self._run_query())
-        q_row.pack_start(self._ask_btn, False, False, 0)
-
+        actions.add(self._ask_btn)
         self._cancel_btn = Gtk.Button(label="Cancel")
-        self._cancel_btn.set_sensitive(False)
+        self._cancel_btn.set_no_show_all(True)
         self._cancel_btn.connect("clicked", lambda _b: self._cancel_active())
-        q_row.pack_start(self._cancel_btn, False, False, 0)
-        content.pack_start(q_row, False, False, 0)
+        actions.add(self._cancel_btn)
+        prompt.add(actions)
+        self._split.set_position(198)
 
         # Hardened WebKit2 answer preview
         self._webview = WebKit2.WebView()
+        self._webview.get_user_content_manager().add_style_sheet(preview_fonts())
         settings = self._webview.get_settings()
         settings.set_enable_javascript(True)
         settings.set_allow_universal_access_from_file_urls(False)
@@ -462,34 +590,50 @@ class AskAgentDialog(Gtk.Dialog):
         scrolled = Gtk.ScrolledWindow()
         scrolled.get_style_context().add_class("preview-scrolled")
         scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-        scrolled.set_shadow_type(Gtk.ShadowType.IN)
+        scrolled.set_shadow_type(Gtk.ShadowType.NONE)
+        scrolled.set_min_content_height(90)
         scrolled.add(self._webview)
-        content.pack_start(scrolled, True, True, 0)
+        self._split.pack2(scrolled, True, False)
 
-        # Bottom action buttons
-        bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self._copy_btn = Gtk.Button(label="Copy Answer")
+        bottom = Gtk.Box(spacing=4)
+        bottom.get_style_context().add_class("dialog-footer")
+        self._copy_btn = Gtk.Button(label="Copy", tooltip_text="Copy answer")
+        self._copy_btn.get_accessible().set_name("Copy answer")
         self._copy_btn.set_sensitive(False)
         self._copy_btn.connect("clicked", self._on_copy_answer)
-        bottom.pack_start(self._copy_btn, False, False, 0)
-
-        self._new_tab_btn = Gtk.Button(label="Open in New Tab")
+        bottom.add(self._copy_btn)
+        self._new_tab_btn = Gtk.Button(label="Open in new tab")
         self._new_tab_btn.set_sensitive(False)
         self._new_tab_btn.connect("clicked", self._on_open_new_tab)
-        bottom.pack_start(self._new_tab_btn, False, False, 0)
-
-        close_btn = Gtk.Button(label="Close")
-        close_btn.connect("clicked", lambda _b: self.destroy())
-        bottom.pack_end(close_btn, False, False, 0)
-        content.pack_start(bottom, False, False, 0)
+        bottom.add(self._new_tab_btn)
+        close = Gtk.Button(label="Close")
+        close.connect("clicked", lambda _b: self.destroy())
+        bottom.pack_end(close, False, False, 0)
+        content.add(bottom)
 
         supported_md = ", ".join(f"`{a}`" for a in SUPPORTED_AGENT_IDS)
         self._render_markdown(
-            "_Choose a preset or enter a question to query a local agent CLI._"
-            if self._backends
-            else f"> [!NOTE]\n> No supported local agent CLI ({supported_md}) was detected."
+            "### Ask about this document\n\nChoose a preset or write a question. "
+            "Press **Enter** to ask or **Shift+Enter** for a new line."
+            if self._backends else
+            f"### No local agent found\n\nInstall one of {supported_md} and reopen this window."
         )
         self.show_all()
+        self._question_entry.grab_focus()
+
+    def apply_theme(self, theme_id: str) -> None:
+        if theme_id != self._theme_id:
+            self._theme_id = theme_id
+            self._webview.set_background_color(Gdk.RGBA(*get_webview_bg_rgba(theme_id)))
+            self._render_markdown(self._answer_source)
+
+    def _question_key(self, _widget, event) -> bool:
+        if event.keyval not in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            return False
+        if event.state & Gdk.ModifierType.SHIFT_MASK:
+            return False
+        self._run_query()
+        return True
 
     def _on_backend_changed(self, combo: Gtk.ComboBoxText) -> None:
         backend_id = combo.get_active_id()
@@ -497,6 +641,7 @@ class AskAgentDialog(Gtk.Dialog):
             self._on_agent_selected(backend_id)
 
     def _render_markdown(self, md_text: str) -> None:
+        self._answer_source = md_text
         result = render_document(
             md_text,
             file_path="agent-response.md",
@@ -537,8 +682,8 @@ class AskAgentDialog(Gtk.Dialog):
         decision.ignore()
         return True
 
-    def _on_preset_clicked(self, _btn: Gtk.Button, prompt_text: str) -> None:
-        self._question_entry.set_text(prompt_text)
+    def _on_preset_clicked(self, prompt_text: str) -> None:
+        self._question_entry.get_buffer().set_text(prompt_text)
         self._run_query()
 
     def _run_query(self) -> None:
@@ -547,17 +692,20 @@ class AskAgentDialog(Gtk.Dialog):
             return
         if self._on_agent_selected:
             self._on_agent_selected(backend_id)
-        question = self._question_entry.get_text().strip()
+        buf = self._question_entry.get_buffer()
+        question = buf.get_text(*buf.get_bounds(), True).strip()
         if not question:
             question = PROMPT_PRESETS["summarize"][1]
-            self._question_entry.set_text(question)
+            buf.set_text(question)
 
         self._cancel_active()
+        self._generation += 1
+        generation = self._generation
         self._set_running(True, f"Running {backend_id}…")
 
         def _dispatch(fn: Callable[[], None]) -> None:
             def _idle() -> bool:
-                if not self._destroyed:
+                if not self._destroyed and generation == self._generation:
                     fn()
                 return False
 
@@ -577,7 +725,9 @@ class AskAgentDialog(Gtk.Dialog):
     def _set_running(self, running: bool, status: str) -> None:
         self._status_lbl.set_text(status)
         self._ask_btn.set_sensitive((not running) and bool(self._backends))
-        self._cancel_btn.set_sensitive(running)
+        self._ask_btn.set_visible(not running)
+        self._cancel_btn.set_visible(running)
+        self._status_lbl.set_tooltip_text(status)
         if running:
             self._spinner.start()
         else:
@@ -594,10 +744,14 @@ class AskAgentDialog(Gtk.Dialog):
     def _handle_error(self, message: str) -> None:
         self._active_handle = None
         self._set_running(False, "Error")
+        self._last_answer = ""
+        self._copy_btn.set_sensitive(False)
+        self._new_tab_btn.set_sensitive(False)
         self._render_markdown(f"> [!CAUTION]\n> **Agent Error**\n>\n> {message}")
 
     def _cancel_active(self) -> None:
         if self._active_handle is not None:
+            self._generation += 1
             self._active_handle.cancel()
             self._active_handle = None
             self._set_running(False, "Cancelled")
@@ -619,6 +773,7 @@ class AskAgentDialog(Gtk.Dialog):
     def _on_destroy(self, _widget: Gtk.Widget) -> None:
         self._destroyed = True
         if self._active_handle is not None:
+            self._generation += 1
             self._active_handle.cancel()
             self._active_handle = None
 
@@ -642,7 +797,7 @@ class DiffPickerDialog(Gtk.Dialog):
             transient_for=parent,
             modal=True,
         )
-        self.get_style_context().add_class("markveil-window")
+        _dialog_layout(self, 470, 440)
         self.add_buttons(
             "_Cancel",
             Gtk.ResponseType.CANCEL,
@@ -650,16 +805,14 @@ class DiffPickerDialog(Gtk.Dialog):
             Gtk.ResponseType.ACCEPT,
         )
         self.set_default_response(Gtk.ResponseType.ACCEPT)
-        self.set_default_size(460, -1)
+        self.get_widget_for_response(Gtk.ResponseType.ACCEPT).get_style_context().add_class("suggested-action")
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.get_content_area().pack_start(scroll, True, True, 0)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=18)
+        scroll.add(content)
+        content.add(_field_label("Compare against", "form-title"))
 
-        content = self.get_content_area()
-        content.set_spacing(10)
-        content.set_margin_top(12)
-        content.set_margin_bottom(12)
-        content.set_margin_start(14)
-        content.set_margin_end(14)
-
-        hint = "Choose Mark reviewed first" if current_file else "Open a file first"
+        hint = "Mark a revision first" if current_file else "Open a file first"
         self._radio_reviewed = Gtk.RadioButton.new_with_label_from_widget(
             None, f"Since reviewed  ·  {reviewed_label or hint}"
         )
@@ -667,19 +820,19 @@ class DiffPickerDialog(Gtk.Dialog):
         content.pack_start(self._radio_reviewed, False, False, 0)
 
         self._radio_rev = Gtk.RadioButton.new_with_label_from_widget(
-            self._radio_reviewed, "Compare with Last Watched Revision"
+            self._radio_reviewed, "Last watched revision"
         )
         self._radio_rev.set_sensitive(has_revisions)
         content.pack_start(self._radio_rev, False, False, 0)
 
         self._radio_git = Gtk.RadioButton.new_with_label_from_widget(
-            self._radio_rev, "Compare Current File with Git HEAD"
+            self._radio_rev, "Current file in Git HEAD"
         )
         self._radio_git.set_sensitive(bool(current_file))
         content.pack_start(self._radio_git, False, False, 0)
 
         self._radio_files = Gtk.RadioButton.new_with_label_from_widget(
-            self._radio_rev, "Compare Two Files…"
+            self._radio_rev, "Two files"
         )
         content.pack_start(self._radio_files, False, False, 0)
 
@@ -695,7 +848,7 @@ class DiffPickerDialog(Gtk.Dialog):
         self._files_grid = Gtk.Grid(column_spacing=8, row_spacing=6)
         self._files_grid.set_margin_start(22)
 
-        lbl_a = Gtk.Label(label="Before (A):")
+        lbl_a = Gtk.Label(label="Before")
         lbl_a.set_xalign(0.0)
         self._chooser_a = Gtk.FileChooserButton(
             title="Select Base File (Before)",
@@ -703,7 +856,7 @@ class DiffPickerDialog(Gtk.Dialog):
         )
         self._chooser_a.set_hexpand(True)
 
-        lbl_b = Gtk.Label(label="After (B):")
+        lbl_b = Gtk.Label(label="After")
         lbl_b.set_xalign(0.0)
         self._chooser_b = Gtk.FileChooserButton(
             title="Select Target File (After)",
@@ -721,25 +874,32 @@ class DiffPickerDialog(Gtk.Dialog):
 
         # Layout mode
         mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        mode_row.set_margin_top(6)
-        mode_lbl = Gtk.Label(label="Layout:")
+        content.add(Gtk.Separator(margin_top=8, margin_bottom=6))
+        mode_lbl = Gtk.Label(label="Layout")
         mode_lbl.get_style_context().add_class("muted-label")
         mode_row.pack_start(mode_lbl, False, False, 0)
 
         self._mode_combo = Gtk.ComboBoxText()
-        self._mode_combo.append("unified", "Unified Diff")
-        self._mode_combo.append("split", "Side-by-Side")
+        self._mode_combo.append("unified", "Unified")
+        self._mode_combo.append("split", "Side by side")
+        self._mode_combo.get_accessible().set_name("Comparison layout")
         self._mode_combo.set_active(0)
         mode_row.pack_start(self._mode_combo, True, True, 0)
         content.pack_start(mode_row, False, False, 0)
 
         for rb in (self._radio_reviewed, self._radio_rev, self._radio_git, self._radio_files):
+            rb.get_child().set_line_wrap(True)
+            rb.get_child().set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
             rb.connect("toggled", self._sync_file_pickers)
+        self._files_grid.set_no_show_all(True)
+        for child in self._files_grid.get_children():
+            child.show_all()
         self._sync_file_pickers()
         self.show_all()
 
     def _sync_file_pickers(self, *_args: object) -> None:
         self._files_grid.set_sensitive(self._radio_files.get_active())
+        self._files_grid.set_visible(self._radio_files.get_active())
 
     def get_selection(self) -> dict[str, str | None]:
         if self._radio_reviewed.get_active():
@@ -770,42 +930,63 @@ class PreferencesDialog(Gtk.Dialog):
             transient_for=parent,
             modal=True,
         )
-        self.get_style_context().add_class("markveil-window")
-        self.add_buttons(
-            "_Cancel",
-            Gtk.ResponseType.CANCEL,
-            "Apply",
-            Gtk.ResponseType.ACCEPT,
-        )
+        _dialog_layout(self, 504, 570)
+        self.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Apply", Gtk.ResponseType.ACCEPT)
         self.set_default_response(Gtk.ResponseType.ACCEPT)
         self.get_widget_for_response(Gtk.ResponseType.ACCEPT).get_style_context().add_class("suggested-action")
-        self.set_default_size(480, -1)
 
-        content = self.get_content_area()
-        content.set_spacing(10)
-        content.set_margin_top(14)
-        content.set_margin_bottom(14)
-        content.set_margin_start(16)
-        content.set_margin_end(16)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.get_content_area().pack_start(scroll, True, True, 0)
+        form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11, margin=20)
+        scroll.add(form)
 
-        grid = Gtk.Grid(column_spacing=16, row_spacing=12)
+        def section(text):
+            if form.get_children():
+                form.add(Gtk.Separator(margin_top=7, margin_bottom=4))
+            form.add(_field_label(text, "form-title"))
 
-        # Theme
-        row = 0
-        grid.attach(self._make_label("Theme"), 0, row, 1, 1)
-        self._theme_combo = Gtk.ComboBoxText()
-        self._theme_combo.append("auto", "Auto (Follow System)")
-        for tid in THEME_ORDER:
-            self._theme_combo.append(tid, THEMES[tid].name)
-        self._theme_combo.set_active_id(config.theme)
-        self._theme_combo.set_hexpand(True)
-        grid.attach(self._theme_combo, 1, row, 1, 1)
+        def option(text, enabled):
+            row = Gtk.Box(spacing=12)
+            label = _field_label(text)
+            row.pack_start(label, True, True, 0)
+            control = Gtk.Switch(active=enabled, valign=Gtk.Align.CENTER)
+            control.get_accessible().set_name(text)
+            label.set_mnemonic_widget(control)
+            row.add(control)
+            form.add(row)
+            return control
 
-        # Preferred local agent
-        row += 1
-        grid.attach(self._make_label("Preferred local agent"), 0, row, 1, 1)
+        section("Appearance")
+        theme = Gtk.Box(spacing=16)
+        theme.pack_start(_field_label("Theme"), True, True, 0)
+        self._theme_combo = ThemeMenu(config.theme)
+        theme.add(self._theme_combo)
+        form.add(theme)
+        self._status_bar_switch = option("Show status bar", config.status_bar_visible)
+
+        section("Editor and preview")
+        self._vim_navigation_switch = option("Vim navigation in preview", config.vim_navigation)
+        self._vim_editing_switch = option("Vim editing · Normal and Insert", config.vim_editing)
+        self._remote_img_switch = option("Allow remote images by default", config.allow_remote_images)
+        self._remote_img_switch.set_tooltip_text("Load images from remote servers when a document opens")
+
+        css = Gtk.Box(spacing=4)
+        self._css_path_entry = Gtk.Entry(width_chars=10, placeholder_text="Custom preview CSS")
+        self._css_path_entry.get_accessible().set_name("Custom CSS file")
+        self._css_path_entry.set_text(config.custom_css_path or "")
+        css.pack_start(search_field(self._css_path_entry), True, True, 0)
+        browse = icon_button("markveil-folder-symbolic", "Browse for a CSS file")
+        browse.connect("clicked", self._browse_css)
+        css.add(browse)
+        clear = icon_button("edit-clear-symbolic", "Clear custom CSS")
+        clear.connect("clicked", lambda _b: self._css_path_entry.set_text(""))
+        css.add(clear)
+        form.add(css)
+
+        section("Preferred local agent")
         self._agent_combo = Gtk.ComboBoxText()
-        self._agent_combo.append("auto", "Auto (First Available)")
+        self._agent_combo.get_accessible().set_name("Preferred local agent")
+        self._agent_combo.append("auto", "First available")
         installed_by_id = {b.id: b for b in detect_installed_agents()}
         seen_ids: set[str] = {"auto"}
         for b in installed_by_id.values():
@@ -820,71 +1001,11 @@ class PreferencesDialog(Gtk.Dialog):
             self._agent_combo.append(config.preferred_agent, config.preferred_agent)
         if not self._agent_combo.set_active_id(config.preferred_agent or "auto"):
             self._agent_combo.set_active_id("auto")
-        self._agent_combo.set_hexpand(True)
-        grid.attach(self._agent_combo, 1, row, 1, 1)
-
-        # Preview Vim navigation
-        row += 1
-        vim_navigation_label = self._make_label("Preview Vim navigation")
-        grid.attach(vim_navigation_label, 0, row, 1, 1)
-        self._vim_navigation_switch = Gtk.Switch()
-        self._vim_navigation_switch.set_active(config.vim_navigation)
-        self._vim_navigation_switch.set_halign(Gtk.Align.END)
-        self._vim_navigation_switch.get_accessible().set_name(vim_navigation_label.get_text())
-        grid.attach(self._vim_navigation_switch, 1, row, 1, 1)
-
-        # Vim editing
-        row += 1
-        vim_editing_label = self._make_label("Vim editing (Normal / Insert)")
-        grid.attach(vim_editing_label, 0, row, 1, 1)
-        self._vim_editing_switch = Gtk.Switch()
-        self._vim_editing_switch.set_active(config.vim_editing)
-        self._vim_editing_switch.set_halign(Gtk.Align.END)
-        self._vim_editing_switch.get_accessible().set_name(vim_editing_label.get_text())
-        grid.attach(self._vim_editing_switch, 1, row, 1, 1)
-
-        # Remote images
-        row += 1
-        grid.attach(self._make_label("Allow remote images by default"), 0, row, 1, 1)
-        self._remote_img_switch = Gtk.Switch()
-        self._remote_img_switch.set_active(config.allow_remote_images)
-        self._remote_img_switch.set_halign(Gtk.Align.END)
-        grid.attach(self._remote_img_switch, 1, row, 1, 1)
-
-        # Status bar
-        row += 1
-        grid.attach(self._make_label("Show bottom status bar"), 0, row, 1, 1)
-        self._status_bar_switch = Gtk.Switch()
-        self._status_bar_switch.set_active(config.status_bar_visible)
-        self._status_bar_switch.set_halign(Gtk.Align.END)
-        grid.attach(self._status_bar_switch, 1, row, 1, 1)
-
-        # Custom CSS file
-        row += 1
-        grid.attach(self._make_label("Custom CSS file"), 0, row, 1, 1)
-        css_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self._css_path_entry = Gtk.Entry()
-        self._css_path_entry.set_text(config.custom_css_path or "")
-        self._css_path_entry.set_placeholder_text("Optional .css path…")
-        css_box.pack_start(self._css_path_entry, True, True, 0)
-
-        browse_btn = Gtk.Button(label="Browse…")
-        browse_btn.connect("clicked", self._browse_css)
-        css_box.pack_start(browse_btn, False, False, 0)
-
-        clear_btn = Gtk.Button(label="Clear")
-        clear_btn.connect("clicked", lambda _b: self._css_path_entry.set_text(""))
-        css_box.pack_start(clear_btn, False, False, 0)
-
-        grid.attach(css_box, 1, row, 1, 1)
-        content.pack_start(grid, True, True, 0)
+        for cell in self._agent_combo.get_cells():
+            if isinstance(cell, Gtk.CellRendererText):
+                cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+        form.add(self._agent_combo)
         self.show_all()
-
-    @staticmethod
-    def _make_label(text: str) -> Gtk.Label:
-        lbl = Gtk.Label(label=text)
-        lbl.set_xalign(0.0)
-        return lbl
 
     def _browse_css(self, _btn: Gtk.Button) -> None:
         fc = Gtk.FileChooserNative.new(
@@ -935,19 +1056,27 @@ class ShortcutsDialog(Gtk.Dialog):
                 ("Ctrl+Shift+S", "Save document as…"),
                 ("Ctrl+P", "Print / Export PDF"),
                 ("Ctrl+Shift+C", "Copy current file path"),
-                ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"),
+                ("Ctrl+Tab", "Next tab"),
+                ("Ctrl+Shift+Tab", "Previous tab"),
+                ("Alt+Up / Alt+Down", "Move the focused document in the sidebar"),
                 ("Ctrl+Q", "Quit"),
             ],
         ),
         (
             "Views and navigation",
             [
-                ("Alt+1 / Alt+2 / Alt+3", "Documents / Message Boards / Live Clipboard"),
+                ("Ctrl+K", "Search Markveil · # heading · : line"),
+                ("Ctrl+Shift+P", "Search commands"),
+                ("Alt+Home", "Home · Esc returns to the document"),
+                ("Alt+1", "Documents"),
+                ("Alt+2", "Message Boards"),
+                ("Alt+3", "Live Clipboard"),
                 ("Ctrl+E", "Cycle Preview / Split / Edit"),
                 ("Ctrl+\\", "Toggle Split view"),
                 ("Ctrl+R", "Reload from disk / refresh"),
                 ("Ctrl+B / F9", "Toggle sidebar"),
-                ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom in / out / reset"),
+                ("Ctrl++ / Ctrl+-", "Zoom in / out"),
+                ("Ctrl+0", "Reset zoom"),
                 ("Alt+Left / Alt+Right", "Back / forward link history"),
                 ("j / k / d / u / gg / G", "Vim scroll in Preview"),
                 ("i / Esc", "Enter Insert / Normal mode in the Vim editor"),
@@ -967,9 +1096,20 @@ class ShortcutsDialog(Gtk.Dialog):
                 ("Ctrl+Shift+W", "Toggle Agent Watch Mode"),
                 ("Ctrl+D", "Open Visual Diff picker"),
                 ("Ctrl+Shift+A", "Ask Local Agent"),
-                ("Ctrl+T", "Cycle Theme (Folio / Paper / Obsidian / Sepia / Nordic)"),
+                ("Ctrl+T", "Cycle through themes"),
                 ("Super+Shift+M", "Global Clipboard Studio launcher"),
                 ("Ctrl+? / F1", "Show keyboard shortcuts"),
+            ],
+        ),
+        (
+            "Clipboard History and Live Clipboard",
+            [
+                ("Ctrl+F", "Search clips"),
+                ("Alt+T", "Filter clips by type"),
+                ("Space / Alt+P", "Preview the selected clip"),
+                ("Alt+Left / Alt+Right", "Previous / next clip in preview"),
+                ("Enter", "Copy the selected clip"),
+                ("Ctrl+Enter", "Review a batch in Select clips"),
             ],
         ),
     )
@@ -980,34 +1120,62 @@ class ShortcutsDialog(Gtk.Dialog):
             transient_for=parent,
             modal=True,
         )
-        self.get_style_context().add_class("markveil-window")
-        close = self.add_button("Close", Gtk.ResponseType.CLOSE)
-        close.set_margin_end(12)
-        close.set_margin_top(8)
-        close.set_margin_bottom(8)
-        self.set_default_size(580, 540)
+        _dialog_layout(self, 560, 570)
+        self.add_button("Close", Gtk.ResponseType.CLOSE)
+        content = self.get_content_area()
+        self._filter = Gtk.SearchEntry(placeholder_text="Find a shortcut or command")
+        self._filter.get_accessible().set_name("Search shortcuts")
+        field = search_field(self._filter)
+        field.set_margin_top(14)
+        field.set_margin_start(18)
+        field.set_margin_end(18)
+        field.set_margin_bottom(6)
+        content.add(field)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        content.pack_start(scroll, True, True, 0)
+        groups = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                         margin_start=20, margin_end=20, margin_bottom=16)
+        scroll.add(groups)
+        self._commands = []
+        for title, commands in self._GROUPS:
+            section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            section.get_style_context().add_class("form-section")
+            section.add(_field_label(title, "form-title"))
+            items = []
+            for keys, description in commands:
+                row = Gtk.Box(spacing=12)
+                row.pack_start(_field_label(description), True, True, 0)
+                shortcut = Gtk.Label(label=keys, valign=Gtk.Align.CENTER)
+                shortcut.get_style_context().add_class("shortcut-key")
+                row.add(shortcut)
+                section.add(row)
+                items.append((row, f"{title} {description} {keys}".casefold()))
+            groups.add(section)
+            self._commands.append((section, items))
+        self._empty = _field_label("No matching shortcuts", "muted-label")
+        self._empty.set_no_show_all(True)
+        self._empty.set_margin_top(16)
+        groups.add(self._empty)
 
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        def filter_commands(entry):
+            query = entry.get_text().strip().casefold().split()
+            count = 0
+            for section, items in self._commands:
+                found = False
+                for row, text in items:
+                    match = all(part in text for part in query)
+                    row.set_visible(match)
+                    found |= match
+                    count += int(match)
+                section.set_visible(found)
+            self._empty.set_visible(not count)
+            scroll.get_vadjustment().set_value(0)
 
-        grid = Gtk.Grid(column_spacing=18, row_spacing=6, margin=16)
-        row = 0
-        for group_title, items in self._GROUPS:
-            hdr = Gtk.Label(label=group_title, xalign=0, margin_top=12 if row else 0, margin_bottom=6)
-            hdr.get_style_context().add_class("shortcut-title")
-            grid.attach(hdr, 0, row, 2, 1)
-            row += 1
-            for keys, desc in items:
-                kl = Gtk.Label(label=keys, halign=Gtk.Align.START)
-                kl.get_style_context().add_class("shortcut-key")
-                dl = Gtk.Label(label=desc, wrap=True, xalign=0, hexpand=True)
-                grid.attach(kl, 0, row, 1, 1)
-                grid.attach(dl, 1, row, 1, 1)
-                row += 1
-
-        scrolled.add(grid)
-        self.get_content_area().pack_start(scrolled, True, True, 0)
+        self._filter.connect("changed", filter_commands)
+        self._filter.connect("stop-search", lambda entry: entry.set_text("") if entry.get_text()
+                             else self.response(Gtk.ResponseType.CLOSE))
         self.show_all()
+        self._filter.grab_focus()
 
 
 # ---------------------------------------------------------------------------
@@ -1026,7 +1194,7 @@ class CommentEditorDialog(Gtk.Dialog):
         title: str = "Add Review Comment",
     ) -> None:
         super().__init__(title=title, transient_for=parent, modal=True)
-        self.get_style_context().add_class("markveil-window")
+        _dialog_layout(self, 470, 440)
         self.add_buttons(
             "_Cancel",
             Gtk.ResponseType.CANCEL,
@@ -1034,84 +1202,62 @@ class CommentEditorDialog(Gtk.Dialog):
             Gtk.ResponseType.ACCEPT,
         )
         self.set_default_response(Gtk.ResponseType.ACCEPT)
-        self.set_default_size(480, 340)
 
         self._save_btn = self.get_widget_for_response(Gtk.ResponseType.ACCEPT)
         if self._save_btn is not None:
             self._save_btn.get_style_context().add_class("suggested-action")
+        fit_dialog_width(self)
 
         content = self.get_content_area()
-        content.set_spacing(8)
-        content.set_margin_top(12)
-        content.set_margin_bottom(12)
-        content.set_margin_start(14)
-        content.set_margin_end(14)
-
-        # Editable Section / Heading
-        sec_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        sec_lbl = Gtk.Label(label="Section", xalign=0.0)
-        sec_lbl.get_style_context().add_class("sidebar-section-title")
-        sec_row.pack_start(sec_lbl, False, False, 0)
-
-        self._heading_entry = Gtk.Entry()
+        form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                       margin_top=15, margin_bottom=12, margin_start=18, margin_end=18)
+        content.pack_start(form, True, True, 0)
+        section = Gtk.Box(spacing=16)
+        section.add(_field_label("Section", "sidebar-section-title"))
+        self._heading_entry = Gtk.Entry(width_chars=10, placeholder_text="Heading")
         self._heading_entry.set_text((heading or "").strip() or "Document")
-        self._heading_entry.set_placeholder_text("Section or heading name…")
-        sec_row.pack_start(self._heading_entry, True, True, 0)
-        content.pack_start(sec_row, False, False, 0)
+        self._heading_entry.get_accessible().set_name("Section or heading")
+        section.pack_start(self._heading_entry, True, True, 0)
+        form.add(section)
 
-        # Optional Quote field
-        quote_lbl = Gtk.Label(label="Quote (optional)", xalign=0.0)
-        quote_lbl.get_style_context().add_class("sidebar-section-title")
-        content.pack_start(quote_lbl, False, False, 0)
+        self._split = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, wide_handle=True)
+        self._split.get_style_context().add_class("editor-divider")
+        self._split.get_accessible().set_name("Quote and feedback")
+        form.pack_start(self._split, True, True, 0)
 
-        quote_scrolled = Gtk.ScrolledWindow()
-        quote_scrolled.set_shadow_type(Gtk.ShadowType.IN)
-        quote_scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        quote_scrolled.set_min_content_height(46)
-        quote_scrolled.set_max_content_height(78)
+        def field(name, text, hint):
+            group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7,
+                            margin_top=4, margin_bottom=6)
+            row = Gtk.Box(spacing=8)
+            row.pack_start(_field_label(name, "sidebar-section-title"), True, True, 0)
+            row.add(_field_label(hint, "muted-label"))
+            group.add(row)
+            scrolled = Gtk.ScrolledWindow(min_content_height=50)
+            scrolled.get_style_context().add_class("text-field")
+            view = Gtk.TextView(left_margin=11, right_margin=11, top_margin=9, bottom_margin=9,
+                                wrap_mode=Gtk.WrapMode.WORD_CHAR)
+            view.get_accessible().set_name(name)
+            view.get_buffer().set_text(text)
+            scrolled.add(view)
+            group.pack_start(scrolled, True, True, 0)
+            return group, view
 
-        self._quote_view = Gtk.TextView(left_margin=10, right_margin=10, top_margin=8, bottom_margin=8)
-        self._quote_view.get_accessible().set_name("Quote")
-        self._quote_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        self._quote_view.get_buffer().set_text((quote or "").strip())
-        quote_scrolled.add(self._quote_view)
-        content.pack_start(quote_scrolled, False, False, 0)
-
-        # Feedback field
-        fb_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        fb_lbl = Gtk.Label(label="Feedback", xalign=0.0)
-        fb_lbl.get_style_context().add_class("sidebar-section-title")
-        fb_hdr.pack_start(fb_lbl, True, True, 0)
-
-        shortcut_lbl = Gtk.Label(label="Ctrl+Enter to save", xalign=1.0)
-        shortcut_lbl.get_style_context().add_class("muted-label")
-        fb_hdr.pack_end(shortcut_lbl, False, False, 0)
-        content.pack_start(fb_hdr, False, False, 0)
-
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_shadow_type(Gtk.ShadowType.IN)
-        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scrolled.set_min_content_height(100)
-
-        self._textview = Gtk.TextView(left_margin=10, right_margin=10, top_margin=8, bottom_margin=8)
-        self._textview.get_accessible().set_name("Feedback")
-        self._textview.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        self._textview.get_buffer().set_text(initial_feedback)
+        excerpt, self._quote_view = field("Quote", (quote or "").strip(), "Optional")
+        feedback, self._textview = field("Feedback", initial_feedback, "Ctrl+Enter to save")
+        self._split.pack1(excerpt, False, False)
+        self._split.pack2(feedback, True, False)
+        self._split.set_position(130 if quote else 91)
         self._textview.get_buffer().connect("changed", self._sync_validation)
-        scrolled.add(self._textview)
-        content.pack_start(scrolled, True, True, 0)
-
-        self._validation_lbl = Gtk.Label(
-            label="Enter review feedback to enable saving.",
-            xalign=0.0,
-        )
-        self._validation_lbl.get_style_context().add_class("muted-label")
-        content.pack_start(self._validation_lbl, False, False, 0)
+        self._validation_lbl = _field_label("Add feedback to save this comment.", "muted-label")
+        self._validation_lbl.set_no_show_all(True)
+        form.add(self._validation_lbl)
 
         self.connect("key-press-event", self._on_key_press)
+        # Keep the quoted source selected. A transient focus on the heading
+        # entry would claim the X11 primary selection before the dialog opens.
+        self.set_focus(self._textview)
         self.show_all()
         self._sync_validation()
-        self._textview.grab_focus()
 
     def _on_key_press(self, _widget: Gtk.Widget, event: Gdk.EventKey) -> bool:
         state = event.state & Gtk.accelerator_get_default_mod_mask()

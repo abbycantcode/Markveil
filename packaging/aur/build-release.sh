@@ -21,8 +21,21 @@ pacman -Qkk markveil | grep '0 altered files'
 test "$(mdv --version)" = "Markveil $version"
 (
     cd "src/Markveil-$version"
-    for file in README.md docs/{demo/*,screenshots/*,release-media.json,clipboard-history-verification.md,message-boards.md}; do
+    for file in README.md assets/icons/markveil.svg assets/vendor/geist/OFL.txt \
+            docs/{demo/*,screenshots/*,release-media.json,clipboard-history-verification.md,message-boards.md,appearance.md}; do
         cmp "$file" "/usr/share/doc/markveil/$file"
+    done
+    for file in assets/{artwork/horizon.svg,styles/*,icons/*-symbolic.svg,vendor/geist/*}; do
+        cmp "$file" "/usr/share/markveil/$file"
+    done
+    for entry in dev.abby.markveil{,.history}.desktop md-viewer-clipboard.desktop; do
+        cmp "$entry" "/usr/share/applications/$entry"
+    done
+    for icon in markveil markveil-history; do
+        cmp "assets/icons/$icon.svg" "/usr/share/icons/hicolor/scalable/apps/$icon.svg"
+        for size in 48 128 256; do
+            cmp "assets/icons/$icon-$size.png" "/usr/share/icons/hicolor/${size}x${size}/apps/$icon.png"
+        done
     done
 )
 install -m644 "${packages[0]}" /release/

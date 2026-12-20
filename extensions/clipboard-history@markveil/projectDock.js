@@ -60,10 +60,12 @@ function createMark() {
     return {actor, label, status};
 }
 
-function updateMark({actor, label, status}, project, fontSize, iconSize, inStack = false) {
-    const color = project.recording ? '#c22137' : inStack ? 'transparent' : '#35363a';
-    actor.style = `background-color: ${color}; color: white; border-radius: 4px;
-        spacing: 1px; padding: 0 2px; font-weight: bold; font-size: ${fontSize}px;`;
+function updateMark({actor, label, status}, project, fontSize, iconSize) {
+    const recording = project.recording
+        ? 'background-color: #ff9ca9; color: #3c1721;'
+        : 'background-color: #323641; color: #f1f3f8;';
+    actor.style = `${recording} border-radius: 5px; spacing: 2px; padding: 1px 3px;
+        font-weight: 600; font-size: ${fontSize}px;`;
     label.text = project.mark;
     status.icon_size = iconSize;
     status.icon_name = project.recording ? 'media-playback-stop-symbolic' : 'media-playback-start-symbolic';
@@ -82,8 +84,8 @@ class ProjectStack extends Dash.DashItemContainer {
         this._menuRows = [];
         this._hoverTimeout = 0;
         this._markLayout = new Clutter.GridLayout({
-            column_spacing: 1,
-            row_spacing: 1,
+            column_spacing: 2,
+            row_spacing: 2,
             column_homogeneous: true,
         });
         this._markBox = new St.Widget({
@@ -148,9 +150,11 @@ class ProjectStack extends Dash.DashItemContainer {
         const active = projects.find(project => project.recording);
         const activeName = active && (projects.some(project => project !== active && project.title === active.title)
             ? `${active.title} (${active.mark})` : active.title);
-        this.setLabelText(allPaused ? 'All capture paused' :
+        const label = allPaused ? 'All capture paused' :
             projects.length === 1 ? `${first.title} · ${recordingAction(first.recording)}` :
-            `Clipboard projects · ${active ? `Recording ${activeName}` : 'Paused'}`);
+            `Clipboard projects · ${active ? `Recording ${activeName}` : 'Paused'}`;
+        this.setLabelText(label);
+        this.child.accessible_name = label;
         if (this.label.visible)
             this.showLabel();
 
@@ -188,7 +192,7 @@ class ProjectStack extends Dash.DashItemContainer {
         this._markBox.destroy_all_children();
         this._columns = this._columnCount();
         this._markBox.style = this._projects.length > 1
-            ? 'padding: 1px; border: 1px solid #56585b; border-radius: 6px; background-color: #35363a;'
+            ? 'padding: 1px; border-radius: 6px;'
             : 'padding: 0;';
         this._marks = this._projects.map((_, index) => {
             const mark = createMark();
@@ -201,7 +205,7 @@ class ProjectStack extends Dash.DashItemContainer {
         const single = this._projects.length === 1;
         const fontSize = Math.max(10, Math.min(single ? 17 : 13, Math.round(this._iconSize * 0.36)));
         const iconSize = Math.max(8, fontSize - (single ? 0 : 2));
-        this._marks.forEach((mark, index) => updateMark(mark, this._projects[index], fontSize, iconSize, !single));
+        this._marks.forEach((mark, index) => updateMark(mark, this._projects[index], fontSize, iconSize));
     }
 
     _openMenu() {

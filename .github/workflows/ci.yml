@@ -51,6 +51,8 @@ jobs:
             gir1.2-gtk-3.0 \
             gir1.2-webkit2-4.1 \
             gir1.2-gtksource-3.0 \
+            librsvg2-common \
+            adwaita-icon-theme \
             python3-pygments \
             python3-markdown \
             python3-yaml \
@@ -91,7 +93,7 @@ jobs:
         if: steps.plan.outputs.mode != 'skip'
         run: |
           sudo apt-get install -y --no-install-recommends ffmpeg x11-xserver-utils \
-            fonts-noto-core fonts-dejavu-core adwaita-icon-theme librsvg2-common
+            fonts-noto-core fonts-dejavu-core
 
       - name: Capture candidate media or verify the merged release
         id: media

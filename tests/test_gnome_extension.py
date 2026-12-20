@@ -1,10 +1,57 @@
-"""Exercise the Shell lock watcher without a live desktop or real clipboard."""
+"""Exercise GNOME Shell signal handlers without a live desktop or real clipboard."""
 
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_clipboard_owner_exit_does_not_repeat_a_copy():
+    module = Path(__file__).resolve().parents[1] / "extensions/clipboard-history@markveil/clipboardOwner.js"
+    subprocess.run(
+        ["node", "--input-type=module"],
+        input=module.read_text(encoding="utf-8") + """
+import assert from 'node:assert/strict';
+
+const clipboard = 1;
+class Memory {}
+const meta = {SelectionType: {SELECTION_CLIPBOARD: clipboard}, SelectionSourceMemory: Memory};
+const before = new Set();
+const after = new Set();
+const selection = {
+    connect(name, fn) { before.add(fn); return fn; },
+    connect_after(name, fn) { after.add(fn); return fn; },
+    disconnect(fn) { before.delete(fn); after.delete(fn); },
+};
+function emit(type, source, saved = false) {
+    for (const fn of before) fn(selection, type, source);
+    // Mutter's earlier after-handler replaces a departing owner synchronously.
+    if (saved) emit(type, new Memory());
+    for (const fn of after) fn(selection, type, source);
+}
+const changes = [];
+const stop = watchClipboard(selection, meta, source => changes.push(source));
+const first = {text: 'repeat'};
+const second = {text: 'repeat'};
+emit(0, first);
+emit(clipboard, first);
+emit(clipboard, null, true);
+assert.deepEqual(changes, [first]);
+emit(clipboard, second);
+emit(clipboard, null, true);
+assert.deepEqual(changes, [first, second]);
+// A real clear and an independent Shell copy must still reach the observer.
+emit(clipboard, null);
+const direct = new Memory();
+emit(clipboard, direct);
+assert.deepEqual(changes, [first, second, null, direct]);
+stop();
+assert.equal(before.size + after.size, 0);
+""",
+        text=True, check=True, timeout=10,
+    )
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")

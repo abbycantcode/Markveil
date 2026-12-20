@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import quote
+
+if TYPE_CHECKING:
+    from pygments.style import Style
 
 
 @dataclass(frozen=True)
@@ -14,7 +19,6 @@ class ThemeSpec:
     id: str
     name: str
     is_dark: bool
-    pygments_style: str
 
     # Core surfaces & typography
     bg: str
@@ -90,297 +94,157 @@ class ThemeSpec:
     scrollbar_thumb: str
     scrollbar_thumb_hover: str
 
+    # Editor and syntax inks. Shared by GtkSourceView, Pygments and the
+    # structured viewer so switching mode doesn't change the meaning of color.
+    editor_bg: str
+    current_line: str
+    syntax_keyword: str
+    syntax_string: str
+    syntax_number: str
+    syntax_function: str
+    syntax_type: str
+    syntax_comment: str
 
-THEME_ORDER: tuple[str, ...] = ("folio", "paper", "obsidian", "sepia", "nordic")
 
-THEMES: dict[str, ThemeSpec] = {
-    "paper": ThemeSpec(
-        id="paper",
-        name="Paper",
-        is_dark=False,
-        pygments_style="friendly",
-        bg="#FCFCFA",
-        surface="#F4F3EE",
-        surface_alt="#ECEAE3",
-        text="#18181B",
-        heading="#09090B",
-        muted="#52525B",
-        border="#E4E3DD",
-        border_subtle="#EEEDE8",
-        border_strong="#C9C7BE",
-        accent="#0F52BA",
-        accent_hover="#0B3D8C",
-        accent_soft="rgba(15, 82, 186, 0.08)",
-        accent_border="rgba(15, 82, 186, 0.24)",
-        accent_contrast="#FFFFFF",
-        selection_bg="rgba(15, 82, 186, 0.16)",
-        selection_text="#09090B",
-        code_inline_bg="#F1F0EA",
-        code_bg="#F4F3EE",
-        kbd_bg="#F4F3EE",
-        kbd_border="#D4D2C8",
-        mark_bg="#FEF3C7",
-        mark_text="#18181B",
-        watch_bg_rest="rgba(15, 82, 186, 0.045)",
-        note_fg="#0F52BA",
-        note_bg="#F1F5FC",
-        tip_fg="#166534",
-        tip_bg="#F0F8F3",
-        important_fg="#5B3782",
-        important_bg="#F6F2FA",
-        warning_fg="#8A4B08",
-        warning_bg="#FCF6EC",
-        caution_fg="#B42318",
-        caution_bg="#FDF2F1",
-        diff_add_bg="#EAF6EE",
-        diff_add_word_bg="#C6EBD1",
-        diff_add_fg="#14532D",
-        diff_add_gutter="#DCF0E3",
-        diff_del_bg="#FBECEB",
-        diff_del_word_bg="#F5C9C6",
-        diff_del_fg="#991B1B",
-        diff_del_gutter="#F7DDDB",
-        diff_hunk_bg="#EEF2F8",
-        diff_hunk_fg="#0F52BA",
-        valid_fg="#166534",
-        valid_bg="#EAF6EE",
-        valid_border="#B7DFC5",
-        invalid_fg="#B42318",
-        invalid_bg="#FBECEB",
-        invalid_border="#F2C0BC",
-        json_key="#0F52BA",
-        json_string="#166534",
-        json_number="#9A3412",
-        json_bool="#5B3782",
-        json_null="#52525B",
-        scrollbar_thumb="rgba(82, 82, 91, 0.25)",
-        scrollbar_thumb_hover="rgba(82, 82, 91, 0.45)",
+def _mix(base: str, ink: str, coverage: float) -> str:
+    """Precompose a tint once. GTK, source XML and WebKit get identical opaque RGB."""
+    src, dest = bytes.fromhex(base[1:]), bytes.fromhex(ink[1:])
+    return "#" + bytes(round(a + (b - a) * coverage) for a, b in zip(src, dest)).hex().upper()
+
+
+def _palette(
+    key: str, name: str, *, dark: bool = True,
+    canvas: str, panel: str, hover: str, ink: str, title: str, muted: str,
+    accent: str, line: str, selection: str, blue: str, green: str, violet: str,
+    amber: str, red: str, cyan: str, keyword: str | None = None,
+    string: str | None = None, number: str | None = None, function: str | None = None,
+) -> ThemeSpec:
+    """Translate the characteristic colors of an edition into component roles."""
+    def tint(ink: str, amount: float = 0.09) -> str:
+        return _mix(canvas, ink, amount)
+
+    border = tint(ink, 0.16 if dark else 0.14)
+    strong = tint(ink, 0.33)
+    add, remove = tint(green), tint(red)
+    active = tint(accent, 0.14 if dark else 0.115)
+    return ThemeSpec(
+        id=key, name=name, is_dark=dark, bg=canvas, surface=panel, surface_alt=hover,
+        text=ink, heading=title, muted=muted, border=border,
+        border_subtle=tint(ink, 0.09), border_strong=strong,
+        accent=accent, accent_hover=_mix(accent, title, 0.2), accent_soft=active,
+        accent_border=tint(accent, 0.46), accent_contrast=panel if dark else canvas,
+        selection_bg=selection, selection_text=title,
+        code_inline_bg=hover, code_bg=panel, kbd_bg=canvas, kbd_border=strong,
+        mark_bg=tint(amber, 0.28) if dark else "#FBE5A7", mark_text=title,
+        watch_bg_rest=tint(accent, 0.075),
+        note_fg=blue, note_bg=tint(blue), tip_fg=green, tip_bg=add,
+        important_fg=violet, important_bg=tint(violet),
+        warning_fg=amber, warning_bg=tint(amber), caution_fg=red, caution_bg=remove,
+        diff_add_bg=add, diff_add_word_bg=tint(green, 0.22), diff_add_fg=_mix(green, title, 0.32),
+        diff_add_gutter=tint(green, 0.14), diff_del_bg=remove, diff_del_word_bg=tint(red, 0.22),
+        diff_del_fg=_mix(red, title, 0.32), diff_del_gutter=tint(red, 0.14),
+        diff_hunk_bg=tint(blue), diff_hunk_fg=blue,
+        valid_fg=green, valid_bg=add, valid_border=tint(green, 0.37),
+        invalid_fg=red, invalid_bg=remove, invalid_border=tint(red, 0.37),
+        json_key=blue, json_string=string or green, json_number=number or amber,
+        json_bool=keyword or violet, json_null=muted,
+        scrollbar_thumb=tint(muted, 0.45), scrollbar_thumb_hover=tint(muted, 0.75),
+        editor_bg=canvas, current_line=line, syntax_keyword=keyword or violet,
+        syntax_string=string or green, syntax_number=number or amber,
+        syntax_function=function or blue, syntax_type=cyan, syntax_comment=muted,
+    )
+
+
+# The anchors are deliberately hand-tuned. Several original palette colors
+# (especially comments and red) need extra contrast on a highlighted line.
+_PALETTES = (
+    _palette(
+        "folio", "Folio", dark=False,
+        canvas="#FBFAF6", panel="#F2F1EC", hover="#E8E8E2",
+        ink="#303836", title="#192825", muted="#596761",
+        accent="#08695E", line="#E5EFEB", selection="#BBDCD4",
+        blue="#255988", green="#3B642F", violet="#76428C", amber="#874714",
+        red="#A23342", cyan="#126558",
     ),
-    "obsidian": ThemeSpec(
-        id="obsidian",
-        name="Obsidian",
-        is_dark=True,
-        pygments_style="github-dark",
-        bg="#0E1116",
-        surface="#151921",
-        surface_alt="#1C222D",
-        text="#E6EDF3",
-        heading="#F3F7FB",
-        muted="#8B949E",
-        border="#262C36",
-        border_subtle="#1D222B",
-        border_strong="#3B4352",
-        accent="#58A6FF",
-        accent_hover="#79B8FF",
-        accent_soft="rgba(88, 166, 255, 0.12)",
-        accent_border="rgba(88, 166, 255, 0.32)",
-        accent_contrast="#090C10",
-        selection_bg="rgba(88, 166, 255, 0.26)",
-        selection_text="#F3F7FB",
-        code_inline_bg="#181D26",
-        code_bg="#151921",
-        kbd_bg="#1C222D",
-        kbd_border="#363E4D",
-        mark_bg="#3B2E12",
-        mark_text="#F3F7FB",
-        watch_bg_rest="rgba(88, 166, 255, 0.07)",
-        note_fg="#58A6FF",
-        note_bg="#121C2A",
-        tip_fg="#4CC36A",
-        tip_bg="#112118",
-        important_fg="#C297FF",
-        important_bg="#1D1629",
-        warning_fg="#E3AE3D",
-        warning_bg="#241D11",
-        caution_fg="#FF7B72",
-        caution_bg="#271517",
-        diff_add_bg="#12241B",
-        diff_add_word_bg="#1F4A33",
-        diff_add_fg="#6EE787",
-        diff_add_gutter="#163022",
-        diff_del_bg="#2B1619",
-        diff_del_word_bg="#57262B",
-        diff_del_fg="#FFA198",
-        diff_del_gutter="#381B1F",
-        diff_hunk_bg="#141E2E",
-        diff_hunk_fg="#79B8FF",
-        valid_fg="#56D364",
-        valid_bg="#12241B",
-        valid_border="#234D35",
-        invalid_fg="#FF7B72",
-        invalid_bg="#2B1619",
-        invalid_border="#5C282D",
-        json_key="#79B8FF",
-        json_string="#7EE787",
-        json_number="#F0B36B",
-        json_bool="#C297FF",
-        json_null="#8B949E",
-        scrollbar_thumb="rgba(139, 148, 158, 0.28)",
-        scrollbar_thumb_hover="rgba(139, 148, 158, 0.48)",
+    _palette(
+        "tokyo-night", "Tokyo Night",
+        canvas="#1A1B26", panel="#16161E", hover="#292E42",
+        ink="#C0CAF5", title="#E1E7FF", muted="#A0ACD2",
+        accent="#82ABFF", line="#24283B", selection="#344B78",
+        blue="#82ABFF", green="#9ECE6A", violet="#BB9AF7", amber="#E0AF68",
+        red="#FF839B", cyan="#7DCFFF", number="#FF9E64",
     ),
-    "sepia": ThemeSpec(
-        id="sepia",
-        name="Sepia",
-        is_dark=False,
-        pygments_style="friendly",
-        bg="#F8F3E6",
-        surface="#EFE8D6",
-        surface_alt="#E7DEC8",
-        text="#2C241B",
-        heading="#1E1710",
-        muted="#6E5F4F",
-        border="#DED5C0",
-        border_subtle="#E8E0CD",
-        border_strong="#C3B69C",
-        accent="#A14A0B",
-        accent_hover="#7E3807",
-        accent_soft="rgba(161, 74, 11, 0.09)",
-        accent_border="rgba(161, 74, 11, 0.26)",
-        accent_contrast="#FDFBF6",
-        selection_bg="rgba(161, 74, 11, 0.18)",
-        selection_text="#1E1710",
-        code_inline_bg="#EDE5D2",
-        code_bg="#EFE8D6",
-        kbd_bg="#EFE8D6",
-        kbd_border="#CEC2A9",
-        mark_bg="#F3DE9D",
-        mark_text="#2C241B",
-        watch_bg_rest="rgba(161, 74, 11, 0.055)",
-        note_fg="#1F568B",
-        note_bg="#ECEEEB",
-        tip_fg="#255E36",
-        tip_bg="#EBEFE2",
-        important_fg="#693870",
-        important_bg="#F2EAEB",
-        warning_fg="#8C490A",
-        warning_bg="#F5E9D3",
-        caution_fg="#9E2A22",
-        caution_bg="#F6E5DE",
-        diff_add_bg="#E6EEDB",
-        diff_add_word_bg="#C9DCBA",
-        diff_add_fg="#1F512E",
-        diff_add_gutter="#DCE7CE",
-        diff_del_bg="#F4E2DB",
-        diff_del_word_bg="#E8C0B4",
-        diff_del_fg="#8E231B",
-        diff_del_gutter="#EED6CD",
-        diff_hunk_bg="#EAE5D8",
-        diff_hunk_fg="#8A4209",
-        valid_fg="#255E36",
-        valid_bg="#E6EEDB",
-        valid_border="#B9CEAC",
-        invalid_fg="#9E2A22",
-        invalid_bg="#F4E2DB",
-        invalid_border="#DEB5A9",
-        json_key="#8C410A",
-        json_string="#255E36",
-        json_number="#1F568B",
-        json_bool="#693870",
-        json_null="#6E5F4F",
-        scrollbar_thumb="rgba(110, 95, 79, 0.28)",
-        scrollbar_thumb_hover="rgba(110, 95, 79, 0.48)",
+    _palette(
+        "catppuccin", "Catppuccin",
+        canvas="#1E1E2E", panel="#181825", hover="#313244",
+        ink="#CDD6F4", title="#E6E9FF", muted="#A6ADC8",
+        accent="#CBA6F7", line="#2A2A3E", selection="#494665",
+        blue="#89B4FA", green="#A6E3A1", violet="#CBA6F7", amber="#F9E2AF",
+        red="#F38BA8", cyan="#94E2D5", number="#FAB387",
     ),
-    "nordic": ThemeSpec(
-        id="nordic",
-        name="Nordic",
-        is_dark=True,
-        pygments_style="github-dark",
-        bg="#1A1F29",
-        surface="#222936",
-        surface_alt="#293142",
-        text="#DCE3EC",
-        heading="#EDF2F8",
-        muted="#8E9BB0",
-        border="#2F384A",
-        border_subtle="#262E3D",
-        border_strong="#445069",
-        accent="#7AA2F7",
-        accent_hover="#99B8FA",
-        accent_soft="rgba(122, 162, 247, 0.13)",
-        accent_border="rgba(122, 162, 247, 0.34)",
-        accent_contrast="#11151C",
-        selection_bg="rgba(122, 162, 247, 0.26)",
-        selection_text="#EDF2F8",
-        code_inline_bg="#252D3C",
-        code_bg="#222936",
-        kbd_bg="#283141",
-        kbd_border="#414D65",
-        mark_bg="#423A24",
-        mark_text="#EDF2F8",
-        watch_bg_rest="rgba(122, 162, 247, 0.08)",
-        note_fg="#7AA2F7",
-        note_bg="#1F293B",
-        tip_fg="#7EC997",
-        tip_bg="#1E2E2B",
-        important_fg="#C0A8F5",
-        important_bg="#28243A",
-        warning_fg="#E5BE73",
-        warning_bg="#2F2B22",
-        caution_fg="#F28B8B",
-        caution_bg="#322229",
-        diff_add_bg="#1E2F2C",
-        diff_add_word_bg="#2C4D44",
-        diff_add_fg="#8CD6A4",
-        diff_add_gutter="#223834",
-        diff_del_bg="#332229",
-        diff_del_word_bg="#57313C",
-        diff_del_fg="#F7A0A0",
-        diff_del_gutter="#402832",
-        diff_hunk_bg="#212B3E",
-        diff_hunk_fg="#99B8FA",
-        valid_fg="#7EC997",
-        valid_bg="#1E2F2C",
-        valid_border="#34564C",
-        invalid_fg="#F28B8B",
-        invalid_bg="#332229",
-        invalid_border="#603843",
-        json_key="#8EB2FA",
-        json_string="#8CD6A4",
-        json_number="#E5BE73",
-        json_bool="#C0A8F5",
-        json_null="#8E9BB0",
-        scrollbar_thumb="rgba(142, 155, 176, 0.28)",
-        scrollbar_thumb_hover="rgba(142, 155, 176, 0.48)",
+    _palette(
+        "monokai", "Monokai",
+        canvas="#272822", panel="#1F201C", hover="#383933",
+        ink="#F8F8F2", title="#FFFFFB", muted="#B6B6A4",
+        accent="#A6E22E", line="#35362F", selection="#535447",
+        blue="#66D9EF", green="#A6E22E", violet="#C4A0FF", amber="#FFB454",
+        red="#FF779F", cyan="#66D9EF", keyword="#FF779F", string="#E6DB74",
+        number="#C4A0FF", function="#A6E22E",
     ),
+    _palette(
+        "nord", "Nord",
+        canvas="#2E3440", panel="#272D38", hover="#3B4252",
+        ink="#D8DEE9", title="#ECEFF4", muted="#B1BFD4",
+        accent="#88C4D6", line="#394152", selection="#465975",
+        blue="#96BEE5", green="#AED298", violet="#D9AED3", amber="#EBCB8B",
+        red="#FF9CA5", cyan="#94CECC", keyword="#96BEE5", number="#D9AED3",
+        function="#88C4D6",
+    ),
+    _palette(
+        "kanagawa", "Kanagawa",
+        canvas="#1F1F28", panel="#191920", hover="#323240",
+        ink="#DCD7BA", title="#F0EBD3", muted="#B2AFA4",
+        accent="#E6C384", line="#2A2A37", selection="#2D4F67",
+        blue="#91B1ED", green="#A5C778", violet="#C1A1E8", amber="#E6C384",
+        red="#F68B97", cyan="#8BC5BA", number="#FFA066",
+    ),
+    _palette(
+        "rose-pine", "Rosé Pine",
+        canvas="#191724", panel="#15131E", hover="#2D293D",
+        ink="#E0DEF4", title="#F4EFFD", muted="#ADA7C5",
+        accent="#EBBCBA", line="#262335", selection="#494260",
+        blue="#9CCFD8", green="#92D5C0", violet="#C4A7E7", amber="#F6C177",
+        red="#EB82A6", cyan="#9CCFD8", string="#F6C177", number="#EBBCBA",
+        function="#EBBCBA",
+    ),
+)
+
+THEMES = {theme.id: theme for theme in _PALETTES}
+THEME_ORDER = tuple(THEMES)
+
+# Accept earlier settings and command lines without advertising retired themes.
+_ALIASES = {
+    "paper": "folio", "sepia": "folio", "light": "folio",
+    "nordic": "nord", "obsidian": "tokyo-night", "dark": "tokyo-night",
+    "tokyonight": "tokyo-night", "rosepine": "rose-pine", "system": "auto",
 }
 
-# Keep the existing light palette's semantic warning and diff colors.
-THEMES["folio"] = replace(
-    THEMES["paper"], id="folio", name="Folio",
-    bg="#FAFAF2", surface="#F0F1E8", surface_alt="#E5E8DC",
-    text="#38453C", heading="#21382E", muted="#56645A",
-    border="#D2D7C9", border_subtle="#E3E6DB", border_strong="#A2AE9A",
-    accent="#355845", accent_hover="#203F2B", accent_soft="#DFE8D8",
-    accent_border="#869A78", selection_bg="#D6DEC8", selection_text="#23392D",
-    code_inline_bg="#E9EDDF", code_bg="#EFF2E8",
-    kbd_bg="#EDF0E3", kbd_border="#CCD3C1",
-    watch_bg_rest="#F0F3E6",
-    note_fg="#355142", note_bg="#EAF0E3",
-    diff_hunk_bg="#E2E9D8", diff_hunk_fg="#35563F", json_key="#395B40",
-)
+_FONT_SANS = '"Geist", "Inter", "Noto Sans", "Cantarell", "Segoe UI", sans-serif'
+_FONT_MONO = '"Geist Mono", "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", monospace'
 
-_FONT_SANS = (
-    '"IBM Plex Sans", "Inter", "Ubuntu", "Cantarell", -apple-system, '
-    'BlinkMacSystemFont, "Segoe UI", "Noto Sans", sans-serif'
-)
-_FONT_MONO = (
-    '"JetBrains Mono", "IBM Plex Mono", "Fira Code", "Ubuntu Mono", '
-    '"Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-)
+
+def theme_preference(value: str) -> str:
+    """Normalize a CLI or stored preference while retaining the system choice."""
+    key = value.strip().casefold().replace("é", "e").replace(" ", "-").replace("_", "-")
+    return _ALIASES.get(key, key)
 
 
 def resolve_theme_id(theme_id: str | None, system_dark: bool = False) -> str:
-    """Resolve user/config theme identifier to one of a curated theme ID."""
-    key = (theme_id or "auto").strip().lower()
-    if key in ("auto", "system", ""):
-        return "obsidian" if system_dark else "folio"
-    if key == "dark":
-        return "obsidian"
-    if key == "light":
-        return "paper"
+    """Resolve auto and unknown values only after the desktop preference is known."""
+    key = theme_preference(theme_id or "auto")
     if key in THEMES:
         return key
-    return "obsidian" if system_dark else "folio"
+    return "tokyo-night" if system_dark else "folio"
 
 
 def is_dark_theme(theme_id: str) -> bool:
@@ -388,9 +252,42 @@ def is_dark_theme(theme_id: str) -> bool:
     return THEMES[resolve_theme_id(theme_id)].is_dark
 
 
-def get_pygments_style(theme_id: str) -> str:
-    """Return the Pygments style name paired with the resolved theme."""
-    return THEMES[resolve_theme_id(theme_id)].pygments_style
+@lru_cache(maxsize=8)
+def get_pygments_style(theme_id: str) -> type[Style]:
+    """Use one syntax palette in fenced blocks, source previews and GtkSourceView."""
+    from pygments.style import Style
+    from pygments.token import Comment, Error, Generic, Keyword, Name, Number, Operator, String
+
+    t = THEMES[resolve_theme_id(theme_id)]
+
+    class DocumentStyle(Style):
+        background_color = t.code_bg
+        highlight_color = t.current_line
+        styles = {
+            Comment: f"italic {t.syntax_comment}",
+            Comment.Preproc: t.syntax_keyword,
+            Keyword: f"bold {t.syntax_keyword}",
+            Keyword.Type: t.syntax_type,
+            Name.Builtin: t.syntax_type,
+            Name.Class: f"bold {t.syntax_type}",
+            Name.Function: t.syntax_function,
+            Name.Attribute: t.syntax_function,
+            Name.Decorator: t.syntax_number,
+            Name.Constant: t.syntax_number,
+            Name.Tag: t.syntax_keyword,
+            Operator.Word: t.syntax_keyword,
+            String: t.syntax_string,
+            String.Escape: t.syntax_number,
+            Number: t.syntax_number,
+            Generic.Heading: f"bold {t.heading}",
+            Generic.Strong: "bold",
+            Generic.Emph: "italic",
+            Generic.Deleted: t.caution_fg,
+            Generic.Inserted: t.tip_fg,
+            Error: f"underline {t.caution_fg}",
+        }
+
+    return DocumentStyle
 
 
 def get_bg_hex(theme_id: str) -> str:
@@ -455,12 +352,11 @@ def _svg_icon_uri(svg_inner: str, stroke_hex: str) -> str:
     return f"data:image/svg+xml,{quote(svg, safe='')}"
 
 
-@lru_cache(maxsize=16)
-def _generate_base_document_css(resolved_theme_id: str) -> str:
-    """Generate and cache the base editorial document stylesheet for a resolved theme."""
-    t = THEMES[resolved_theme_id]
+def _document_palette(t: ThemeSpec) -> str:
+    """CSS custom properties shared by all WebKit surfaces and user styles."""
     scheme = "dark" if t.is_dark else "light"
 
+    check = _svg_icon_uri("<path d='m4 12 5 5L20 6' stroke-width='3.3'/>", t.accent_contrast)
     note_icon = _svg_icon_uri(
         "<circle cx='12' cy='12' r='10'/><path d='M12 16v-4'/><path d='M12 8h.01'/>",
         t.note_fg,
@@ -485,8 +381,7 @@ def _generate_base_document_css(resolved_theme_id: str) -> str:
         t.important_fg,
     )
 
-    css = f"""\
-:root {{
+    return f"""\
     color-scheme: {scheme};
     --bg-color: {t.bg};
     --surface-bg: {t.surface};
@@ -511,6 +406,7 @@ def _generate_base_document_css(resolved_theme_id: str) -> str:
     --mark-bg: {t.mark_bg};
     --mark-text: {t.mark_text};
     --watch-bg-rest: {t.watch_bg_rest};
+    --current-line: {t.current_line};
     --note-fg: {t.note_fg};
     --note-bg: {t.note_bg};
     --tip-fg: {t.tip_fg};
@@ -544,1382 +440,33 @@ def _generate_base_document_css(resolved_theme_id: str) -> str:
     --json-null: {t.json_null};
     --scrollbar-thumb: {t.scrollbar_thumb};
     --scrollbar-thumb-hover: {t.scrollbar_thumb_hover};
-    --font-serif: "Bitstream Charter", Charter, Georgia, "Noto Serif", serif;
+    --check-icon: url("{check}");
+    --note-icon: url("{note_icon}");
+    --tip-icon: url("{tip_icon}");
+    --important-icon: url("{important_icon}");
+    --warning-icon: url("{warning_icon}");
+    --caution-icon: url("{caution_icon}");
+    --font-serif: "Source Serif 4", "Noto Serif", Georgia, serif;
     --font-sans: {_FONT_SANS};
     --font-mono: {_FONT_MONO};
-}}
-
-*, *::before, *::after {{
-    box-sizing: border-box;
-}}
-
-html {{
-    background-color: var(--bg-color);
-}}
-
-body {{
-    font-family: var(--font-sans);
-    font-size: 16px;
-    line-height: 1.65;
-    color: var(--text-color);
-    background-color: var(--bg-color);
-    margin: 0;
-    padding: 0;
-    overflow-wrap: break-word;
-    word-wrap: break-word;
-    font-feature-settings: "kern" 1, "liga" 1;
-    -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
-}}
-
-::selection {{
-    background-color: var(--selection-bg);
-    color: var(--selection-text);
-}}
-
-/* Reading measure */
-.markdown-container {{
-    max-width: 49rem;
-    margin: 0 auto;
-    padding: clamp(1.5rem, 5vw, 3.25rem) clamp(1.25rem, 5vw, 3rem) 4rem;
-}}
-
-.markdown-container:has(.diff-container),
-.markdown-container:has(.diff-view) {{
-    max-width: min(76rem, 100%);
-}}
-
-.markdown-container:has(.diff-split) {{
-    max-width: min(96rem, 100%);
-}}
-
-.markdown-container > :first-child {{
-    margin-top: 0;
-}}
-
-/* Headings & hover anchor copy control */
-h1, h2, h3, h4, h5, h6 {{
-    position: relative;
-    color: var(--heading-color);
-    font-weight: 650;
-    line-height: 1.3;
-    margin-top: 1.6rem;
-    margin-bottom: 0.55rem;
-    scroll-margin-top: 1.5rem;
-}}
-
-h1, h2 {{
-    font-family: var(--font-serif);
-    font-weight: normal;
-    line-height: 1.2;
-}}
-
-h1 {{
-    font-size: clamp(1.85rem, 5.4vw, 2.85rem);
-    line-height: 1.14;
-    letter-spacing: -0.028em;
-    margin: 1.5rem 0 0.85rem;
-}}
-
-h2 {{
-    font-size: clamp(1.45rem, 3.5vw, 1.82rem);
-    letter-spacing: -0.018em;
-    margin-top: 1.18em;
-}}
-
-h3 {{
-    font-size: 1.2rem;
-    margin-top: 1.75rem;
-}}
-
-h4 {{
-    font-size: 1.04rem;
-    margin-top: 1.45rem;
-}}
-
-h5 {{
-    font-size: 0.94rem;
-    margin-top: 1.25rem;
-}}
-
-h6 {{
-    font-size: 0.84rem;
-    color: var(--muted-color);
-    margin-top: 1.25rem;
-}}
-
-.heading-anchor {{
-    -webkit-appearance: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-left: 0.42rem;
-    padding: 0 0.28rem;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--muted-color);
-    font-family: var(--font-mono);
-    font-size: 0.76em;
-    font-weight: 500;
-    line-height: 1.3;
-    vertical-align: middle;
-    cursor: pointer;
-    opacity: 0;
-    user-select: none;
-}}
-
-h1:hover .heading-anchor,
-h2:hover .heading-anchor,
-h3:hover .heading-anchor,
-h4:hover .heading-anchor,
-h5:hover .heading-anchor,
-h6:hover .heading-anchor,
-.heading-anchor:focus-visible,
-.heading-anchor.copied {{
-    opacity: 1;
-}}
-
-.heading-anchor:hover {{
-    color: var(--accent-color);
-    background-color: var(--accent-soft);
-    border-color: var(--accent-border);
-}}
-
-.heading-anchor:focus-visible {{
-    outline: 2px solid var(--accent-color);
-    outline-offset: 2px;
-}}
-
-.heading-anchor.copied {{
-    color: var(--valid-fg);
-    background-color: var(--valid-bg);
-    border-color: var(--valid-border);
-}}
-
-@media screen and (min-width: 650px) {{
-    .heading-anchor {{
-        position: absolute;
-        right: 100%;
-        top: 50%;
-        transform: translateY(-50%);
-        margin: 0 0.2rem 0 0;
-        font-size: 0.9rem;
-        letter-spacing: normal;
-    }}
-    .markdown-container > h1:first-of-type + p {{
-        font-size: 1.1rem;
-        line-height: 1.55;
-    }}
-}}
-
-/* Prose */
-p {{
-    margin-top: 0;
-    margin-bottom: 1.1rem;
-}}
-
-strong, b {{
-    color: var(--heading-color);
-    font-weight: 640;
-}}
-
-del, s {{
-    color: var(--muted-color);
-    text-decoration: line-through;
-    text-decoration-thickness: 1.25px;
-}}
-
-mark {{
-    background-color: var(--mark-bg);
-    color: var(--mark-text);
-    padding: 0.08em 0.3em;
-    border-radius: 3px;
-}}
-
-abbr[title] {{
-    text-decoration: underline dotted var(--border-strong);
-    text-underline-offset: 3px;
-    cursor: help;
-}}
-
-/* Links */
-a {{
-    color: var(--accent-color);
-    text-decoration: underline;
-    text-decoration-color: currentColor;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 3px;
-}}
-
-a:hover {{
-    color: var(--accent-hover);
-    text-decoration-color: var(--accent-hover);
-}}
-
-a:focus-visible {{
-    outline: 2px solid var(--accent-color);
-    outline-offset: 2px;
-    border-radius: 2px;
-}}
-
-/* Inline & Fenced Code */
-code {{
-    font-family: var(--font-mono);
-    font-size: 0.87em;
-    background-color: var(--inline-code-bg);
-    color: var(--text-color);
-    border: none;
-    padding: 0.10em 0.32em;
-    border-radius: 4px;
-}}
-
-.markdown-container pre {{
-    margin: 1.35rem 0;
-    padding: 1rem 1.2rem;
-    border: none;
-    background-color: var(--pre-bg);
-    color: var(--text-color);
-    font-family: var(--font-mono);
-    font-size: 0.875rem;
-    line-height: 1.56;
-    overflow-x: auto;
-    tab-size: 4;
-}}
-
-.markdown-container pre code {{
-    background: transparent;
-    border: none;
-    padding: 0;
-    border-radius: 0;
-    font-size: inherit;
-    color: inherit;
-}}
-
-/* Pygments highlight wrapper — beats Pygments default background */
-.markdown-container .highlight {{
-    margin: 1.4rem 0;
-    border: 1px solid var(--border-color);
-    border-radius: 9px;
-    background-color: var(--pre-bg);
-    color: var(--text-color);
-    overflow: hidden;
-}}
-
-.markdown-container .highlight pre {{
-    margin: 0;
-    border: none;
-    border-radius: 0;
-    background-color: transparent;
-    padding: 0.95rem 1.2rem;
-    line-height: 1.56;
-}}
-
-.code-header {{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.4rem 0.8rem;
-    background-color: var(--surface-bg);
-    border-bottom: 1px solid var(--border-color);
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: var(--muted-color);
-    user-select: none;
-}}
-
-.code-copy-btn {{
-    display: inline-flex;
-    align-items: center;
-    padding: 0.24rem 0.55rem;
-    border: 1px solid var(--border-color);
-    border-radius: 5px;
-    background-color: transparent;
-    color: var(--text-color);
-    font-family: var(--font-sans);
-    font-size: 0.73rem;
-    font-weight: 500;
-    cursor: pointer;
-    user-select: none;
-}}
-
-.code-copy-btn:hover {{
-    background-color: var(--surface-alt);
-    border-color: var(--accent-color);
-}}
-
-.code-copy-btn:focus-visible {{
-    outline: 2px solid var(--accent-color);
-    outline-offset: 1px;
-}}
-
-.code-copy-btn.copied {{
-    color: var(--valid-fg);
-    background-color: var(--valid-bg);
-    border-color: var(--valid-border);
-}}
-
-/* Tables */
-.table-wrapper {{
-    width: 100%;
-    overflow-x: auto;
-    margin: 1.15rem 0 1.5rem;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-}}
-
-table {{
-    border-collapse: collapse;
-    width: 100%;
-    margin: 0;
-    text-align: left;
-    font-size: 0.92rem;
-    font-variant-numeric: tabular-nums;
-}}
-
-th, td {{
-    padding: 0.55rem 0.8rem;
-    border-bottom: 1px solid var(--border-color);
-    vertical-align: top;
-}}
-
-th {{
-    background-color: var(--surface-bg);
-    color: var(--heading-color);
-    font-weight: 620;
-    border-bottom: 1px solid var(--border-color);
-}}
-
-tbody tr:hover {{
-    background-color: var(--surface-bg);
-}}
-
-tr:last-child td {{
-    border-bottom: none;
-}}
-
-/* Blockquotes */
-blockquote {{
-    margin: 1.35rem 0;
-    padding: 0.7rem 1rem;
-    background-color: var(--surface-bg);
-    border-inline-start: 3px solid var(--accent-color);
-    border-radius: 0 7px 7px 0;
-    color: var(--text-color);
-}}
-
-blockquote > :last-child {{
-    margin-bottom: 0;
-}}
-
-blockquote blockquote {{
-    margin: 0.75rem 0 0 0;
-    border-inline-start-color: var(--border-strong);
-    background-color: transparent;
-}}
-
-/* Horizontal rule */
-hr {{
-    border: none;
-    border-top: 1px solid var(--border-color);
-    margin: 2.25rem 0;
-}}
-
-/* Lists & Definition lists */
-ul, ol {{
-    padding-left: 1.75rem;
-    margin: 0 0 1.15rem 0;
-}}
-
-li {{
-    margin: 0.32rem 0;
-}}
-
-li > p {{
-    margin-bottom: 0.4rem;
-}}
-
-li > ul, li > ol {{
-    margin-top: 0.25rem;
-    margin-bottom: 0.35rem;
-}}
-
-dl {{
-    margin: 1.25rem 0;
-}}
-
-dt {{
-    font-weight: 640;
-    color: var(--heading-color);
-    margin-top: 0.85rem;
-}}
-
-dd {{
-    margin: 0.25rem 0 0.5rem 1.4rem;
-    color: var(--text-color);
-}}
-
-/* Interactive Task Lists */
-.task-list-item {{
-    list-style-type: none;
-    margin-left: -1.45rem;
-}}
-
-.task-list-item input[type="checkbox"],
-.task-checkbox {{
-    appearance: none;
-    -webkit-appearance: none;
-    width: 1.08em;
-    height: 1.08em;
-    border: 1.5px solid var(--muted-color);
-    border-radius: 3.5px;
-    margin: 0 0.55em 0 0;
-    vertical-align: -0.18em;
-    position: relative;
-    cursor: pointer;
-    background-color: var(--bg-color);
-}}
-
-.task-checkbox:hover:not(:disabled) {{
-    border-color: var(--accent-color);
-}}
-
-.task-checkbox:focus-visible {{
-    outline: 2px solid var(--accent-color);
-    outline-offset: 2px;
-}}
-
-.task-checkbox:disabled {{
-    cursor: default;
-    opacity: 0.75;
-}}
-
-.task-list-item input[type="checkbox"]:checked,
-.task-checkbox:checked {{
-    background-color: var(--accent-color);
-    border-color: var(--accent-color);
-}}
-
-.task-list-item input[type="checkbox"]:checked::after,
-.task-checkbox:checked::after {{
-    content: "";
-    position: absolute;
-    top: 1.5px;
-    left: 4.5px;
-    width: 3.5px;
-    height: 7.5px;
-    border: solid var(--accent-contrast);
-    border-width: 0 2px 2px 0;
-    transform: rotate(45deg);
-}}
-
-/* Keyboard keys */
-kbd {{
-    display: inline-block;
-    padding: 0.1em 0.45em;
-    font-family: var(--font-mono);
-    font-size: 0.8em;
-    font-weight: 500;
-    line-height: 1.4;
-    color: var(--text-color);
-    background-color: var(--kbd-bg);
-    border: 1px solid var(--kbd-border);
-    border-bottom-width: 2px;
-    border-radius: 4px;
-    vertical-align: baseline;
-}}
-
-/* Images & Blocked Remote Images */
-img {{
-    max-width: 100%;
-    height: auto;
-}}
-
-figure {{
-    margin: 1.5rem 0;
-}}
-
-figcaption {{
-    margin-top: 0.5rem;
-    font-size: 0.85rem;
-    color: var(--muted-color);
-}}
-
-img.blocked-remote-img,
-.blocked-remote-img {{
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    max-width: 100%;
-    min-height: 2.6rem;
-    padding: 0.55rem 0.9rem;
-    margin: 0.4rem 0;
-    border: 1px dashed var(--border-strong);
-    border-radius: 6px;
-    background-color: var(--surface-bg);
-    color: var(--muted-color);
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    line-height: 1.4;
-    vertical-align: middle;
-}}
-
-/* Footnotes */
-.footnote {{
-    margin-top: 2.5rem;
-    padding-top: 1rem;
-    border-top: 1px solid var(--border-color);
-    font-size: 0.88rem;
-    color: var(--muted-color);
-}}
-
-/* Front matter */
-details.front-matter-card {{
-    margin: 0 0 0.8rem;
-}}
-
-summary.front-matter-summary {{
-    width: fit-content;
-    padding: 0.2rem 0;
-    cursor: pointer;
-    font-size: 0.85rem;
-    color: var(--muted-color);
-}}
-
-summary.front-matter-summary:focus-visible {{
-    outline: 2px solid var(--accent-color);
-    outline-offset: 2px;
-}}
-
-.front-matter-table {{
-    width: 100%;
-    margin-top: 0.3rem;
-    font-size: 0.85rem;
-    table-layout: fixed;
-}}
-
-.front-matter-table th,
-.front-matter-table td {{
-    padding: 0.3rem 0.5rem;
-    border-bottom: 1px solid var(--border-subtle);
-    overflow-wrap: anywhere;
-}}
-
-.front-matter-table th {{
-    background: transparent;
-    width: 28%;
-    color: var(--muted-color);
-    font-weight: 500;
-}}
-
-/* GitHub Alert Admonitions */
-.admonition {{
-    padding: 0.55rem 0.85rem;
-    border-left: 3px solid var(--border-strong);
-    margin: 1.25rem 0;
-    font-size: 0.95rem;
-    color: var(--text-color);
-}}
-
-.admonition > :last-child {{
-    margin-bottom: 0;
-}}
-
-.admonition-title {{
-    font-weight: 650;
-    margin: 0 0 0.4rem 0;
-    font-size: 0.92rem;
-    letter-spacing: 0.01em;
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-}}
-
-.admonition-title::before {{
-    content: "";
-    display: inline-block;
-    width: 15px;
-    height: 15px;
-    flex-shrink: 0;
-    background-repeat: no-repeat;
-    background-size: contain;
-}}
-
-.admonition.note {{
-    border-left-color: var(--note-fg);
-    background-color: var(--note-bg);
-}}
-.admonition.note .admonition-title {{ color: var(--note-fg); }}
-.admonition.note .admonition-title::before {{
-    background-image: url("{note_icon}");
-}}
-
-.admonition.tip {{
-    border-left-color: var(--tip-fg);
-    background-color: var(--tip-bg);
-}}
-.admonition.tip .admonition-title {{ color: var(--tip-fg); }}
-.admonition.tip .admonition-title::before {{
-    background-image: url("{tip_icon}");
-}}
-
-.admonition.warning {{
-    border-left-color: var(--warning-fg);
-    background-color: var(--warning-bg);
-}}
-.admonition.warning .admonition-title {{ color: var(--warning-fg); }}
-.admonition.warning .admonition-title::before {{
-    background-image: url("{warning_icon}");
-}}
-
-.admonition.caution,
-.admonition.danger {{
-    border-left-color: var(--caution-fg);
-    background-color: var(--caution-bg);
-}}
-.admonition.caution .admonition-title,
-.admonition.danger .admonition-title {{ color: var(--caution-fg); }}
-.admonition.caution .admonition-title::before,
-.admonition.danger .admonition-title::before {{
-    background-image: url("{caution_icon}");
-}}
-
-.admonition.important {{
-    border-left-color: var(--important-fg);
-    background-color: var(--important-bg);
-}}
-.admonition.important .admonition-title {{ color: var(--important-fg); }}
-.admonition.important .admonition-title::before {{
-    background-image: url("{important_icon}");
-}}
-
-/* Mermaid diagrams */
-.mermaid-container {{
-    margin: 1.35rem 0;
-    border: 1px solid var(--border-color);
-    border-radius: 9px;
-    overflow: hidden;
-}}
-
-.mermaid-header {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.35rem 0.75rem;
-    padding: 0.45rem 0.8rem;
-    background-color: var(--surface-bg);
-    font-size: 0.8rem;
-    color: var(--muted-color);
-    border-bottom: 1px solid var(--border-color);
-}}
-
-.mermaid-toolbar {{
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-}}
-
-.mermaid-toolbar-btn {{
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.7rem;
-    min-height: 1.55rem;
-    padding: 0 0.45rem;
-    border: 1px solid transparent;
-    border-radius: 3px;
-    background-color: transparent;
-    color: var(--text-color);
-    font: 0.78rem var(--font-sans);
-    cursor: pointer;
-}}
-
-.mermaid-toolbar-btn:hover {{
-    background-color: var(--surface-alt);
-    color: var(--accent-color);
-}}
-
-.mermaid-toolbar-btn:focus-visible {{
-    outline: 2px solid var(--accent-color);
-    outline-offset: 1px;
-}}
-
-.mermaid-toolbar-btn.copied {{
-    color: var(--valid-fg);
-    background-color: var(--valid-bg);
-    border-color: var(--valid-border);
-}}
-
-.mermaid-viewport {{
-    padding: 1.45rem 0.75rem;
-    background-image: radial-gradient(var(--border-color) 0.75px, transparent 0.75px);
-    background-size: 12px 12px;
-    overflow: auto;
-}}
-
-.mermaid-viewport svg {{
-    display: block;
-    margin-inline: auto;
-    max-width: 100%;
-    height: auto !important;
-}}
-
-.mermaid-error {{
-    width: 100%;
-    padding: 0.9rem 1.1rem;
-    color: var(--invalid-fg);
-    font-size: 0.86rem;
-    text-align: left;
-}}
-
-.mermaid-error-header {{
-    font-weight: 650;
-    margin-bottom: 0.4rem;
-}}
-
-.mermaid-error-msg {{
-    margin-bottom: 0.65rem;
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    background-color: var(--invalid-bg);
-    color: var(--invalid-fg);
-    padding: 0.5rem 0.75rem;
-    border-radius: 4px;
-    border: 1px solid var(--invalid-border);
-}}
-
-.mermaid-error-details summary {{
-    cursor: pointer;
-    font-size: 0.8rem;
-    color: var(--muted-color);
-    margin-bottom: 0.4rem;
-}}
-
-.mermaid-error-code {{
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    background-color: var(--pre-bg);
-    color: var(--text-color);
-    border: 1px solid var(--border-color);
-    padding: 0.65rem 0.8rem;
-    border-radius: 4px;
-    margin: 0;
-    overflow-x: auto;
-}}
-
-/* KaTeX Math Equations */
-.katex-block {{
-    margin: 1.15rem 0;
-    overflow-x: auto;
-    text-align: center;
-}}
-
-.katex-display-math {{
-    min-width: max-content;
-}}
-
-.katex-display {{
-    margin: 0 !important;
-    text-align: center;
-}}
-
-.katex-inline-math {{
-    display: inline;
-    padding: 0 0.12em;
-}}
-
-/* Watch mode changes */
-[data-changed="true"] {{
-    background-color: var(--watch-bg-rest);
-    box-shadow: -3px 0 var(--accent-color);
-}}
-
-/* Diff View (diff_engine.py unified & split tables) */
-.diff-container {{
-    margin: 0 0 1.5rem;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    overflow-x: auto;
-}}
-
-.diff-header {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.7rem 1rem;
-    background-color: var(--surface-bg);
-    border-bottom: 1px solid var(--border-color);
-    font-family: var(--font-mono);
-    font-size: 0.82rem;
-    color: var(--heading-color);
-}}
-
-.diff-labels {{
-    font-weight: 600;
-    color: var(--heading-color);
-    overflow-wrap: anywhere;
-}}
-
-.diff-empty {{
-    margin: 0;
-    padding: 2rem 1.25rem;
-    text-align: center;
-    color: var(--muted-color);
-    font-size: 0.92rem;
-}}
-
-.diff-stats {{
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-}}
-
-.diff-stats .diff-stat-add,
-.diff-stat-add {{
-    color: var(--diff-add-fg);
-}}
-
-.diff-stats .diff-stat-del,
-.diff-stat-del {{
-    color: var(--diff-del-fg);
-}}
-
-.diff-table {{
-    width: 100%;
-    border-collapse: collapse;
-    font-family: var(--font-mono);
-    font-size: 0.82rem;
-    line-height: 1.5;
-    table-layout: fixed;
-}}
-
-.diff-table th,
-.diff-table td {{
-    padding: 0.16rem 0.6rem;
-    border-bottom: none;
-    vertical-align: top;
-    white-space: pre-wrap;
-    word-break: break-word;
-}}
-
-.diff-table col.diff-gutter {{
-    width: 6ch;
-}}
-
-.diff-table col.diff-sign {{
-    width: 3ch;
-}}
-
-.diff-table .diff-ln {{
-    text-align: right;
-    color: var(--muted-color);
-    user-select: none;
-    border-right: 1px solid var(--border-subtle);
-    font-variant-numeric: tabular-nums;
-    padding-inline: 0.3rem;
-    white-space: nowrap;
-}}
-
-.diff-table td.diff-sign {{
-    text-align: center;
-    color: var(--muted-color);
-    user-select: none;
-    padding-inline: 0;
-}}
-
-.diff-split td:nth-child(3),
-.diff-split td.diff-split-divider {{
-    border-left: 1px solid var(--border-color);
-}}
-
-.diff-hunk-heading {{
-    background-color: var(--diff-hunk-bg);
-    color: var(--diff-hunk-fg);
-    font-family: var(--font-mono);
-    font-size: 0.78rem;
-    font-weight: 600;
-    border-top: 1px solid var(--border-color);
-    border-bottom: 1px solid var(--border-color);
-}}
-
-.diff-hunk-heading td {{
-    padding: 0.35rem 0.8rem;
-}}
-
-.diff-line-add {{
-    background-color: var(--diff-add-bg);
-    color: var(--text-color);
-}}
-
-.diff-line-add .diff-ln,
-.diff-line-add .diff-lineno,
-.diff-line-add .diff-gutter {{
-    background-color: var(--diff-add-gutter);
-    color: var(--diff-add-fg);
-}}
-
-.diff-line-add .diff-sign {{
-    color: var(--diff-add-fg);
-    font-weight: 600;
-}}
-
-.diff-line-del {{
-    background-color: var(--diff-del-bg);
-    color: var(--text-color);
-}}
-
-.diff-line-del .diff-ln,
-.diff-line-del .diff-lineno,
-.diff-line-del .diff-gutter {{
-    background-color: var(--diff-del-gutter);
-    color: var(--diff-del-fg);
-}}
-
-.diff-line-del .diff-sign {{
-    color: var(--diff-del-fg);
-    font-weight: 600;
-}}
-
-.diff-line-ctx {{
-    background-color: var(--bg-color);
-    color: var(--text-color);
-}}
-
-/* Split-diff paired replace rows: left side red, right side green */
-.diff-split tr.diff-line-del.diff-line-add > td:nth-child(1) {{
-    background-color: var(--diff-del-gutter);
-    color: var(--diff-del-fg);
-}}
-
-.diff-split tr.diff-line-del.diff-line-add > td:nth-child(2) {{
-    background-color: var(--diff-del-bg);
-}}
-
-.diff-split tr.diff-line-del.diff-line-add > td:nth-child(3) {{
-    background-color: var(--diff-add-gutter);
-    color: var(--diff-add-fg);
-}}
-
-.diff-split tr.diff-line-del.diff-line-add > td:nth-child(4) {{
-    background-color: var(--diff-add-bg);
-}}
-
-/* Split-diff empty half-rows use neutral surface tint */
-.diff-split tr.diff-line-del:not(.diff-line-add) > td:nth-child(3),
-.diff-split tr.diff-line-del:not(.diff-line-add) > td:nth-child(4),
-.diff-split tr.diff-line-add:not(.diff-line-del) > td:nth-child(1),
-.diff-split tr.diff-line-add:not(.diff-line-del) > td:nth-child(2) {{
-    background-color: var(--surface-bg);
-    color: var(--muted-color);
-}}
-
-ins.diff-word,
-.diff-table ins {{
-    background-color: var(--diff-add-word-bg);
-    color: var(--text-color);
-    text-decoration: none;
-    border-radius: 2px;
-    padding: 0 1px;
-}}
-
-del.diff-word,
-.diff-table del {{
-    background-color: var(--diff-del-word-bg);
-    color: var(--text-color);
-    text-decoration: none;
-    border-radius: 2px;
-    padding: 0 1px;
-}}
-
-/* Standalone .diff / .patch file viewer */
-.diff-view {{
-    margin: 0.5rem 0 2rem 0;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background-color: var(--bg-color);
-    font-family: var(--font-mono);
-    font-size: 0.83rem;
-    line-height: 1.5;
-    overflow-x: auto;
-}}
-
-.diff-view > .diff-stats {{
-    display: flex;
-    padding: 0.55rem 0.9rem;
-    background-color: var(--surface-bg);
-    border-bottom: 1px solid var(--border-color);
-}}
-
-.diff-line {{
-    padding: 0.08rem 0.9rem;
-    white-space: pre-wrap;
-    word-break: break-word;
-}}
-
-.diff-file-header {{
-    background-color: var(--surface-alt);
-    color: var(--heading-color);
-    font-weight: 600;
-    padding-top: 0.25rem;
-    padding-bottom: 0.25rem;
-    border-top: 1px solid var(--border-subtle);
-}}
-
-.diff-hunk-header {{
-    background-color: var(--diff-hunk-bg);
-    color: var(--diff-hunk-fg);
-    font-weight: 600;
-    padding-top: 0.24rem;
-    padding-bottom: 0.24rem;
-}}
-
-.diff-add {{
-    background-color: var(--diff-add-bg);
-    color: var(--diff-add-fg);
-}}
-
-.diff-del {{
-    background-color: var(--diff-del-bg);
-    color: var(--diff-del-fg);
-}}
-
-.diff-ctx {{
-    color: var(--text-color);
-}}
-
-/* File validation and structured data */
-.file-status-badge,
-.validation-badge {{
-    padding: 0.15rem 0;
-    margin-bottom: 0.9rem;
-    font-size: 0.85rem;
-    font-weight: 600;
-}}
-
-.validation-badge.valid,
-.file-status-badge.status-valid {{
-    color: var(--valid-fg);
-}}
-
-.validation-badge.invalid,
-.file-status-badge.status-invalid {{
-    color: var(--invalid-fg);
-    background-color: var(--invalid-bg);
-    border-left: 3px solid var(--invalid-fg);
-    padding: 0.35rem 0.55rem;
-}}
-
-.structured-tree,
-.json-tree {{
-    margin: 0 0 1.35rem 0;
-    font-family: var(--font-mono);
-    font-size: 0.83rem;
-    line-height: 1.55;
-    overflow-x: auto;
-}}
-
-.json-tree-root {{
-    margin-top: 0.55rem;
-}}
-
-.json-tree details.json-node,
-.json-tree details {{
-    margin: 0.14rem 0;
-}}
-
-.json-tree .json-children {{
-    padding-left: 1.05rem;
-    margin-left: 0.32rem;
-    border-left: 1px solid var(--border-color);
-}}
-
-.json-tree .json-leaf {{
-    padding: 0.06rem 0;
-}}
-
-.json-tree summary {{
-    cursor: pointer;
-    color: var(--heading-color);
-    font-weight: 550;
-    user-select: none;
-}}
-
-.json-tree .json-meta {{
-    color: var(--muted-color);
-    font-weight: 450;
-}}
-
-.json-tree .json-key {{ color: var(--json-key); }}
-.json-tree .json-string,
-.json-tree .json-str {{ color: var(--json-string); }}
-.json-tree .json-number,
-.json-tree .json-num {{ color: var(--json-number); }}
-.json-tree .json-bool {{ color: var(--json-bool); }}
-.json-tree .json-null {{ color: var(--json-null); font-style: italic; }}
-
-/* Plain Text File Viewer */
-.plain-text-view {{
-    margin: 0.25rem 0 2rem 0;
-    color: var(--text-color);
-    font-family: var(--font-mono);
-    font-size: 0.87rem;
-    line-height: 1.6;
-    white-space: pre-wrap;
-    overflow-x: auto;
-}}
-
-.plain-text-line {{
-    min-height: 1.5em;
-    white-space: pre-wrap;
-}}
-
-/* Source Code Line Anchors & Highlighting */
-.markdown-container .highlight.mdv-source-view pre {{
-    padding: 0.75rem 0;
-}}
-
-.mdv-code-line {{
-    display: block;
-    position: relative;
-    padding: 0 1rem 0 3.75rem;
-    min-height: 1.55em;
-    border-radius: 2px;
-    scroll-margin-top: 3rem;
-}}
-
-.mdv-code-line::before {{
-    content: attr(data-line);
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 3rem;
-    padding-right: 0.55rem;
-    text-align: right;
-    color: var(--muted-color);
-    opacity: 0.72;
-    border-right: 1px solid var(--border-subtle);
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
-    user-select: none;
-}}
-
-.plain-text-view .mdv-code-line {{
-    padding: 0 0.5rem 0 3.4rem;
-}}
-
-.plain-text-view .mdv-code-line::before {{
-    width: 2.75rem;
-}}
-
-.mdv-line-highlight {{
-    background-color: var(--accent-soft);
-    box-shadow: inset 3px 0 0 var(--accent-color);
-}}
-
-.mdv-line-highlight::before {{
-    color: var(--accent-color);
-    opacity: 1;
-    font-weight: 600;
-}}
-
-.mdv-code-line[data-changed="true"] {{
-    box-shadow: inset 3px 0 var(--accent-color);
-}}
-
-/* Agent file classification */
-.mdv-agentic-strip {{
-    margin: 0 0 0.9rem;
-    padding: 0 0 0.75rem;
-    border-bottom: 1px solid var(--border-color);
-    font-size: 0.85rem;
-    line-height: 1.5;
-}}
-
-.mdv-agentic-header {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.2rem 0.9rem;
-}}
-
-.mdv-agentic-pills,
-.mdv-agentic-stats,
-.mdv-agentic-tags,
-.mdv-agentic-links {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.15rem 0.75rem;
-}}
-
-.mdv-agentic-pill {{
-    color: var(--muted-color);
-}}
-
-.mdv-agentic-pill-kind,
-.mdv-agentic-pill-flag,
-.mdv-agentic-name {{
-    color: var(--heading-color);
-    font-weight: 600;
-}}
-
-.mdv-agentic-stats,
-.mdv-agentic-sep,
-.mdv-agentic-tag-label,
-.mdv-agentic-links-label {{
-    color: var(--muted-color);
-}}
-
-.mdv-agentic-meta,
-.mdv-agentic-tags,
-.mdv-agentic-links {{
-    margin-top: 0.3rem;
-}}
-
-.mdv-agentic-tag {{
-    font-family: var(--font-mono);
-    font-size: 0.78rem;
-}}
-
-/* Add a review comment from the current selection */
-.mdv-comment-pill {{
-    position: fixed;
-    z-index: 9999;
-    display: none;
-    align-items: center;
-    gap: 0.38rem;
-    padding: 0.32rem 0.72rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    background-color: var(--heading-color);
-    color: var(--bg-color);
-    font-family: var(--font-sans);
-    font-size: 0.78rem;
-    font-weight: 600;
-    line-height: 1.3;
-    cursor: pointer;
-    user-select: none;
-}}
-
-.mdv-comment-pill:hover {{
-    background-color: var(--accent-color);
-    border-color: var(--accent-color);
-    color: var(--accent-contrast);
-}}
-
-.mdv-comment-pill:focus-visible {{
-    outline: 2px solid var(--accent-color);
-    outline-offset: 2px;
-}}
-
-/* WebKit Scrollbars */
-::-webkit-scrollbar {{
-    width: 8px;
-    height: 8px;
-}}
-
-::-webkit-scrollbar-track {{
-    background: transparent;
-}}
-
-::-webkit-scrollbar-thumb {{
-    background: var(--scrollbar-thumb);
-    border-radius: 4px;
-}}
-
-::-webkit-scrollbar-thumb:hover {{
-    background: var(--scrollbar-thumb-hover);
-}}
-
-/* Reduced Motion */
-@media (prefers-reduced-motion: reduce) {{
-    *, *::before, *::after {{
-        animation-duration: 0.001ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.001ms !important;
-    }}
-}}
-
-/* Print Stylesheet — Crisp White-Paper Ink */
-@media print {{
-    :root {{
-        color-scheme: light;
-        --bg-color: #FFFFFF;
-        --surface-bg: #F6F6F6;
-        --surface-alt: #EFEFEF;
-        --text-color: #111111;
-        --heading-color: #000000;
-        --muted-color: #444444;
-        --border-color: #D0D0D0;
-        --border-subtle: #E2E2E2;
-        --border-strong: #999999;
-        --accent-color: #111111;
-        --accent-hover: #000000;
-        --inline-code-bg: #F3F3F3;
-        --pre-bg: #F7F7F7;
-    }}
-
-    html, body {{
-        background-color: #FFFFFF !important;
-        color: #111111 !important;
-        font-size: 11pt;
-        line-height: 1.55;
-    }}
-
-    .markdown-container {{
-        max-width: 100% !important;
-        padding: 0 !important;
-        margin: 0 !important;
-    }}
-
-    .code-copy-btn,
-    .heading-anchor,
-    .mermaid-toolbar,
-    .mdv-comment-pill {{
-        display: none !important;
-    }}
-
-    [data-changed="true"] {{
-        background-color: transparent !important;
-        box-shadow: -2px 0 #666666 !important;
-    }}
-
-    h1, h2, h3, h4, h5, h6 {{
-        break-after: avoid;
-        page-break-after: avoid;
-    }}
-
-    .highlight,
-    pre,
-    .mermaid-container,
-    .katex-block,
-    .table-wrapper,
-    table,
-    .admonition,
-    blockquote,
-    details.front-matter-card,
-    .mdv-agentic-strip,
-    figure {{
-        break-inside: avoid;
-        page-break-inside: avoid;
-        box-shadow: none !important;
-    }}
-
-    a {{
-        color: #111111 !important;
-        text-decoration: underline !important;
-    }}
-}}
 """
-    return css
+
+
+@lru_cache(maxsize=1)
+def _document_rules() -> str:
+    path = Path(__file__).resolve().parents[1] / "assets" / "styles" / "document.css"
+    return path.read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=len(THEMES))
+def _generate_base_document_css(resolved_theme_id: str) -> str:
+    colors = _document_palette(THEMES[resolved_theme_id])
+    paper = _document_palette(THEMES["folio"])
+    return (
+        ":root {\n" + colors + "}\n"
+        "@media print { :root {\n" + paper + "} }\n"
+        + _document_rules()
+    )
 
 
 def get_document_css(theme_id: str, custom_css: str = "") -> str:

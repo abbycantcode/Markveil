@@ -20,7 +20,7 @@ def _pump(until=lambda: True):
     assert until()
 
 
-@pytest.mark.parametrize("theme", ["folio", "obsidian"])
+@pytest.mark.parametrize("theme", ["folio", "tokyo-night"])
 def test_interactive_boards(theme, tmp_path):
     if not Gtk.init_check()[0]:
         pytest.skip("GTK display required")
@@ -211,7 +211,8 @@ def _at_end(page):
     return adj.get_value() > 0 and adj.get_value() >= adj.get_upper() - adj.get_page_size() - 1
 
 
-def _drag(handle, distance):
+def _drag(handle, distance, *, cancel=False):
+    original = handle.width
     for signal, kind, x in [
         ("button-press-event", Gdk.EventType.BUTTON_PRESS, 300),
         ("motion-notify-event", Gdk.EventType.MOTION_NOTIFY, 300 + distance),
@@ -223,6 +224,9 @@ def _drag(handle, distance):
             event.button = 1
         event.x_root = x
         assert handle.emit(signal, event)
+        if cancel and kind == Gdk.EventType.MOTION_NOTIFY:
+            assert handle.width != original
+            _arrow(handle, Gdk.KEY_Escape)
 
 
 def _arrow(handle, key, shift=False):
@@ -283,6 +287,34 @@ def test_resizing_and_automatic_fold_preserve_layout(workspace, tmp_path):
     reset = next(b for b in page.menu.items.get_children() if b.get_label() == "Reset layout")
     reset.clicked()
     _pump(lambda: widths() == (210, 667, 305))
+
+
+def test_dividers_support_cancel_limits_and_independent_reset(workspace, tmp_path):
+    from mdviewer.config import BOARD_LIST_MIN, BOARD_TEAM_MIN, load_config
+
+    panes = workspace.panes
+    left, right = panes.left_handle, panes.right_handle
+    _drag(left, 44)
+    _drag(right, -52)
+    saved = load_config(tmp_path / "config.json")
+    assert (saved.board_list_width, saved.board_team_width) == (254, 357)
+    for handle, other, low, normal in ((left, right, BOARD_LIST_MIN, 210), (right, left, BOARD_TEAM_MIN, 305)):
+        width, opposite = handle.width, other.width
+        _drag(handle, 24, cancel=True)
+        assert handle.width == width and other.width == opposite
+        assert saved == load_config(tmp_path / "config.json")
+        _arrow(handle, Gdk.KEY_Home)
+        assert handle.width == low
+        _arrow(handle, Gdk.KEY_End)
+        _pump(lambda: workspace.chat.get_allocated_width() == 440)
+        assert handle.width > width and other.width == opposite
+        event = Gdk.Event.new(Gdk.EventType.DOUBLE_BUTTON_PRESS)
+        event.window = handle.get_window()
+        event.button = 1
+        assert handle.emit("button-press-event", event)
+        assert handle.width == normal and other.width == opposite
+        saved = load_config(tmp_path / "config.json")
+        assert (saved.board_list_width, saved.board_team_width) == (left.width, right.width)
 
 
 def test_reading_anchor_unread_and_board_focus(workspace):
@@ -448,3 +480,229 @@ def test_discord_delivery_keeps_message_focus_and_selection(workspace):
     assert page.feed.get_children()[:-1] == original
     assert page.get_toplevel().get_focus() is body
     assert body.get_selection_bounds() == (True, 0, 6)
+
+
+def test_activity_selection_survives_posts_and_jumps_from_compact_panel(workspace):
+    page = workspace
+    board = page.active
+    first = page.rows[-5]
+    reply = page.store.post(board, Sender("Reviewer", "synthetic", team="Quality"),
+                            "Verified the synthetic sample.", state="done", reply_to=first["id"])
+    page._tick()
+    graph = page.panel.graph
+    assert any(row["reply_to"] == first["id"] for row in graph.posts)
+    assert graph.selection == reply["id"]
+    _arrow(graph.area, Gdk.KEY_End)
+    assert graph.selection == reply["id"]
+    assert page.panel.post_reply.get_visible()
+    assert page.panel.post_text.get_text() == reply["text"]
+
+    page.store.post(board, Sender("Writer", "synthetic"), "The next update")
+    page._tick()
+    assert graph.selection == reply["id"]
+    assert page.panel.counts["done"].get_text() == "1"
+
+    window = page.get_toplevel()
+    window.resize(400, 650)
+    _pump(lambda: page.chat.get_allocated_width() == 400 and not page.team.get_mapped())
+    page.team_button.clicked()
+    _pump(lambda: page.team.get_mapped() and not page.chat.get_mapped())
+    _arrow(page.panes, Gdk.KEY_Escape)
+    _pump(lambda: page.chat.get_mapped() and not page.team.get_mapped())
+    assert window.get_focus() is page.team_button
+    page.team_button.clicked()
+    _pump(lambda: page.team.get_mapped() and not page.chat.get_mapped())
+    graph.area.grab_focus()
+    _arrow(graph.area, Gdk.KEY_Return)
+    _pump(lambda: page._highlighted is not None and page.chat.get_mapped())
+    assert page.rows[page.feed.get_children().index(page._highlighted)]["id"] == reply["id"]
+    assert not page.team.get_mapped()
+    assert page._highlighted.get_style_context().has_class("board-highlighted")
+
+    quote = page._highlighted.get_children()[1].get_children()[1]
+    quote.clicked()
+    _pump(lambda: page._jump_target is None)
+    assert page.rows[page.feed.get_children().index(page._highlighted)]["id"] == first["id"]
+
+
+def test_expanded_activity_tracks_dense_selection_and_restores_widths(workspace):
+    page = workspace
+    window = page.get_toplevel()
+    _drag(page.panes.left_handle, 31)
+    _drag(page.panes.right_handle, -37)
+    for i in range(38):
+        page.store.post(page.active, Sender("Reviewer", f"session-{i}"), f"Checked sample {i}.")
+    page._tick()
+    graph = page.panel.graph
+    assert len(graph.posts) == 12
+    page.buffer.set_text("Keep this draft")
+    page.expand.clicked()
+    _pump(lambda: page.team.get_allocated_width() == 1200 and window.get_focus() is graph.area)
+    assert not page.chat.get_mapped() and not page.sidebar.get_mapped()
+    assert len(graph.posts) == len(graph.lanes) == 36
+
+    def selection_visible():
+        x, y = graph._positions()[graph.selection]
+        x, y = graph.area.translate_coordinates(graph, int(x), int(y))
+        return 0 <= x < graph.get_allocated_width() and 0 <= y < graph.get_allocated_height()
+
+    _pump(selection_visible)
+    window.resize(400, 670)
+    _pump(lambda: page.team.get_allocated_width() == 400 and selection_visible())
+    assert page.team_body.get_orientation() == Gtk.Orientation.VERTICAL
+    _arrow(graph.area, Gdk.KEY_Home)
+    _pump(selection_visible)
+    assert page.panel.post_text.get_text() == "Checked sample 2."
+    _arrow(graph.area, Gdk.KEY_End)
+    _pump(selection_visible)
+    page.panel.trace_nav.get_children()[1].clicked()
+    selected = graph.selection
+    page.store.post(page.active, Sender("Reviewer", "session-3"), "Another check")
+    page._tick()
+    _pump(selection_visible)
+    assert graph.selection == selected
+    page.panel.show_post.clicked()
+    _pump(lambda: page.chat.get_mapped() and page._highlighted)
+    assert page._highlighted.message_text.get_text() == "Checked sample 36."
+    assert page._text() == "Keep this draft"
+    assert len(graph.posts) == 12
+    window.resize(1200, 700)
+    _pump(lambda: page.sidebar.get_allocated_width() == 241 and page.team.get_allocated_width() == 342)
+    page.expand.clicked()
+    _pump(lambda: page.team.get_allocated_width() == 1200)
+    _arrow(page.panes, Gdk.KEY_Escape)
+    _pump(lambda: page.chat.get_mapped() and page.team.get_allocated_width() == 342)
+    assert page.sidebar.get_allocated_width() == 241
+
+
+def test_reply_count_opens_direct_responses_and_preserves_parent(workspace):
+    page = workspace
+    parent = page.rows[-1]
+    line = page.feed.get_children()[-1]
+    page.buffer.set_text("Unsent reply")
+    line.message_text.grab_focus()
+    line.message_text.select_region(0, 7)
+    for i in range(3):
+        response = page.store.post(page.active, Sender("Agent", f"session-{i}"),
+                                   f"Response {i}", state="working", reply_to=parent["id"])
+        page._tick()
+        assert line.byline.replies.get_label() == str(i + 1)
+    assert line.message_text.get_selection_bounds() == (True, 0, 7)
+    page.store.post(page.active, Sender("Author", "laptop"), "Nested", reply_to=response["id"])
+    page._tick()
+    page._jump_to_message(parent["id"])
+    _pump(lambda: page._highlighted is line and line.byline.replies.get_mapped())
+    line.byline.replies.clicked()
+    _pump(lambda: page.replies.get_mapped())
+    choices = page.replies.items.get_children()[1:]
+    assert len(choices) == 3
+    assert "session-1" in choices[1].get_accessible().get_name()
+    choices[1].clicked()
+    _pump(lambda: page._highlighted is not line and not page.replies.get_mapped())
+    assert page._highlighted.message_text.get_text() == "Response 1"
+    assert page._text() == "Unsent reply"
+
+
+def test_board_typography_and_controls_at_large_text_size(workspace):
+    from mdviewer.gtk_styles import build_gtk_css
+
+    page = workspace
+    window = page.get_toplevel()
+    provider = Gtk.CssProvider()
+    provider.load_from_data(build_gtk_css("folio").encode())
+    screen = Gdk.Screen.get_default()
+    Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    settings = Gtk.Settings.get_default()
+    default_dpi = settings.get_property("gtk-xft-dpi")
+
+    try:
+        settings.set_property("gtk-xft-dpi", 96 * 1024)
+        page.store.post(page.active, Sender("Reviewer", "synthetic"), "Review ready.", state="done")
+        page._tick()
+        _pump(lambda: screen.get_resolution() == 96 and _at_end(page))
+        labels = (page.title_label, page.hint, page.feed.get_children()[-1].message_text,
+                  page.panel.graph.names.get_children()[-1], page.panel.counts["done"])
+        heights = [label.get_layout().get_pixel_size()[1] for label in labels]
+
+        settings.set_property("gtk-xft-dpi", 144 * 1024)
+        _pump(lambda: all(label.get_layout().get_pixel_size()[1] >= old * 1.35
+                          for label, old in zip(labels, heights)))
+
+        window.resize(848, 720)
+        _pump(lambda: page.team.get_allocated_width() == 230 and page.team.get_mapped())
+        state_labels = [stat.get_children()[-1] for stat in page.panel.summary.get_children()]
+        assert all(not label.get_layout().is_ellipsized() for label in state_labels)
+
+        window.resize(400, 720)
+        _pump(lambda: page.chat.get_allocated_width() == 400 and page.chat.get_mapped())
+        assert not page.title_label.get_layout().is_ellipsized()
+        assert not page.hint.get_layout().is_ellipsized()
+        byline = page.feed.get_children()[-1].message_text.get_parent().get_children()[0]
+        assert byline.who.get_orientation() == Gtk.Orientation.VERTICAL
+        assert all(not label.get_layout().is_ellipsized() for label in byline.who.get_children())
+        # A byline can switch to two lines during allocation. Neither the
+        # instance nor the timestamp may overlap the following message.
+        message = page.feed.get_children()[-1].message_text
+        for group in (byline.who, byline.when):
+            last = group.get_children()[-1]
+            assert last.translate_coordinates(message, 0, 0)[1] + last.get_allocated_height() <= 0
+        window.resize(320, 720)
+        _pump(lambda: page.chat.get_allocated_width() == 320 and not page.send_label.get_mapped())
+        assert page.send.get_accessible().get_name() == "Send"
+        for widget in (page.editor, page.work, page.send, page.copy_id):
+            left, _ = widget.translate_coordinates(page, 0, 0)
+            assert 0 <= left < left + widget.get_allocated_width() <= 320
+
+        page.team_button.clicked()
+        _pump(lambda: page.team.get_mapped() and not page.chat.get_mapped())
+        graph = page.panel.graph
+        graph.area.grab_focus()
+        _arrow(graph.area, Gdk.KEY_Home)
+        assert graph.selection == graph.posts[0]["id"]
+        _arrow(page.panes, Gdk.KEY_Escape)
+        _pump(lambda: page.chat.get_mapped())
+        assert window.get_focus() is page.team_button
+    finally:
+        settings.set_property("gtk-xft-dpi", default_dpi)
+        Gtk.StyleContext.remove_provider_for_screen(screen, provider)
+
+
+def test_participant_details_keep_focus_and_disclosure_across_updates(workspace):
+    page = workspace
+    board = page.active
+    member = Sender("Codex", "review", team="QA")
+    page.store.post(board, member, "Benchmarks complete", state="done", reply_to=page.rows[-1]["id"])
+    page._tick()
+
+    def participant():
+        return next(widget for widget in page.panel.roster.get_children()
+                    if isinstance(widget, Gtk.ToggleButton) and widget.identity == ("local", "Codex", "review"))
+
+    def text(widget):
+        if widget.get_mapped():
+            if isinstance(widget, Gtk.Label):
+                yield widget.get_text()
+            elif isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from text(child)
+
+    row = participant()
+    assert row.get_can_focus()
+    assert "Benchmarks complete" in set(text(row))
+    assert "review · local" in set(text(row))  # duplicate names need a visible session
+    assert "review · agent · local" not in set(text(row))
+    row.grab_focus()
+    row.activate()
+    _pump(row.get_active)
+    assert "review · agent · local" in set(text(row))
+    assert any(line.startswith("Reply to Codex") for line in text(row))
+    assert any(line.endswith("1 post") for line in text(row))
+
+    page.store.post(board, member, "Has this reached production?")
+    page._tick()
+    row = participant()
+    assert row.is_focus() and row.get_active()
+    assert any(line.endswith("2 posts") for line in text(row))
+    assert "Benchmarks complete" in set(text(row))  # ordinary messages keep the last task
+    row.clicked()
+    assert "review · agent · local" not in set(text(row))

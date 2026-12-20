@@ -8,11 +8,11 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib
 
+from mdviewer.desktop import is_gnome
 from mdviewer.history import _atomic_write, set_autostart
-from mdviewer.history_shortcut import is_gnome
 
 UUID = "clipboard-history@markveil"
-EXTENSION_FILES = ("sessionLock.js", "projectDock.js", "extension.js", "metadata.json")
+EXTENSION_FILES = ("sessionLock.js", "clipboardOwner.js", "projectDock.js", "extension.js", "metadata.json")
 
 
 def install_gnome_clipboard(*, projects_only: bool = False) -> None:

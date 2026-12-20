@@ -123,7 +123,10 @@ def test_launcher_inbox_icon_is_available_in_adwaita(tmp_path, monkeypatch):
         content = named(welcome, "Inbox").get_child()
         image = next(child for child in content if isinstance(child, Gtk.Image))
         icon, _ = image.get_icon_name()
-        assert Gtk.IconTheme.get_default().has_icon(icon), icon
+        # GTK's has_icon() omits loose symbolic assets on custom search
+        # paths. Loading verifies both discoverability and actual SVG parsing.
+        pixbuf = Gtk.IconTheme.get_default().load_icon(icon, 22, Gtk.IconLookupFlags.FORCE_SYMBOLIC)
+        assert pixbuf.get_width() > 0 and pixbuf.get_height() > 0, icon
     finally:
         welcome.destroy()
 

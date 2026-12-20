@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import html
 import json
@@ -15,6 +15,7 @@ from urllib.parse import quote, urlparse
 import xml.etree.ElementTree as etree
 
 import markdown
+from markdown import inlinepatterns
 from markdown.extensions import Extension, toc
 from markdown.inlinepatterns import InlineProcessor, SimpleTagInlineProcessor
 from markdown.treeprocessors import Treeprocessor
@@ -22,6 +23,7 @@ from markdown.util import AtomicString
 from pygments import highlight as pygments_highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import get_lexer_by_name
+from pygments.style import Style
 import yaml
 
 from mdviewer.client_js import get_client_js
@@ -42,9 +44,13 @@ try:
 except Exception:
     GLib = None  # type: ignore[assignment]
 
-@lru_cache(maxsize=16)
-def _get_pygments_css(pygments_style: str) -> str:
-    return HtmlFormatter(style=pygments_style).get_style_defs(".highlight")
+
+@lru_cache(maxsize=8)
+def _get_pygments_css(pygments_style: type[Style]) -> str:
+    # Pygments' full stylesheet also resets line-height and backgrounds.
+    # Only add syntax rules. Print and user styles retain control of the page.
+    formatter = HtmlFormatter(style=pygments_style)
+    return "@media screen {\n" + "\n".join(formatter.get_token_style_defs(".highlight")) + "\n}"
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +187,7 @@ def _get_cached_lexer(lang_name: str):
 
 
 @lru_cache(maxsize=128)
-def _get_cached_code_formatter(lang_str: str, pygments_style: str) -> CustomHtmlFormatter:
+def _get_cached_code_formatter(lang_str: str, pygments_style: type[Style]) -> CustomHtmlFormatter:
     return CustomHtmlFormatter(
         lang_str=lang_str,
         cssclass="highlight",
@@ -190,7 +196,7 @@ def _get_cached_code_formatter(lang_str: str, pygments_style: str) -> CustomHtml
 
 
 @lru_cache(maxsize=256)
-def _highlight_fenced_code_cached(code: str, lang: str, pygments_style: str) -> str | None:
+def _highlight_fenced_code_cached(code: str, lang: str, pygments_style: type[Style]) -> str | None:
     lexer = _get_cached_lexer(lang)
     if lexer is None:
         return None
@@ -201,7 +207,7 @@ def _highlight_fenced_code_cached(code: str, lang: str, pygments_style: str) -> 
 def _make_code_block_container(
     code: str,
     lang: str,
-    pygments_style: str,
+    pygments_style: type[Style],
     changed: bool = False,
 ) -> str:
     """Highlight a fenced code block with cached Pygments lexer/formatter (no lang guessing)."""
@@ -688,6 +694,26 @@ class _FastTocExtension(toc.TocExtension):
     TreeProcessorClass = _FastTocTreeprocessor
 
 
+class _ShortLinkLabel:
+    """Read a flat link label without indexing every bracket in its paragraph."""
+
+    def getText(self, data: str, index: int) -> tuple[str, int, bool]:
+        # Bound the lookahead per opener. Long, nested or incomplete labels
+        # use Python-Markdown's normal parser, including its bracket cache.
+        end = data.find("]", index, index + 256)
+        if end != -1 and data.find("[", index, end) == -1:
+            return data[index:end], end + 1, True
+        return super().getText(data, index)
+
+
+class _LinkProcessor(_ShortLinkLabel, inlinepatterns.LinkInlineProcessor):
+    pass
+
+
+class _ReferenceProcessor(_ShortLinkLabel, inlinepatterns.ReferenceInlineProcessor):
+    pass
+
+
 class StrikethroughExtension(Extension):
     """Python-Markdown extension for ``~~strikethrough~~``."""
 
@@ -835,7 +861,7 @@ def _preprocess_code_first(
     body: str,
     line_offset: int = 0,
     changed_lines: set[int] | None = None,
-    pygments_style: str | None = None,
+    pygments_style: type[Style] | None = None,
 ) -> _PreprocessContext:
     """Protect 3+ backtick/tilde fences first, then inline code, then math."""
     token_prefix = f"XMDPX{secrets.token_hex(4).upper()}"
@@ -933,23 +959,47 @@ def _preprocess_code_first(
 
     text = _INLINE_CODE_RE.sub(protect_inline, text)
 
+    def math_source(value: str) -> str:
+        # Math can enclose a previously protected span. Restore its literal
+        # source before escaping the formula, never its rendered HTML.
+        if token_prefix not in value:
+            return value
+
+        def literal(match: re.Match[str]) -> str:
+            key = match[0]
+            return protected_inline.get(key) or protected_code_blocks.get(key) or placeholder_source.get(key, key)
+
+        return re.sub(rf"{token_prefix}[A-Z]+\d+X", literal, value)
+
     # 4. Extract display math blocks: $$ ... $$ and \[ ... \]
+    display_tokens: set[str] = set()
+
     def repl_display_math(m: re.Match[str]) -> str:
         tok = next_token("MATHBLOCK")
-        placeholder_source[tok] = m[0]
-        placeholders[tok] = _make_math_block_container(m.group(1))
-        return f"\n\n{tok}\n\n"
+        placeholder_source[tok] = math_source(m[0])
+        placeholders[tok] = _make_math_block_container(math_source(m[1]))
+        display_tokens.add(tok)
+        return tok
 
     if "$$" in text:
         text = _DISPLAY_MATH_DOLLAR_RE.sub(repl_display_math, text)
     if "\\[" in text:
         text = _DISPLAY_MATH_BRACKET_RE.sub(repl_display_math, text)
+    if display_tokens:
+        # Split blocks only after tokenizing both delimiter styles. Blank lines
+        # inside ![...](...) would break the image before its alt text could
+        # be restored by the sanitizer.
+        text = re.sub(
+            rf"!\[[^\[\]\n]*\](?=[(\[])|{token_prefix}MATHBLOCK\d+X",
+            lambda m: f"\n\n{m[0]}\n\n" if m[0] in display_tokens else m[0],
+            text,
+        )
 
     # 5. Extract inline math: $...$ and \(...\)
     def repl_inline_math(m: re.Match[str]) -> str:
         tok = next_token("MATHINLINE")
-        placeholder_source[tok] = m[0]
-        placeholders[tok] = _make_math_inline_container(m.group(1))
+        placeholder_source[tok] = math_source(m[0])
+        placeholders[tok] = _make_math_inline_container(math_source(m[1]))
         return tok
 
     if "$" in text:
@@ -1501,7 +1551,7 @@ def _render_json_tree_html(
 def _highlight_code(
     text: str,
     lexer_name: str,
-    pygments_style: str,
+    pygments_style: type[Style],
     *,
     changed_lines: set[int] | None = None,
 ) -> str:
@@ -1521,7 +1571,7 @@ def _highlight_code(
 def _render_structured_document(
     text: str,
     kind: str,
-    pygments_style: str,
+    pygments_style: type[Style],
     changed_lines: set[int] | None = None,
 ) -> str:
     label = kind.upper()
@@ -1813,11 +1863,11 @@ _MD_THREAD_LOCAL = threading.local()
 
 
 def _get_markdown_converter(
-    pygments_style: str,
+    pygments_style: type[Style],
     hard_breaks: bool,
     literal_domain_wildcards: bool = False,
 ) -> tuple[markdown.Markdown, TaskListExtension]:
-    cache: dict[tuple[str, bool, bool], tuple[markdown.Markdown, TaskListExtension]] | None = getattr(
+    cache: dict[tuple[type[Style], bool, bool], tuple[markdown.Markdown, TaskListExtension]] | None = getattr(
         _MD_THREAD_LOCAL, "converters", None
     )
     if cache is None:
@@ -1854,6 +1904,9 @@ def _get_markdown_converter(
 
     md = markdown.Markdown(extensions=extensions)
     md.treeprocessors.register(_PlainInlineText(md), "plain_inline_text", 21)
+    # Keep the standard ordering, URL parsing, and reference resolution.
+    md.inlinePatterns.register(_ReferenceProcessor(inlinepatterns.REFERENCE_RE, md), "reference", 170)
+    md.inlinePatterns.register(_LinkProcessor(inlinepatterns.LINK_RE, md), "link", 160)
     if literal_domain_wildcards:
         md.inlinePatterns.register(
             _DomainWildcardInlineProcessor(r"(?<![\w*])\*(?=\.[\w-])", md),
@@ -1918,7 +1971,7 @@ def _build_vendor_asset_tags(nonce: str, paths: tuple[Path, ...]) -> str:
 
 def _convert_markdown(
     ctx: _PreprocessContext,
-    pygments_style: str,
+    pygments_style: type[Style],
     task_source_lines: list[int],
     *,
     hard_breaks: bool,
@@ -1961,6 +2014,81 @@ def render_paragraph_slice(text: str, *, theme: str, hard_breaks: bool) -> str |
     return None if blocked or _vendor_assets(markup) else markup
 
 
+@lru_cache(maxsize=8)
+def preview_stylesheet(theme: str) -> str:
+    """Only built-in styles change when switching palettes in an open page."""
+    return get_document_css(theme) + "\n" + _get_pygments_css(get_pygments_style(theme))
+
+
+def _page_shell(
+    resolved_theme: str, nonce: str, assets: tuple[Path, ...], *,
+    allow_remote_images: bool, custom_css: str, vim_enabled: bool,
+    initial_scroll_ratio: float, initial_section: str | None = None,
+    follow_changed: bool = False, dark: bool | None = None,
+) -> tuple[str, str]:
+    resolved_dark = is_dark_theme(resolved_theme) if dark is None else dark
+    bg_hex = get_bg_hex(resolved_theme)
+    client_js = get_client_js(
+        theme_id=resolved_theme,
+        custom_layout=bool(custom_css),
+        vim_enabled=vim_enabled,
+        initial_scroll_ratio=initial_scroll_ratio,
+        initial_section=initial_section,
+        follow_changed=follow_changed,
+    )
+
+    safe_custom_css = (
+        _CLOSING_STYLE_RE.sub(r"<\/style", custom_css) if custom_css else ""
+    )
+    custom_style = f"<style>\n{safe_custom_css}\n</style>\n" if safe_custom_css else ""
+    safe_client_js = _CLOSING_SCRIPT_RE.sub(r"<\/script", client_js)
+
+    csp = _build_csp(nonce, allow_remote_images=allow_remote_images)
+    assets_html = _build_vendor_asset_tags(nonce, assets)
+    theme_class = "dark" if resolved_dark else ""
+    scheme = "dark" if resolved_dark else "light"
+    safe_theme_attr = html.escape(resolved_theme, quote=True)
+
+    page_start = (
+        "<!DOCTYPE html>\n"
+        f'<html data-theme="{safe_theme_attr}" style="background-color: {bg_hex}; color-scheme: {scheme};">'
+        "<head>"
+        '<meta charset="utf-8">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{csp}">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+        f"{assets_html}\n"
+        f'<style id="markveil-theme">\n{preview_stylesheet(resolved_theme)}\n</style>\n'
+        f"{custom_style}"
+        "</head>"
+        f'<body class="{theme_class}">\n'
+        '<div class="markdown-container">\n'
+    )
+    page_end = (
+        "\n</div>\n"
+        f'<script nonce="{nonce}">\n{safe_client_js}\n</script>\n'
+        "</body></html>"
+    )
+    return page_start, page_end
+
+
+def restyle_preview(
+    result: RenderResult, theme: str, *, allow_remote_images: bool,
+    custom_css: str, vim_enabled: bool, initial_scroll_ratio: float,
+) -> RenderResult:
+    """Keep the standalone HTML in sync with an in-place WebKit palette change.
+
+    The sanitized body and the revision token still describe the same page.
+    Later edits reuse this header and footer when replacing a single paragraph.
+    """
+    start, end = _page_shell(
+        resolve_theme_id(theme), result.nonce, result.vendor_assets,
+        allow_remote_images=allow_remote_images, custom_css=custom_css,
+        vim_enabled=vim_enabled, initial_scroll_ratio=initial_scroll_ratio,
+    )
+    body = result.body_markup
+    return replace(result, html=start + body + end, body_start=len(start), body_end=len(start) + len(body))
+
+
 def render_document(
     text: str,
     file_path: str | None = None,
@@ -1982,20 +2110,7 @@ def render_document(
 ) -> RenderResult:
     """Render Markdown or technical file content into a CSP-hardened HTML5 document."""
     resolved_theme = resolve_theme_id(theme, system_dark=bool(dark))
-    resolved_dark = is_dark_theme(resolved_theme) if dark is None else dark
     pygments_style = get_pygments_style(resolved_theme)
-    bg_hex = get_bg_hex(resolved_theme)
-    doc_css = get_document_css(resolved_theme)
-    client_js = get_client_js(
-        theme_id=resolved_theme,
-        custom_layout=bool(custom_css),
-        vim_enabled=vim_enabled,
-        initial_scroll_ratio=initial_scroll_ratio,
-        initial_section=initial_section,
-        follow_changed=follow_changed,
-    )
-    pygments_css = _get_pygments_css(pygments_style)
-
     kind = file_kind or detect_file_kind(file_path)
     nonce = secrets.token_urlsafe(16)
     headings: list[HeadingItem] = []
@@ -2068,37 +2183,12 @@ def render_document(
         if strip_html:
             body_markup = f"{strip_html}{body_markup}"
 
-    safe_custom_css = (
-        _CLOSING_STYLE_RE.sub(r"<\/style", custom_css) if custom_css else ""
-    )
-    safe_client_js = _CLOSING_SCRIPT_RE.sub(r"<\/script", client_js)
-
-    csp = _build_csp(nonce, allow_remote_images=allow_remote_images)
     assets = _vendor_assets(body_markup)
-    assets_html = _build_vendor_asset_tags(nonce, assets)
-    theme_class = "dark" if resolved_dark else ""
-    scheme = "dark" if resolved_dark else "light"
-    safe_theme_attr = html.escape(resolved_theme, quote=True)
-
-    page_start = (
-        "<!DOCTYPE html>\n"
-        f'<html data-theme="{safe_theme_attr}" style="background-color: {bg_hex}; color-scheme: {scheme};">'
-        "<head>"
-        '<meta charset="utf-8">\n'
-        f'<meta http-equiv="Content-Security-Policy" content="{csp}">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
-        f"{assets_html}\n"
-        f"<style>\n{doc_css}\n{pygments_css}\n{safe_custom_css}\n</style>\n"
-        "</head>"
-        f'<body class="{theme_class}">\n'
-        '<div class="markdown-container">\n'
+    page_start, page_end = _page_shell(
+        resolved_theme, nonce, assets, allow_remote_images=allow_remote_images,
+        custom_css=custom_css, vim_enabled=vim_enabled, initial_scroll_ratio=initial_scroll_ratio,
+        initial_section=initial_section, follow_changed=follow_changed, dark=dark,
     )
-    page_end = (
-        "\n</div>\n"
-        f'<script nonce="{nonce}">\n{safe_client_js}\n</script>\n'
-        "</body></html>"
-    )
-
     return RenderResult(
         html=page_start + body_markup + page_end,
         headings=headings,

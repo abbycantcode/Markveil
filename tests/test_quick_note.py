@@ -46,6 +46,18 @@ def _run_capture(scenario, tmp_path):
         raise errors[0]
 
 
+def desktop_identity(capture, tmp_path):
+    from mdviewer import APP_ID
+
+    desktop = Path(__file__).resolve().parents[1] / f"{APP_ID}.desktop"
+    entry = GLib.KeyFile()
+    entry.load_from_file(str(desktop), GLib.KeyFileFlags.NONE)
+    assert capture.get_application_id() != APP_ID
+    assert GLib.get_prgname() == Gdk.get_program_class() == entry.get_string("Desktop Entry", "StartupWMClass")
+    assert capture.get_windows()[0].get_icon_name() == entry.get_string("Desktop Entry", "Icon")
+    assert entry.get_string("Desktop Action QuickNote", "Exec") == "markveil --quick-note"
+
+
 def second_activation_and_immediate_dismissal(capture, tmp_path):
     window = capture.get_windows()[0]
     window.editor.get_buffer().set_text("a thought")
@@ -220,6 +232,7 @@ def second_process_presents_unfinished_capture(primary, tmp_path):
 
 
 @pytest.mark.parametrize("scenario", [
+    desktop_identity,
     second_activation_and_immediate_dismissal,
     empty_capture_and_failed_close_preserve_text,
     cleared_capture_restore_and_delete,

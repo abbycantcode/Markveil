@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -96,6 +97,18 @@ def project_picker(tmp_path, monkeypatch, picker_application):
     picker.destroy()
 
 
+@pytest.fixture
+def large_text(picker_application):
+    _app, Gtk = picker_application
+    settings = Gtk.Settings.get_default()
+    original_dpi = settings.get_property("gtk-xft-dpi")
+    settings.set_property("gtk-xft-dpi", 144 * 1024)
+    try:
+        yield
+    finally:
+        settings.set_property("gtk-xft-dpi", original_dpi)
+
+
 def descendants(widget):
     yield widget
     if hasattr(widget, "get_children"):
@@ -109,6 +122,218 @@ def accessible(widget, name, widget_type=None):
                  and child.get_accessible().get_name() == name), None)
 
 
+def test_picker_and_launcher_share_a_distinct_history_icon(project_picker):
+    from pathlib import Path
+
+    from gi.repository import GdkPixbuf, GLib
+
+    _, picker, _ = project_picker
+    root = Path(__file__).resolve().parents[1]
+    entry = GLib.KeyFile()
+    entry.load_from_file(str(root / "dev.abby.markveil.history.desktop"), GLib.KeyFileFlags.NONE)
+    icon = entry.get_string("Desktop Entry", "Icon")
+    assert picker.get_icon_name() == icon == "markveil-history"
+    for suffix, size in ((".svg", 256), ("-48.png", 48), ("-128.png", 128), ("-256.png", 256)):
+        bitmap = GdkPixbuf.Pixbuf.new_from_file(str(root / "assets/icons" / (icon + suffix)))
+        assert (bitmap.get_width(), bitmap.get_height()) == (size, size)
+        assert bitmap.get_has_alpha()
+
+
+def test_open_capture_windows_follow_saved_and_system_themes(project_picker, tmp_path, monkeypatch):
+    from mdviewer.config import AppConfig, save_config
+    from mdviewer.notes_store import NoteStore
+    from mdviewer.quick_note import QuickNoteWindow
+
+    app, picker, Gtk = project_picker
+    note = QuickNoteWindow(app, NoteStore(tmp_path / "capture.db"))
+    note.show_all()
+    windows = (picker, note)
+
+    def wait_for(theme):
+        end = time.monotonic() + 3.0
+        while time.monotonic() < end:
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            if all(window._appearance.theme_id == theme for window in windows):
+                return
+            time.sleep(0.01)
+        assert [w._appearance.theme_id for w in windows] == [theme, theme]
+
+    try:
+        # Each save atomically replaces the file, including the very first save.
+        for theme in ("kanagawa", "folio", "nord"):
+            save_config(AppConfig(theme=theme))
+            wait_for(theme)
+        monkeypatch.setattr("mdviewer.gtk_styles.detect_system_dark", lambda: True)
+        save_config(AppConfig(theme="auto"))
+        wait_for("tokyo-night")
+        monkeypatch.setattr("mdviewer.gtk_styles.detect_system_dark", lambda: False)
+        Gtk.Settings.get_default().notify("gtk-theme-name")
+        wait_for("folio")
+    finally:
+        note.destroy()
+
+
+def test_history_search_shows_matching_text_even_when_results_do_not_change(project_picker):
+    app, picker, _gtk = project_picker
+    original = "First line\nSecond <idea>\n" + "x" * 240 + "\nStraße\u202e"
+    app.history.add(original)
+    picker.refresh()
+    for query, excerpt in (("idea", "Second &lt;idea&gt;"), ("STRASSE", "Straße\\u202e"), ("", "First line")):
+        picker.search.set_text(query)
+        picker.refresh()
+        assert excerpt in picker.rows[0][0]
+        assert picker._selected().text == original
+
+
+def test_clip_type_filter_switches_in_one_click_and_keeps_hidden_selections(project_picker):
+    from test_control_interactions import _click, _toggle_twice
+
+    app, picker, _ = project_picker
+    link = app.history.add("https://example.org/sample")
+    code = app.history.add("SELECT sample FROM draft")
+    app.history.add("Unrelated text")
+    picker.search.set_text("sample")
+    picker.refresh()
+    picker.move(30, 30)
+    menu = picker.filter_menu
+    assert menu.items[""][1].get_text() == "2"
+    assert not menu.items["Text"][0].get_sensitive()
+    _toggle_twice(menu)
+    _click(menu)
+    _click(picker.menu_button)
+    assert picker.menu.get_mapped() and not menu.panel.get_mapped()
+    assert menu.get_has_tooltip() and not picker.menu_button.get_has_tooltip()
+    _click(picker.menu_button)
+    assert not picker.menu.get_mapped()
+    assert picker.menu_button.get_tooltip_text() == "Clipboard actions"
+    _click(menu)
+    _click(menu.items["Code"][0])
+    assert not menu.get_active() and [row[2] for row in picker.rows] == [code]
+    assert "Code" in menu.get_tooltip_text()
+    picker._select_clips()
+    batch = picker._batch
+    try:
+        assert [row[1] for row in batch.rows] == [code]
+        batch._toggle(0)
+        batch.filter_menu.items["Link"][0].clicked()
+        assert [row[1] for row in batch.rows] == [link] and batch.selected == {code}
+        batch._toggle(0)
+        batch.filter_menu.items[""][0].clicked()
+        assert len(batch.rows) == 2 and all(row[2] for row in batch.rows)
+    finally:
+        batch.destroy()
+    picker.clear_type.clicked()
+    assert len(picker.rows) == 2 and picker.search.get_text() == "sample"
+
+
+def test_clip_preview_pages_only_matching_originals_and_scrolls_to_the_first_hit(project_picker, monkeypatch):
+    from gi.repository import Gdk
+    from test_gui_smoke import _wait_for
+
+    app, picker, _ = project_picker
+    app.history.add("Will not be included")
+    table = app.history.add("Name\tDescription\tLength\nEast\tStraße\t10")
+    long_note = app.history.add("Line\n" * 100 + "<b>Straße</b>  \t👋")
+    restored = []
+    monkeypatch.setattr(app, "restore", restored.append, raising=False)
+    picker.search.set_text("strasse")
+    picker.refresh()
+    picker._preview_selected()
+    preview = picker.preview
+    buffer = preview.text.get_buffer()
+    assert buffer.props.text == long_note.text and preview.position.get_text() == "1 of 2"
+    assert buffer.get_iter_at_offset(long_note.text.index("ß")).has_tag(preview._match)
+    def hit_visible():
+        rect = preview.text.get_visible_rect()
+        hit = preview.text.get_iter_location(buffer.get_iter_at_offset(long_note.text.index("ß")))
+        return hit.y > 100 and rect.y <= hit.y <= rect.y + rect.height
+
+    _wait_for(hit_visible, "long clip match was below the fold")
+    preview.next.clicked()
+    assert buffer.props.text == table.text and not preview.next.get_sensitive()
+    assert buffer.get_start_iter().has_tag(preview._table)
+    assert preview.position.get_text() == "2 of 2" and restored == []
+    key = SimpleNamespace(keyval=Gdk.KEY_Left, state=Gdk.ModifierType.MOD1_MASK)
+    assert picker._window_key(None, key)
+    assert buffer.props.text == long_note.text and not preview.previous.get_sensitive()
+    assert restored == []
+    picker._restore_selected()
+    assert restored == [long_note]
+    app.history.clear()
+    picker.refresh()
+    assert not buffer.props.text and not picker._preview_entry and not len(picker.rows)
+
+
+def test_live_clip_preserves_reader_selection_during_capture_then_purges_on_disconnect(project_picker):
+    from mdviewer.live_clipboard import ClipboardPage
+
+    app, _, Gtk = project_picker
+    window = Gtk.Window()
+    page = ClipboardPage(SimpleNamespace(get_dbus_connection=app.get_dbus_connection,
+                                         config=SimpleNamespace(clipboard_list_width=0)))
+    window.add(page)
+    try:
+        clip = page.app.history.add("Clip 1\n\nLonger original.")
+        page.app.history.add("Clip 2")
+        page.refresh()
+        page.results.set_cursor(1)
+        buffer = page.detail_text.get_buffer()
+        buffer.select_range(buffer.get_start_iter(), buffer.get_iter_at_offset(4))
+        page.app.history.add("Clip 3")
+        page.refresh()
+        assert page._selected() is clip and buffer.get_has_selection()
+        page.search.set_text("CLIP")
+        page.refresh()
+        assert buffer.get_start_iter().has_tag(page.detail._match)
+        page._preview_selected()
+        page.app._offline("Disconnected")
+        assert not buffer.props.text and not page.preview_text.get_buffer().props.text
+        assert page._selected() is None and page._preview_entry is None and not len(page.rows)
+    finally:
+        window.destroy()
+
+
+def test_typed_clip_details_preserve_the_original_text_and_escape_markup(project_picker, monkeypatch):
+    from mdviewer.clip_views import clip_kind, clip_row
+
+    app, picker, Gtk = project_picker
+    cases = [
+        ("https://example.org/notes?one&two", "Link"),
+        ("SELECT name FROM sample", "Code"),
+        ("## Notes", "Markdown"),
+        ("- Red\n- Green", "List"),
+        ("a\tb\n1\t2", "Table"),
+        ("Plain text", "Text"),
+        ("Résumé <b> & draft\n\nKeep  this\tspacing.\n", "Note"),
+    ]
+    restored = []
+    monkeypatch.setattr(app, "restore", restored.append, raising=False)
+    for text, kind in cases:
+        entry = app.history.add(text)
+        assert clip_kind(entry) == kind
+        markup, icon = clip_row(entry, "")
+        assert icon == f"markveil-clip-{kind.lower()}-symbolic"
+        if kind == "Note":
+            assert "Résumé &lt;b&gt; &amp; draft" in markup
+            assert "Note  ·  3 lines" in markup
+        picker.refresh()
+        picker.results.set_cursor(0)
+        picker.preview_action.clicked()
+        preview = picker.preview
+        assert preview.title.get_text() == kind
+        assert preview.text.get_monospace() == (kind in ("Markdown", "Code", "Table"))
+        buffer = preview.text.get_buffer()
+        assert buffer.props.text == text
+        assert buffer.get_start_iter().has_tag(preview._title_tag) == (kind == "Note")
+        assert f"{len(text)} characters" in preview.metadata.get_text()
+        assert f"{len(text.encode())} B" in preview.metadata.get_text()
+        accessible(preview, "Copy clip", Gtk.Button).clicked()
+        assert restored[-1] is entry
+        picker._close_preview()
+        assert not buffer.props.text and not preview.metadata.get_text()
+
+
 def test_add_project_requires_a_name_and_counts_pending_projects(project_picker):
     from mdviewer.history_picker import Picker
 
@@ -118,7 +343,8 @@ def test_add_project_requires_a_name_and_counts_pending_projects(project_picker)
     assert not picker.project_list.get_visible()
     assert picker.get_focus() is picker.search
     add.clicked()
-    dialog = next(window for window in Gtk.Window.list_toplevels() if window.get_transient_for() is picker)
+    dialog = next(window for window in Gtk.Window.list_toplevels()
+                  if isinstance(window, Gtk.Dialog) and window.get_transient_for() is picker)
     name = accessible(dialog, "Project name", Gtk.Entry)
     assert dialog.get_focus() is name
     confirm = dialog.get_widget_for_response(Gtk.ResponseType.OK)
@@ -318,6 +544,86 @@ def test_select_five_filter_reorder_and_keep_the_preview(batch_picker):
     assert [n.body for n in store.list_recent()] == [expected]
     assert app.history.entries == before and not app.preferences.enabled
     assert not app.actions
+
+
+def test_batch_review_fits_narrow_windows_without_resetting_selection(large_text, batch_picker):
+    from gi.repository import Gtk
+    from test_gui_smoke import _wait_for
+
+    _, _, batch, store = batch_picker
+    note = store.create("pilot", "Pilot survey observations")
+    batch.search.emit("activate")
+    batch.confirm.clicked()
+    batch.destination.set_active_id("append")
+    batch.target.set_active_id(note.id)
+    markdown = batch.markdown
+    focus = batch.get_focus()
+
+    batch.resize(820, 500)
+    _wait_for(lambda: batch.review_panes.get_orientation() == Gtk.Orientation.HORIZONTAL, "wide clip review")
+    assert batch.destination_controls.get_orientation() == Gtk.Orientation.HORIZONTAL
+    assert batch.preview_controls.get_orientation() == Gtk.Orientation.HORIZONTAL
+    batch.resize(400, 560)
+    _wait_for(
+        lambda: batch.get_size()[0] == 400
+        and batch.review_panes.get_orientation() == Gtk.Orientation.VERTICAL
+        and batch.target.get_allocated_width() > 180,
+        "narrow clip review",
+    )
+    assert batch.destination_controls.get_orientation() == Gtk.Orientation.VERTICAL
+    assert batch.preview_controls.get_orientation() == Gtk.Orientation.VERTICAL
+    assert batch.target.get_active_id() == note.id
+    assert batch.markdown == markdown
+    assert batch.get_focus() is focus
+    batch.annotation.set_expanded(True)
+    adjustment = batch.review_scroll.get_vadjustment()
+    _wait_for(lambda: adjustment.get_upper() > adjustment.get_page_size(), "scrollable clip review")
+    assert tuple(batch.get_size()) == (400, 560)
+    assert batch.confirm.get_mapped() and batch.confirm.get_sensitive()
+    batch.target.grab_focus()
+    _wait_for(lambda: adjustment.get_value() > 0, "focused destination scrolls into view")
+
+
+def test_clipboard_confirmation_wraps_inside_narrow_window(large_text, project_picker):
+    from test_gui_smoke import _wait_for
+
+    _app, picker, Gtk = project_picker
+    detail = "Clipboard history is held in memory. If you disable capture, this session’s entries will be cleared."
+    picker.resize(400, 500)
+    _wait_for(lambda: picker.get_size()[0] == 400, "narrow clipboard picker")
+    picker._confirmation("Disable background capture?", detail, "Disable and Clear", lambda: None)
+    dialog = next(window for window in Gtk.Window.list_toplevels()
+                  if isinstance(window, Gtk.MessageDialog) and window.get_transient_for() is picker)
+    try:
+        _wait_for(lambda: dialog.get_mapped() and dialog.get_size()[0] == 400, "narrow confirmation")
+        secondary = next(label for label in dialog.get_message_area().get_children()
+                         if isinstance(label, Gtk.Label) and label.get_text() == detail)
+        assert secondary.get_layout().get_line_count() > 1
+        assert not secondary.get_layout().is_ellipsized()
+    finally:
+        dialog.response(Gtk.ResponseType.CANCEL)
+
+
+def test_long_clip_previews_wrap_without_widening_the_windows(batch_picker):
+    from test_gui_smoke import _wait_for
+
+    app, picker, batch, _ = batch_picker
+    text = "unbroken" * 32
+    app.history.add(text)
+    picker.refresh()
+    batch.search.set_text(text)
+    batch.search.emit("activate")
+    batch.confirm.clicked()
+    batch.resize(400, 500)
+    _wait_for(lambda: batch.get_size()[0] == 400, "narrow batch preview with a long line")
+    assert batch.markdown == text
+    batch.destroy()
+
+    picker.results.set_cursor(0)
+    picker.preview_action.clicked()
+    picker.resize(400, 500)
+    _wait_for(lambda: picker.get_size()[0] == 400, "narrow single clip preview with a long line")
+    assert picker.preview_text.get_buffer().props.text == text
 
 
 def test_append_preserves_other_writes_and_requires_reselection(batch_picker):

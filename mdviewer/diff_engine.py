@@ -208,13 +208,26 @@ def render_diff_html(
             deletions += i2 - i1
 
     hunks_count = len(groups)
-    header_html = (
-        '<div class="diff-header">'
-        f'<span class="diff-labels">{html.escape(old_label)} &rarr; {html.escape(new_label)}</span>'
-        f'<span class="diff-stats"><span class="diff-stat-add">+{additions}</span>'
-        f' / <span class="diff-stat-del">-{deletions}</span></span>'
-        "</div>"
-    )
+    before, after = html.escape(old_label), html.escape(new_label)
+    if mode == "split":
+        header_html = (
+            '<div class="diff-sides">'
+            '<div class="diff-header">'
+            f'<span class="diff-labels" title="{before}">{before}</span>'
+            f'<span class="diff-stat-del" aria-label="{deletions} deletions">-{deletions}</span></div>'
+            '<div class="diff-header">'
+            f'<span class="diff-labels" title="{after}">{after}</span>'
+            f'<span class="diff-stat-add" aria-label="{additions} additions">+{additions}</span></div>'
+            '</div>'
+        )
+    else:
+        header_html = (
+            '<div class="diff-header">'
+            f'<span class="diff-labels">{before} &rarr; {after}</span>'
+            f'<span class="diff-stats"><span class="diff-stat-add">+{additions}</span>'
+            f'<span class="diff-stat-del">-{deletions}</span></span>'
+            "</div>"
+        )
 
     if not groups:
         body = (

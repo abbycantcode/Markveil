@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import time
+from bisect import bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
@@ -43,13 +44,14 @@ from mdviewer.clipboard import (  # noqa: E402
     write_clipboard_text,
 )
 from mdviewer.context_inspector import DocumentContextReport, analyze_document  # noqa: E402
-from mdviewer.controls import ActionMenu, icon_button  # noqa: E402
+from mdviewer.controls import ActionMenu, icon_button, search_field, text_scale  # noqa: E402
 from mdviewer.dialogs import (  # noqa: E402
     CommentEditorDialog,
     clipboard_history_button,
     prompt_discard_changes,
 )
 from mdviewer.diff_engine import DiffReport, compute_changed_lines, diff_texts  # noqa: E402
+from mdviewer.typography import preview_fonts  # noqa: E402
 from mdviewer.gtk_styles import (  # noqa: E402
     get_gtksource_scheme_candidates,
     get_webview_bg_rgba,
@@ -59,8 +61,11 @@ from mdviewer.markdown_engine import (  # noqa: E402
     MERMAID_JS_PATH,
     RenderResult,
     detect_file_kind,
+    extract_headings,
     is_supported_local_file,
+    preview_stylesheet,
     render_document,
+    restyle_preview,
     toggle_task_checkbox_in_text,
 )
 from mdviewer.review_comments import (  # noqa: E402
@@ -71,6 +76,7 @@ from mdviewer.review_comments import (  # noqa: E402
 )
 from mdviewer.vim_editor import VimEditor  # noqa: E402
 from mdviewer.preview_edits import ParagraphPreview  # noqa: E402
+from mdviewer.themes import THEMES, resolve_theme_id  # noqa: E402
 
 _MAX_REVISIONS = 25
 _WATCH_DEBOUNCE_MS = 150
@@ -154,6 +160,112 @@ class _ReviewVersion:
         return f"Revision {self.revision}" if self.revision is not None else "Unsaved edits"
 
 
+class _DocumentNotice(Gtk.InfoBar):
+    """Place actions under the message when there is no room beside it."""
+
+    def __init__(self, message_type, breakpoint):
+        super().__init__(message_type=message_type)
+        self.breakpoint = breakpoint
+        self.layout = Gtk.Box(spacing=6)
+        self.get_content_area().pack_start(self.layout, True, True, 0)
+        self.get_action_area().set_no_show_all(True)
+        self.get_action_area().hide()
+        self.message = Gtk.Label(xalign=0, width_chars=12, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+        self.layout.pack_start(self.message, True, True, 0)
+        self.actions = Gtk.Box(spacing=4, halign=Gtk.Align.END)
+        self.actions.get_style_context().add_class("notice-actions")
+        self.layout.add(self.actions)
+
+    def action(self, label, response):
+        button = Gtk.Button(label=label)
+        button.get_child().set_line_wrap(True)
+        button.get_child().set_justify(Gtk.Justification.CENTER)
+        button.connect("clicked", lambda _button: self.response(response))
+        self.actions.add(button)
+        return button
+
+    def fit(self, width):
+        if not self.get_visible():
+            return
+        compact = width < self.breakpoint * text_scale(self)
+        direction = Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL
+        if self.layout.get_orientation() != direction:
+            self.layout.set_orientation(direction)
+
+        # Leave room for the InfoBar's margins and optional close button.
+        # Measure the individual buttons so a stacked group can expand again.
+        stack = False
+        if compact:
+            chrome = self.get_preferred_width()[0] - self.layout.get_preferred_width()[0]
+            widths = [b.get_preferred_width()[0] for b in self.actions.get_children() if b.get_visible()]
+            row = sum(widths) + self.actions.get_spacing() * (len(widths) - 1)
+            stack = row + chrome > width
+        direction = Gtk.Orientation.VERTICAL if stack else Gtk.Orientation.HORIZONTAL
+        if self.actions.get_orientation() != direction:
+            self.actions.set_orientation(direction)
+            self.actions.set_halign(Gtk.Align.FILL if stack else Gtk.Align.END)
+
+
+class _DocumentSplit(Gtk.Paned):
+    """Keep the chosen split across mode changes and tiny temporary allocations."""
+
+    def __init__(self, tab):
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, wide_handle=True)
+        self.tab = tab
+        self._extent = None
+        self._allocating = False
+        self.get_accessible().set_name("Editor and preview")
+        self.get_style_context().add_class("editor-divider")
+        self.connect("notify::position", self._remember_position)
+
+    def do_size_allocate(self, allocation):
+        split = self.tab.view_mode == "split" and not self.tab.diff_active
+        vertical = split and allocation.width < 680
+        direction = Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL
+        self._allocating = True
+        try:
+            if self.get_orientation() != direction:
+                self.set_orientation(direction)
+            Gtk.Paned.do_size_allocate(self, allocation)
+            if not split:
+                self._extent = None
+                return
+            # Measure the panes after GTK has sized the grip. Changing axis
+            # or desktop theme must not change the user's preferred ratio.
+            dimension = Gtk.Widget.get_allocated_height if vertical else Gtk.Widget.get_allocated_width
+            extent = dimension(self.get_child1()) + dimension(self.get_child2())
+            self._extent = extent
+            target = self._fit(round(extent * self.tab.split_ratio))
+            if self.get_position() != target:
+                self.set_position(target)
+                # A resize queued from inside size_allocate can be discarded.
+                # Finish the correction before painting the two scroll views.
+                Gtk.Paned.do_size_allocate(self, allocation)
+        finally:
+            self._allocating = False
+
+    def _fit(self, position):
+        vertical = self.get_orientation() == Gtk.Orientation.VERTICAL
+        # Keep both views usable at either end of the drag. A temporary
+        # reduction in window size must not overwrite the preferred split.
+        minimum = min(self._extent // 2, max(105 if vertical else 165, round(self._extent * .15)))
+        return max(minimum, min(position, self._extent - minimum))
+
+    def _remember_position(self, *_args):
+        if self._allocating or not self._extent or not self.get_mapped():
+            return
+        extent = self._extent
+        position = self._fit(self.get_position())
+        if self.get_position() != position:
+            self.set_position(position)
+        if position == self._fit(round(extent * self.tab.split_ratio)):
+            return
+        ratio = max(0.15, min(0.85, position / extent))
+        self.tab.split_ratio = ratio
+        if self.tab._on_split_resized:
+            self.tab._on_split_resized(ratio)
+
+
 class DocumentTab(Gtk.Box):
     """Self-contained document studio tab with Preview, Split, Edit, Watch Mode, Diff, and Search."""
 
@@ -163,7 +275,7 @@ class DocumentTab(Gtk.Box):
         file_path: str | None = None,
         initial_text: str | None = None,
         display_name: str | None = None,
-        theme_id: str = "paper",
+        theme_id: str = "folio",
         zoom_level: float = 1.0,
         view_mode: str = "preview",
         readonly: bool = False,
@@ -181,11 +293,13 @@ class DocumentTab(Gtk.Box):
         restored: TabSnapshot | None = None,
         on_state_changed: Callable[[DocumentTab], None] | None = None,
         on_split_edit: Callable[[DocumentTab], None] | None = None,
+        on_split_resized: Callable[[float], None] | None = None,
         on_heading_changed: Callable[[DocumentTab], None] | None = None,
         on_cursor_changed: Callable[[DocumentTab], None] | None = None,
         on_open_file_request: Callable[[str, bool, str | None], None] | None = None,
         on_always_allow_remote: Callable[[], None] | None = None,
         on_comment_added: Callable[[DocumentTab], None] | None = None,
+        on_open_comment: Callable[[DocumentTab, str], None] | None = None,
         on_add_excerpt: Callable[[Excerpt], None] | None = None,
         on_open_note: Callable[[str], None] | None = None,
         on_status_message: Callable[[str], None] | None = None,
@@ -249,7 +363,7 @@ class DocumentTab(Gtk.Box):
         self._context_source: str | None = None
         self._reading_words: int | None = None
         self.review_session: ReviewSession = ReviewSession()
-        self.active_heading_slug: str = ""
+        self._preview_heading_slug = ""
         self.scroll_ratio: float = 0.0
         self.cursor_line: int = 1
         self.cursor_col: int = 1
@@ -277,6 +391,7 @@ class DocumentTab(Gtk.Box):
 
         # Diff overlay state
         self.diff_active: bool = False
+        self._diff_nonce: str | None = None
         self._diff_source_kind: str = ""
         self._diff_mode: str = "unified"
         self._diff_regen_fn: Callable[[str], DiffReport] | None = None
@@ -290,7 +405,7 @@ class DocumentTab(Gtk.Box):
         self._full_preview_delay_ms = _SPLIT_DEBOUNCE_MS
         self._expected_base_uri: str = "about:blank"
         self._replace_mode: bool = False
-        self._pending_split_ratio: bool = False
+        self._on_split_resized = on_split_resized
         self._cleaned_up: bool = False
         self._selection_pane: str | None = None
         self._ctx_actions: list[Gio.SimpleAction] = []
@@ -303,6 +418,8 @@ class DocumentTab(Gtk.Box):
         self._on_open_file_request = on_open_file_request
         self._on_always_allow_remote = on_always_allow_remote
         self._on_comment_added = on_comment_added
+        self._on_open_comment = on_open_comment
+        self._review_key = None
         self._on_add_excerpt = on_add_excerpt
         self._on_open_note = on_open_note
         self._on_status_message = on_status_message
@@ -311,6 +428,7 @@ class DocumentTab(Gtk.Box):
         self._on_document_replaced = on_document_replaced
 
         # Build UI components
+        self._tool_captions: list[tuple[int, Gtk.Label, Gtk.Image]] = []
         self._build_infobars()
         self._build_clipboard_bar(clipboard_was_html)
         self._build_watch_bar()
@@ -334,6 +452,10 @@ class DocumentTab(Gtk.Box):
                     text = disk.text
         self._record_revision(text)
         self._set_buffer_text(text, mark_clean=True)
+        if self.current_file and restored is None:
+            # New files open at the top. Anchors and restored cursors below
+            # can then move both the editor and its status to the requested line.
+            self.source_buffer.place_cursor(self.source_buffer.get_start_iter())
         if restored is not None and restored.dirty:
             self.dirty = True
             self.source_buffer.set_modified(True)
@@ -374,22 +496,50 @@ class DocumentTab(Gtk.Box):
     # ------------------------------------------------------------------
     # UI Construction
     # ------------------------------------------------------------------
+    def _responsive_action(self, button, icon, minimum, name=None):
+        """Keep one action and accelerator, changing only its presentation."""
+        label = button.get_child()
+        button.get_accessible().set_name(name or label.get_text())
+        button.remove(label)
+        image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU)
+        content = Gtk.Box(halign=Gtk.Align.CENTER)
+        for child in (label, image):
+            child.set_no_show_all(True)
+            content.add(child)
+        image.show()
+        content.show()
+        button.add(content)
+        self._tool_captions.append((minimum, label, image))
+
+    def do_get_preferred_width(self):
+        # Keep hidden tabs and wide toolbar labels from locking the whole
+        # notebook to the size of a desktop layout.
+        minimum, natural = Gtk.Box.do_get_preferred_width(self)
+        return min(minimum, 240), natural
+
+    def do_get_preferred_width_for_height(self, _height):
+        return self.do_get_preferred_width()
+
+    def do_size_allocate(self, allocation):
+        width = allocation.width / text_scale(self)
+        for minimum, label, icon in self._tool_captions:
+            label.set_visible(width >= minimum)
+            icon.set_visible(width < minimum)
+        self._conflict_infobar.fit(allocation.width)
+        self._remote_img_infobar.fit(allocation.width)
+        Gtk.Box.do_size_allocate(self, allocation)
+
     def _build_infobars(self) -> None:
         # 1. Conflict InfoBar (dirty + file changed externally)
-        self._conflict_infobar = Gtk.InfoBar()
-        self._conflict_infobar.set_message_type(Gtk.MessageType.WARNING)
-        self._conflict_label = Gtk.Label()
-        self._conflict_label.set_xalign(0.0)
-        self._conflict_label.set_line_wrap(True)
-        self._conflict_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self._conflict_infobar.get_content_area().pack_start(
-            self._conflict_label, True, True, 0
-        )
-        self._conflict_infobar.add_button("Discard & reload", 1)
-        self._conflict_infobar.add_button("Compare", 2)
-        self._keep_edits_btn = self._conflict_infobar.add_button("Allow overwrite", 3)
+        self._conflict_infobar = _DocumentNotice(Gtk.MessageType.WARNING, 675)
+        self._conflict_label = self._conflict_infobar.message
+        discard = self._conflict_infobar.action("Discard edits", 1)
+        discard.set_tooltip_text("Discard local edits and reload the version on disk")
+        compare = self._conflict_infobar.action("Compare", 2)
+        compare.set_tooltip_text("Compare your edits with the version on disk")
+        self._keep_edits_btn = self._conflict_infobar.action("Allow overwrite", 3)
         self._keep_edits_btn.set_tooltip_text("Allow your next save to replace this version on disk")
-        self._cancel_reload_btn = self._conflict_infobar.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        self._cancel_reload_btn = self._conflict_infobar.action("Cancel", Gtk.ResponseType.CANCEL)
         self._conflict_infobar.connect("response", self._on_conflict_response)
         self._conflict_infobar.show_all()
         self._conflict_infobar.set_no_show_all(True)
@@ -397,19 +547,13 @@ class DocumentTab(Gtk.Box):
         self.pack_start(self._conflict_infobar, False, False, 0)
 
         # 2. Remote Images Blocked InfoBar
-        self._remote_img_infobar = Gtk.InfoBar()
-        self._remote_img_infobar.set_message_type(Gtk.MessageType.INFO)
+        self._remote_img_infobar = _DocumentNotice(Gtk.MessageType.INFO, 510)
         self._remote_img_infobar.set_show_close_button(True)
-        self._remote_img_label = Gtk.Label(label="Remote images blocked for privacy.")
-        self._remote_img_label.set_xalign(0.0)
-        self._remote_img_label.set_line_wrap(True)
-        self._remote_img_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self._remote_img_infobar.get_content_area().pack_start(
-            self._remote_img_label, True, True, 0
-        )
+        self._remote_img_label = self._remote_img_infobar.message
+        self._remote_img_label.set_text("Remote images blocked for privacy.")
         self._remote_img_allow_buttons = (
-            self._remote_img_infobar.add_button("Load images", 1),
-            self._remote_img_infobar.add_button("Always allow", 2),
+            self._remote_img_infobar.action("Load images", 1),
+            self._remote_img_infobar.action("Always allow", 2),
         )
         self._remote_img_infobar.connect("response", self._on_remote_img_response)
         self._remote_img_infobar.show_all()
@@ -424,6 +568,7 @@ class DocumentTab(Gtk.Box):
         self._notice_label = Gtk.Label(label="")
         self._notice_label.set_xalign(0.0)
         self._notice_label.set_line_wrap(True)
+        self._notice_label.set_width_chars(13)
         self._notice_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self._notice_infobar.get_content_area().pack_start(
             self._notice_label, True, True, 0
@@ -471,6 +616,12 @@ class DocumentTab(Gtk.Box):
         copy_md_btn.connect("clicked", self._on_copy_markdown_clicked)
         self._clipboard_bar.pack_start(copy_md_btn, False, False, 0)
 
+        self._responsive_action(paste_btn, "edit-paste-symbolic", 300, "Paste as Markdown")
+        self._responsive_action(paste_plain_btn, "insert-text-symbolic", 515, "Paste as plain text")
+        self._responsive_action(self._clip_history_btn, "markveil-history-symbolic", 465, "Clipboard history")
+        self._responsive_action(self._keep_markdown, "markveil-note-symbolic", 385)
+        self._responsive_action(copy_md_btn, "edit-copy-symbolic", 435, "Copy Markdown")
+        self._keep_markdown.get_style_context().add_class("tool-action")
         self._clipboard_bar.show_all()
         self._clipboard_bar.set_no_show_all(True)
         if not self.clipboard_mode:
@@ -498,6 +649,8 @@ class DocumentTab(Gtk.Box):
             button.set_no_show_all(True)
             self._watch_bar.add(button)
 
+        self._responsive_action(self._watch_mark_btn, "object-select-symbolic", 295)
+        self._responsive_action(self._watch_since_btn, "markveil-split-symbolic", 295)
         self._watch_menu = ActionMenu("Watch options")
         self._watch_diff_btn = self._watch_menu.action("Last revision", self.show_last_revision_diff)
         self._watch_replace_mark = self._watch_menu.action("Mark reviewed", self.mark_reviewed)
@@ -540,6 +693,9 @@ class DocumentTab(Gtk.Box):
             action.get_style_context().add_class("review-action")
             action.set_no_show_all(True)
             self._diff_bar.add(action)
+        self._responsive_action(self._diff_mark, "object-select-symbolic", 340)
+        self._responsive_action(self._review_update, "view-refresh-symbolic", 340,
+                                "New revision available. Refresh diff")
         close = icon_button("window-close-symbolic", "Close diff")
         close.connect("clicked", lambda _: self.hide_diff_overlay())
         self._diff_bar.add(close)
@@ -559,15 +715,15 @@ class DocumentTab(Gtk.Box):
         # Row 1: Find
         find_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._search_entry = Gtk.Entry()
-        self._search_entry.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "edit-find-symbolic")
+        self._search_entry.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "markveil-search-symbolic")
         self._search_entry.set_placeholder_text("Find…")
-        self._search_entry.set_width_chars(8)
+        self._search_entry.set_width_chars(5)
         self._search_entry.set_size_request(100, -1)
         self._search_entry.get_accessible().set_name("Find in document")
         self._search_entry.connect("changed", self._on_search_changed)
         self._search_entry.connect("activate", lambda _e: self.search_next())
         self._search_entry.connect("key-press-event", self._on_search_key_press)
-        find_row.pack_start(self._search_entry, True, True, 0)
+        find_row.pack_start(search_field(self._search_entry), True, True, 0)
 
         self._search_match_label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END)
         self._search_match_label.get_style_context().add_class("search-match-label")
@@ -604,11 +760,11 @@ class DocumentTab(Gtk.Box):
 
         self._replace_entry = Gtk.Entry()
         self._replace_entry.set_placeholder_text("Replace with…")
-        self._replace_entry.set_width_chars(8)
+        self._replace_entry.set_width_chars(6)
         self._replace_entry.get_accessible().set_name("Replace with")
         self._replace_entry.connect("activate", lambda _e: self.replace_current())
         self._replace_entry.connect("key-press-event", self._on_search_key_press)
-        self._replace_row.pack_start(self._replace_entry, True, True, 0)
+        self._replace_row.pack_start(search_field(self._replace_entry), True, True, 0)
 
         rep_btn = Gtk.Button(label="Replace")
         rep_btn.get_style_context().add_class("tool-action")
@@ -620,6 +776,10 @@ class DocumentTab(Gtk.Box):
         rep_all_btn.connect("clicked", lambda _b: self.replace_all())
         self._replace_row.pack_start(rep_all_btn, False, False, 0)
 
+        rep_btn.set_tooltip_text("Replace the current match")
+        rep_all_btn.set_tooltip_text("Replace all matches")
+        self._responsive_action(rep_btn, "edit-find-replace-symbolic", 330)
+        self._responsive_action(rep_all_btn, "edit-select-all-symbolic", 260)
         self._replace_row.show_all()
         self._replace_row.set_no_show_all(True)
         self._replace_row.hide()
@@ -628,9 +788,7 @@ class DocumentTab(Gtk.Box):
         self.pack_start(self._search_revealer, False, False, 0)
 
     def _build_editor_and_preview(self) -> None:
-        self._paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
-        self._paned.connect("notify::position", self._on_paned_position_changed)
-        self._paned.connect("size-allocate", self._on_paned_size_allocate)
+        self._paned = _DocumentSplit(self)
 
         # Source editor (GtkSourceView)
         self.source_buffer = GtkSource.Buffer()
@@ -660,10 +818,10 @@ class DocumentTab(Gtk.Box):
         self.source_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         self.source_view.set_left_margin(16)
         self.source_view.set_right_margin(16)
-        self.source_view.set_top_margin(18)
+        self.source_view.set_top_margin(24)
         self.source_view.set_bottom_margin(18)
-        self.source_view.set_pixels_above_lines(1)
-        self.source_view.set_pixels_below_lines(1)
+        self.source_view.set_pixels_above_lines(2)
+        self.source_view.set_pixels_below_lines(2)
         self.source_view.set_pixels_inside_wrap(2)
         self.source_view.set_editable(not self.readonly)
         self.source_view.set_cursor_visible(not self.readonly)
@@ -683,6 +841,7 @@ class DocumentTab(Gtk.Box):
 
         # WebKit2 Preview with JS Bridge
         self._ucm = WebKit2.UserContentManager()
+        self._ucm.add_style_sheet(preview_fonts())
         self._ucm.register_script_message_handler("mdv")
         self._ucm.connect("script-message-received::mdv", self._on_js_message)
 
@@ -721,6 +880,7 @@ class DocumentTab(Gtk.Box):
     def _on_source_context_menu(self, _view: GtkSource.View, menu: Gtk.Widget) -> None:
         if not isinstance(menu, Gtk.Menu):
             return
+        menu.get_style_context().add_class("markveil-menu")
 
         def add(label: str, action: Callable[[], None]) -> None:
             item = Gtk.MenuItem(label=label)
@@ -1043,6 +1203,10 @@ class DocumentTab(Gtk.Box):
                 self.source_buffer.set_modified(False)
         finally:
             self._suppress_buffer_changed = False
+        if self.clipboard_mode and self.view_mode == "edit":
+            # Private drafts skip the initial preview entirely.
+            self._set_editor_metadata(text)
+        self._sync_cursor_position()
 
     def _read_disk_file(self, path: str, *, navigating: bool = False) -> _DiskVersion | None:
         try:
@@ -1154,6 +1318,8 @@ class DocumentTab(Gtk.Box):
         if old_file != self.current_file:
             self._reset_revision_history()
             self.hide_diff_overlay()
+            if self.view_mode == "edit" and not self._preview_update_id:
+                self._set_editor_metadata(text)
         self._record_revision(text)
         self._configure_source_language()
         self._refresh_agentic_meta()
@@ -1238,6 +1404,10 @@ class DocumentTab(Gtk.Box):
         self._context_report = None
         self._reading_words = None
 
+    def _set_editor_metadata(self, text: str) -> None:
+        self._set_context_source(text)
+        self.headings = extract_headings(text) if detect_file_kind(self.current_file) == "markdown" else []
+
     def render_preview(
         self,
         *,
@@ -1309,8 +1479,8 @@ class DocumentTab(Gtk.Box):
             and not self.webview.is_loading()
         )
         # Watch markers last until the next ordinary preview.
-        self._loaded_preview_settings = None if changed_lines else self._preview_settings()
-        self._page_settings = self._loaded_preview_settings
+        self._page_settings = self._preview_settings()
+        self._loaded_preview_settings = None if changed_lines else self._page_settings
         self._paragraph_preview = None
         if not changed_lines and not self._agentic_meta:
             self._paragraph_preview = ParagraphPreview.from_render(text, result)
@@ -1349,21 +1519,31 @@ class DocumentTab(Gtk.Box):
             self._notify_state_changed()
         return True
 
+    def _page_token(self) -> str | None:
+        if self.diff_active:
+            return self._diff_nonce
+        return self.last_render_result.nonce if self.last_render_result else None
+
     def _apply_preview_edit(self, method: str, args: list) -> None:
-        nonce = self.last_render_result.nonce
+        nonce = self._page_token()
 
         def applied(value: str | None) -> None:
-            if self._cleaned_up or self.diff_active or self.last_render_result.nonce != nonce:
+            if self._cleaned_up or self._page_token() != nonce:
                 return
             if value != "true":
                 # A navigation or failed edit invalidates every dependent edit.
-                self.render_preview(initial_scroll_ratio=self.scroll_ratio)
-            elif self.is_search_open() and self.view_mode == "preview":
-                self._run_search_query()
+                self.rerender_active_view()
+            elif method != "setTheme":
+                self.sync_review_markers()
+                if self.is_search_open() and self.view_mode == "preview":
+                    self._run_search_query()
 
         self._eval_js(f"window.__mdv?.{method}(...{json.dumps(args)})", applied)
 
     def apply_theme(self, theme_id: str, *, rerender: bool = True) -> None:
+        theme_id = resolve_theme_id(theme_id)
+        changed = self.theme_id != theme_id
+        current = self._page_settings == self._preview_settings()
         self.theme_id = theme_id
         rgba = Gdk.RGBA(*get_webview_bg_rgba(theme_id))
         self.webview.set_background_color(rgba)
@@ -1378,8 +1558,31 @@ class DocumentTab(Gtk.Box):
                 self.source_buffer.set_style_scheme(scheme)
                 break
 
-        if rerender:
+        if not rerender or not changed or (self.view_mode == "edit" and not self.diff_active):
+            return
+
+        # Most documents use classes for all syntax colors. Mermaid embeds
+        # the palette in its SVG, so its diagrams must be regenerated.
+        token = self._page_token()
+        result = self.last_render_result
+        if not token or self.webview.is_loading() or (not self.diff_active and (
+                not current or not result or MERMAID_JS_PATH in result.vendor_assets)):
             self.rerender_active_view()
+            return
+        if not self.diff_active:
+            self.last_render_result = restyle_preview(
+                result, theme_id, allow_remote_images=self.allow_remote_images,
+                custom_css=self.custom_css, vim_enabled=self.vim_enabled,
+                initial_scroll_ratio=self.scroll_ratio,
+            )
+            self._page_settings = self._preview_settings()
+            if self._loaded_preview_settings is not None:
+                self._loaded_preview_settings = self._page_settings
+
+        palette = THEMES[theme_id]
+        self._apply_preview_edit("setTheme", [
+            token, theme_id, palette.is_dark, palette.bg, preview_stylesheet(theme_id),
+        ])
 
     def rerender_active_view(self) -> None:
         """Re-render either the active diff overlay or the document preview once."""
@@ -1460,14 +1663,12 @@ class DocumentTab(Gtk.Box):
             self._preview_scrolled.show_all()
             self._preview_scrolled.show()
             self._replace_row.hide()
-            self._pending_split_ratio = False
             if should_render:
                 self.render_preview(initial_scroll_ratio=self.scroll_ratio, local_edit=True)
         elif mode == "edit":
             self._preview_scrolled.hide()
             self._source_scrolled.show_all()
             self._source_scrolled.show()
-            self._pending_split_ratio = False
             if self._replace_mode and not self.readonly:
                 self._replace_row.show_all()
                 self._replace_row.show()
@@ -1480,12 +1681,6 @@ class DocumentTab(Gtk.Box):
             if self._replace_mode and not self.readonly:
                 self._replace_row.show_all()
                 self._replace_row.show()
-            alloc = self._paned.get_allocation()
-            if alloc.width > 100:
-                self._pending_split_ratio = False
-                self._paned.set_position(int(alloc.width * self.split_ratio))
-            else:
-                self._pending_split_ratio = True
             if should_render:
                 self.render_preview(initial_scroll_ratio=self.scroll_ratio, local_edit=True)
 
@@ -1493,20 +1688,6 @@ class DocumentTab(Gtk.Box):
             self._run_search_query()
         if notify:
             self._notify_state_changed()
-
-    def _on_paned_size_allocate(
-        self, paned: Gtk.Paned, allocation: Gdk.Rectangle
-    ) -> None:
-        if self._pending_split_ratio and self.view_mode == "split" and allocation.width > 100:
-            self._pending_split_ratio = False
-            paned.set_position(int(allocation.width * self.split_ratio))
-
-    def _on_paned_position_changed(self, paned: Gtk.Paned, _pspec: object) -> None:
-        if self.view_mode == "split" and not self._pending_split_ratio:
-            alloc = paned.get_allocation()
-            if alloc.width > 100:
-                ratio = paned.get_position() / float(alloc.width)
-                self.split_ratio = max(0.15, min(0.85, ratio))
 
     # ------------------------------------------------------------------
     # Editor Signals & Split Sync
@@ -1516,6 +1697,8 @@ class DocumentTab(Gtk.Box):
         self._loaded_preview_settings = None
         if self._suppress_buffer_changed:
             return
+        # Typing and backspacing move the insert mark without emitting mark-set.
+        self._sync_cursor_position()
         if not self.dirty:
             self.dirty = True
             self._notify_state_changed()
@@ -1525,10 +1708,13 @@ class DocumentTab(Gtk.Box):
         if self.diff_active:
             self._update_review_controls()
             return
-        if self.view_mode == "split":
+        if self.view_mode in ("edit", "split"):
             if self._preview_update_id:
                 GLib.source_remove(self._preview_update_id)
-            if self._paragraph_preview is not None:
+            if self.view_mode == "edit":
+                # Read the buffer once after typing settles. Keep WebKit idle.
+                self._preview_update_id = GLib.timeout_add(_SPLIT_DEBOUNCE_MS, self._flush_preview_update)
+            elif self._paragraph_preview is not None:
                 # Coalesce the current input burst, then dispatch the small
                 # WebKit patch before GTK lays out and paints the source view.
                 self._preview_update_id = GLib.idle_add(
@@ -1540,18 +1726,26 @@ class DocumentTab(Gtk.Box):
             self._preview_update_id = GLib.idle_add(self._flush_preview_update)
 
     def _flush_paragraph_edit(self) -> bool:
+        if self.view_mode == "edit":
+            return self._flush_preview_update()
         self._preview_update_id = 0
-        if not self._cleaned_up and self.view_mode == "split" and not self.diff_active:
-            if not self._update_paragraph_preview():
-                self._preview_update_id = GLib.timeout_add(self._full_preview_delay_ms, self._flush_preview_update)
+        if (not self._cleaned_up and self.view_mode == "split" and not self.diff_active
+                and not self._update_paragraph_preview()):
+            self._preview_update_id = GLib.timeout_add(self._full_preview_delay_ms, self._flush_preview_update)
         return False
 
     def _flush_preview_update(self) -> bool:
         self._preview_update_id = 0
-        visible_preview = self.view_mode == "split" or (
-            self.clipboard_project and self.view_mode == "preview"
-        )
-        if not self._cleaned_up and visible_preview and not self.diff_active:
+        if self._cleaned_up or self.diff_active:
+            return False
+        if self.view_mode == "edit":
+            previous = self.active_heading_slug
+            self._set_editor_metadata(self.get_text())
+            if self._on_split_edit:
+                self._on_split_edit(self)
+            if previous != self.active_heading_slug and self._on_heading_changed:
+                self._on_heading_changed(self)
+        elif self.view_mode == "split" or self.clipboard_project:
             self.render_preview(initial_scroll_ratio=self.scroll_ratio, local_edit=True)
         return False
 
@@ -1564,12 +1758,23 @@ class DocumentTab(Gtk.Box):
             and buf.get_has_selection()
         ):
             self._selection_pane = "source"
-        if mark != buf.get_insert():
+        if mark == buf.get_insert():
+            self._sync_cursor_position()
+
+    def _sync_cursor_position(self) -> None:
+        buf = self.source_buffer
+        it = buf.get_iter_at_mark(buf.get_insert())
+        line, column = it.get_line() + 1, it.get_line_offset() + 1
+        if (line, column) == (self.cursor_line, self.cursor_col):
             return
-        it = buf.get_iter_at_mark(mark)
-        self.cursor_line = it.get_line() + 1
-        self.cursor_col = it.get_line_offset() + 1
+        moved_section = (
+            self.view_mode == "edit" and line != self.cursor_line
+            and self._heading_at_line(line) is not self._heading_at_line(self.cursor_line)
+        )
+        self.cursor_line, self.cursor_col = line, column
         self._notify_cursor_changed()
+        if moved_section and self._on_heading_changed and not self._cleaned_up:
+            self._on_heading_changed(self)
 
     def _notify_cursor_changed(self) -> None:
         if not self._cleaned_up and self._on_cursor_changed:
@@ -1699,16 +1904,24 @@ class DocumentTab(Gtk.Box):
         self.source_buffer.place_cursor(it)
         self.source_view.scroll_to_iter(it, 0.15, True, 0.0, 0.2)
 
+    def _heading_at_line(self, line: int) -> HeadingItem | None:
+        end = bisect_right(self.headings, line, key=lambda h: h.line)
+        return self.headings[end - 1] if end else None
+
+    @property
+    def active_heading_slug(self) -> str:
+        if self.view_mode == "edit":
+            heading = self._heading_at_line(self.cursor_line)
+            return heading.slug if heading else ""
+        return self._preview_heading_slug
+
     def _current_heading_for_line(self, line_1based: int) -> str:
-        nearest = ""
-        for h in self.headings:
-            if h.line <= line_1based:
-                nearest = h.text
-            else:
-                break
-        if nearest:
-            return nearest
-        return self._current_heading_title()
+        # A comment can be requested before the pending outline refresh runs.
+        if self.view_mode == "edit" and self._preview_update_id:
+            GLib.source_remove(self._preview_update_id)
+            self._flush_preview_update()
+        heading = self._heading_at_line(line_1based)
+        return heading.text if heading else self._current_heading_title()
 
     def _current_heading_title(self) -> str:
         if self.active_heading_slug:
@@ -1748,9 +1961,9 @@ class DocumentTab(Gtk.Box):
             except (TypeError, ValueError):
                 pass
             slug = str(payload.get("activeSlug") or "")
-            if slug != self.active_heading_slug:
-                self.active_heading_slug = slug
-                if not self._cleaned_up and self._on_heading_changed:
+            if slug != self._preview_heading_slug:
+                self._preview_heading_slug = slug
+                if self.view_mode != "edit" and self._on_heading_changed:
                     self._on_heading_changed(self)
 
         elif msg_type == "copy-text":
@@ -1761,6 +1974,13 @@ class DocumentTab(Gtk.Box):
                     self._on_status_message(
                         "Copied to clipboard" if ok else "Failed to copy to clipboard"
                     )
+
+        elif msg_type == "open-comment":
+            item = payload.get("id")
+            if (self._on_open_comment and not self.diff_active and self._page_token()
+                    and payload.get("token") == self._page_token()
+                    and any(c.id == item and not c.resolved for c in self.review_session.list())):
+                self._on_open_comment(self, item)
 
         elif msg_type == "copy-heading":
             slug = str(payload.get("slug") or "")
@@ -2023,6 +2243,23 @@ class DocumentTab(Gtk.Box):
 
         self._request_selection(attach, pane=None)
 
+    def sync_review_markers(self) -> None:
+        """Send only unambiguous open anchors for the current page, never feedback."""
+        if (self._cleaned_up or not self._on_open_comment or self.diff_active or self.view_mode == "edit"
+                or not self.last_render_result or self.webview.is_loading()):
+            return
+        if not self._review_key and not len(self.review_session):
+            return
+        token = self.last_render_result.nonce
+        anchors = tuple((c.id, i, c.quote) for i, c in enumerate(self.review_session.list(), 1)
+                        if c.quote and not c.resolved)
+        if self._review_key == (token, anchors):
+            return
+        if self._review_key or anchors:
+            self._review_key = (token, anchors) if anchors else None
+            unique = [a for a in anchors if locate_quote(self._context_source or "", a[2]) is not None]
+            self._eval_js(f"window.__mdv?.reviewMarks(...{json.dumps([token, unique])})")
+
     def scroll_to_comment(self, comment: ReviewComment) -> None:
         """Scroll Preview and Editor to a review comment's anchored section/line."""
         if self.diff_active:
@@ -2033,7 +2270,18 @@ class DocumentTab(Gtk.Box):
             if line is None:
                 self.show_notice("Quote missing or repeated. Select a unique passage and choose Reattach.")
                 return
-            self.scroll_to_line(line, line + comment.quote.count("\n"))
+            end = line + comment.quote.count("\n")
+            if self.view_mode == "edit" or not self._review_key or comment.resolved:
+                self.scroll_to_line(line, end)
+                return
+            token = self._page_token()
+            self._position_source_range(line, end)
+
+            def revealed(value):
+                if value != "true" and self._page_token() == token and not self._cleaned_up:
+                    self.scroll_to_line(line, end)
+
+            self._eval_js(f"window.__mdv?.revealReview(...{json.dumps([token, comment.id])})", revealed)
             return
         if comment.line and comment.line > 0:
             self.scroll_to_line(comment.line)
@@ -2532,6 +2780,7 @@ class DocumentTab(Gtk.Box):
             body_html_override=report.html,
             vim_enabled=self.vim_enabled,
         )
+        self._diff_nonce = result.nonce
         base = self._base_uri()
         self._expected_base_uri = base
         self.webview.load_html(result.html, base)
@@ -2563,6 +2812,7 @@ class DocumentTab(Gtk.Box):
         if not self.diff_active:
             return
         self.diff_active = False
+        self._diff_nonce = None
         self._diff_regen_fn = None
         self._review_target = None
         self._update_review_controls()
@@ -2661,7 +2911,7 @@ class DocumentTab(Gtk.Box):
         self._conflict_label.set_text(
             "Reloading will discard your unsaved edits."
             if manual_reload else
-            "File changed on disk. Save a copy with Ctrl+Shift+S or choose which version to keep."
+            "File changed on disk. Save a copy with Ctrl+Shift+S."
         )
         self._keep_edits_btn.set_visible(not manual_reload)
         self._cancel_reload_btn.set_visible(manual_reload)
@@ -2814,6 +3064,9 @@ class DocumentTab(Gtk.Box):
     def _on_preview_load_changed(
         self, _webview: WebKit2.WebView, event: WebKit2.LoadEvent
     ) -> None:
+        if event == WebKit2.LoadEvent.FINISHED:
+            self._review_key = None
+            self.sync_review_markers()
         if (
             event == WebKit2.LoadEvent.FINISHED
             and self.is_search_open()

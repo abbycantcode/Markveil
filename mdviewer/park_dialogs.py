@@ -6,8 +6,11 @@ from datetime import datetime
 
 import gi
 
+from mdviewer.controls import fit_dialog_width
+from mdviewer.gtk_styles import install_note_header
+
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, Pango  # noqa: E402
+from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 
 class ParkDocumentsDialog(Gtk.Dialog):
@@ -15,25 +18,36 @@ class ParkDocumentsDialog(Gtk.Dialog):
         super().__init__(title="Park documents", transient_for=parent, modal=True,
                          destroy_with_parent=True)
         self.get_style_context().add_class("markveil-window")
-        self.set_default_size(570, 430)
+        self.get_style_context().add_class("library-window")
+        install_note_header(self)
+        self.set_default_size(552, 480)
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
         self.confirm = self.add_button("Park", Gtk.ResponseType.ACCEPT)
         self.confirm.get_style_context().add_class("suggested-action")
+        fit_dialog_width(self)
         self.set_default_response(Gtk.ResponseType.ACCEPT)
         self.rows = []
         self._unavailable_reason = unavailable_reason
         self._save_copy = save_copy
 
         area = self.get_content_area()
-        area.set_border_width(12)
-        area.set_spacing(8)
+        area.set_border_width(14)
+        area.set_spacing(10)
         self.group_name = self._entry(area, "Group name")
         self.next_step = self._entry(area, "Next step (optional)")
-        area.pack_start(Gtk.Label(label="Selected documents will close after parking.", xalign=0),
-                        False, False, 0)
-        scroll = Gtk.ScrolledWindow()
+        heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        title = Gtk.Label(label="Documents", xalign=0)
+        title.get_style_context().add_class("library-heading")
+        heading.add(title)
+        help_text = Gtk.Label(label="Selected documents will close after parking.", xalign=0, wrap=True,
+                              wrap_mode=Pango.WrapMode.WORD_CHAR)
+        help_text.get_style_context().add_class("library-meta")
+        heading.add(help_text)
+        area.pack_start(heading, False, False, 0)
+        scroll = Gtk.ScrolledWindow(overlay_scrolling=False)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.documents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        scroll.get_style_context().add_class("library-fields")
+        self.documents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         scroll.add(self.documents)
         area.pack_start(scroll, True, True, 0)
         for tab in tabs:
@@ -44,13 +58,16 @@ class ParkDocumentsDialog(Gtk.Dialog):
         self.group_name.grab_focus()
 
     def _entry(self, area, label):
+        field = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         entry = Gtk.Entry()
         entry.get_accessible().set_name(label)
         entry.set_activates_default(True)
         caption = Gtk.Label(label=label, xalign=0)
+        caption.get_style_context().add_class("library-label")
         caption.set_mnemonic_widget(entry)
-        area.pack_start(caption, False, False, 0)
-        area.pack_start(entry, False, False, 0)
+        field.add(caption)
+        field.add(entry)
+        area.pack_start(field, False, False, 0)
         return entry
 
     def _add_tab(self, tab):
@@ -72,22 +89,27 @@ class ParkDocumentsDialog(Gtk.Dialog):
                 context = next((line.strip()[:72] for line in preview.splitlines() if line.strip()), "Draft")
             detail = f"{context} · Tab {number}"
         row = Gtk.Box(spacing=6)
+        row.get_style_context().add_class("library-field-row")
         checkbox = Gtk.CheckButton()
         checkbox.get_accessible().set_name(f"Park {name} · {detail}")
         checkbox.set_sensitive(not reason)
         checkbox.set_active(not reason)
         checkbox.set_tooltip_text(f"{name}\n{detail}")
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        for value in (name, detail):
-            label = Gtk.Label(label=value, xalign=0)
-            label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-            if value == detail:
-                label.get_style_context().add_class("dim-label")
-            text.add(label)
+        title = Gtk.Label(label=name, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+        text.add(title)
+        caption = Gtk.Label(label=detail, xalign=0)
+        if reason:
+            caption.set_line_wrap(True)
+            caption.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        else:
+            caption.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        caption.get_style_context().add_class("library-meta")
+        text.add(caption)
         checkbox.add(text)
         row.pack_start(checkbox, True, True, 0)
         if reason:
-            copy = Gtk.Button.new_with_label("Save a copy…")
+            copy = Gtk.Button(label="Save a copy…", relief=Gtk.ReliefStyle.NONE, valign=Gtk.Align.CENTER)
             copy.get_accessible().set_name(f"Save a copy of {name}")
             copy.connect("clicked", self._copy_tab, tab)
             row.pack_end(copy, False, False, 0)
@@ -119,32 +141,44 @@ class ResumeWorkDialog(Gtk.Dialog):
         super().__init__(title="Resume work", transient_for=parent, modal=True,
                          destroy_with_parent=True)
         self.get_style_context().add_class("markveil-window")
-        self.set_default_size(670, 310)
+        self.get_style_context().add_class("library-window")
+        install_note_header(self)
+        self.set_default_size(594, 344)
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
         confirm = self.add_button("Resume", Gtk.ResponseType.ACCEPT)
         confirm.get_style_context().add_class("suggested-action")
         self.set_default_response(Gtk.ResponseType.ACCEPT)
         area = self.get_content_area()
-        area.set_border_width(12)
+        area.set_border_width(14)
 
-        self.model = Gtk.ListStore(str, str, str, str, int)
+        self.model = Gtk.ListStore(str, str, str, str, int, str, str, str)
         for group in groups:
             parked = datetime.fromisoformat(group.parked_utc).astimezone().strftime("%Y-%m-%d %H:%M")
-            self.model.append((group.id, group.name, group.next_step, parked, group.member_count))
-        self.list = Gtk.TreeView(model=self.model)
+            name = GLib.markup_escape_text(group.name)
+            next_step = GLib.markup_escape_text(group.next_step)
+            documents = f"{group.member_count} {'document' if group.member_count == 1 else 'documents'}"
+            main = f"<b>{name}</b>"
+            if next_step:
+                main += f"\n{next_step}"
+            when = f'<span font="9">{parked}\n{documents}</span>'
+            tooltip = "\n".join(filter(None, (name, next_step, parked, documents)))
+            self.model.append((group.id, group.name, group.next_step, parked, group.member_count,
+                               main, when, tooltip))
+        self.list = Gtk.TreeView(model=self.model, tooltip_column=7, search_column=1)
+        self.list.get_style_context().add_class("library-table")
         self.list.get_accessible().set_name("Parked groups")
-        for index, (label, width) in enumerate((("Group", 120), ("Next step", 180),
-                                               ("Last parked", 135), ("Documents", 88)), 1):
-            renderer = Gtk.CellRendererText()
-            renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
-            column = Gtk.TreeViewColumn(label, renderer, text=index)
-            column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
-            column.set_fixed_width(width)
-            column.set_resizable(True)
-            column.set_expand(index in (1, 2))
-            self.list.append_column(column)
+        group_renderer = Gtk.CellRendererText(xpad=9, ypad=8, ellipsize=Pango.EllipsizeMode.END)
+        group_column = Gtk.TreeViewColumn("Group", group_renderer, markup=5)
+        group_column.set_expand(True)
+        group_column.set_resizable(True)
+        self.list.append_column(group_column)
+        meta_renderer = Gtk.CellRendererText(xpad=9, ypad=8)
+        meta_column = Gtk.TreeViewColumn("Last parked", meta_renderer, markup=6)
+        meta_column.set_resizable(True)
+        self.list.append_column(meta_column)
         if len(self.model):
-            scroll = Gtk.ScrolledWindow()
+            scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            scroll.get_style_context().add_class("library-table-frame")
             scroll.add(self.list)
             area.pack_start(scroll, True, True, 0)
             selection = self.list.get_selection()
@@ -152,7 +186,9 @@ class ResumeWorkDialog(Gtk.Dialog):
             selection.select_path(0)
             self.list.connect("row-activated", lambda *_: self.response(Gtk.ResponseType.ACCEPT))
         else:
-            area.pack_start(Gtk.Label(label="No parked work yet."), True, True, 0)
+            empty = Gtk.Label(label="No parked work yet.")
+            empty.get_style_context().add_class("library-meta")
+            area.pack_start(empty, True, True, 0)
             confirm.set_sensitive(False)
         self.show_all()
         if len(self.model):
