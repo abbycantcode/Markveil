@@ -12,6 +12,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Atk", "1.0")
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from mdviewer import APP_ID  # noqa: E402
 from mdviewer.controls import fit_dialog_width, register_icons  # noqa: E402
 from mdviewer.gtk_styles import CaptureAppearance, install_note_header  # noqa: E402
 from mdviewer.note_binding import NoteBinding  # noqa: E402
@@ -25,6 +26,7 @@ class QuickNoteWindow(Gtk.ApplicationWindow):
         self.get_style_context().add_class("quick-note")
         self._appearance = CaptureAppearance(self)
         register_icons()
+        self.set_icon_name("markveil")
         header = install_note_header(self)
         header.get_style_context().add_class("capture-header")
         header.set_custom_title(Gtk.Box())
@@ -405,6 +407,13 @@ class QuickNoteApplication(Gtk.Application):
     ) -> None:
         super().__init__(application_id=application_id)
         self.store = store if store is not None else NoteStore()
+
+    def do_startup(self) -> None:
+        Gtk.Application.do_startup(self)
+        # The desktop action belongs to Studio. Keep Quick Note's separate
+        # application ID for reactivating an unfinished capture.
+        GLib.set_prgname(APP_ID)
+        Gdk.set_program_class(APP_ID)
 
     def do_activate(self) -> None:
         windows = self.get_windows()
