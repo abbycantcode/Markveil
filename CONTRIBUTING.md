@@ -1,23 +1,10 @@
 # Contributing to Markveil
 
-Thanks for your interest in contributing to Markveil. Bug fixes, packaging contributions (AUR, Flatpak, Nix, RPM), accessibility improvements, and focused feature PRs are welcome.
-
-For interface changes, see [Appearance and layout](docs/appearance.md) for theme sources, generation commands and the desktop test matrix. Check real GTK windows at narrow and desktop sizes.
-
-See [Releasing Markveil](docs/releases.md) for automatic captures, previewing a release and recovering from a failed check. Merging a version increase to `main` starts publication.
+[Report a bug](https://github.com/abbycantcode/Markveil/issues/new) with your Markveil version, Linux distribution, desktop and steps to reproduce it. Use sample text in clipboard or board reports. [Report vulnerabilities privately](SECURITY.md).
 
 ## Development setup
 
-1. Install the GTK3, WebKit2GTK 4.1, GtkSourceView 3, PyGObject, and Pygments prerequisites for your distribution (see [Installation](README.md#installation)).
-2. Clone the repository and run the setup script:
-
-```bash
-git clone https://github.com/abbycantcode/Markveil.git
-cd Markveil
-bash setup.sh
-```
-
-3. Install dev tooling (`pytest` and `ruff`) into `.venv`:
+Follow the [source installation guide](docs/install.md#system-packages). In the checkout, install the test and lint tools.
 
 ```bash
 uv pip install --python .venv/bin/python pytest ruff
@@ -26,30 +13,31 @@ uv pip install --python .venv/bin/python pytest ruff
 
 ## Running tests and lint
 
-Run the full test suite (unit tests plus real GTK3 + WebKit2 GUI smoke tests):
+The test suite opens real GTK 3 windows with WebKit2.
 
 ```bash
 .venv/bin/python -m pytest -v
 ```
 
-In a headless terminal or CI environment without a desktop session, run the GUI tests under Xvfb and D-Bus:
+For a headless run, use a private X11 display and session bus. Clear the Wayland display for this command so the clipboard service detects X11.
 
 ```bash
-MARKVEIL_TEST_X11=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 \
+env -u WAYLAND_DISPLAY GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 MARKVEIL_TEST_X11=1 \
+  WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 \
   xvfb-run -a -s "-screen 0 1440x900x24" \
   dbus-run-session -- .venv/bin/python -m pytest -v
 ```
 
-Run lint and shell syntax checks before opening a PR:
+Run these checks before opening a PR.
 
 ```bash
-ruff check --select E4,E7,E9,F mdviewer/ tests/ scripts/ md_viewer.py
+.venv/bin/python -m ruff check --select E4,E7,E9,F mdviewer/ tests/ scripts/ md_viewer.py
 for file in setup.sh markveil mdv md-viewer md-viewer-clipboard scripts/*.sh packaging/aur/*.sh packaging/aur/PKGBUILD; do
     bash -n "$file" || exit 1
 done
 ```
 
-## Architecture overview
+## Where to find the code
 
 | Path | Responsibility |
 | --- | --- |
@@ -59,35 +47,25 @@ done
 | `mdviewer/sidebar.py` | Open documents list and sidebar tabs (Outline, Context, Comments, Agents) |
 | `mdviewer/markdown_engine.py` | Markdown, KaTeX, Mermaid, technical/source renderers, CSP assembly |
 | `mdviewer/sanitizer.py` | `html.parser.HTMLParser` allowlist sanitizer and URL/image hardening |
-| `mdviewer/agentic_env.py` | Offline agentic environment discovery, classification, and denylists |
+| `mdviewer/agentic_env.py` | Local agent files and scan exclusions |
 | `mdviewer/context_inspector.py` | Heuristic token counts, section warnings, and artifact checks |
 | `mdviewer/diff_engine.py` | Unified and side-by-side diffs with heading context and word highlights |
 | `mdviewer/review_comments.py` | `*.review.md` sidecar creation, parsing, and round-trip export |
-| `mdviewer/clipboard.py` | HTML-to-Markdown conversion, Wayland/X11 backends, bounded history |
+| `mdviewer/clipboard.py` | HTML conversion and Wayland/X11 clipboard access |
 | `mdviewer/agent_cli.py` | Async local coding-agent CLI runner (`shell=False`, desktop-safe `PATH`) |
 | `mdviewer/themes.py` / `gtk_styles.py` | Seven shared palettes, document colors and scoped GTK3 CSS |
+| `mdviewer/history.py` / `history_app.py` | Session clipboard history and capture service |
+| `mdviewer/live_clipboard.py` | Clipboard history in the main window |
+| `mdviewer/boards.py` / `board_window.py` | Board storage, conversations and replies |
 | `mdviewer/board_layout.py` / `board_team.py` | Responsive board panes, participant details and the reply timeline |
 | `mdviewer/clip_views.py` | Shared picker and Live Clipboard rows, text preview and divider sizing |
 | `assets/vendor/` | Bundled offline Geist fonts, KaTeX and Mermaid assets |
 | `packaging/` | Distro packaging definitions (e.g. `packaging/aur/PKGBUILD`) |
 
-## Security invariants to preserve
-
-Markveil renders untrusted local Markdown and scans user agent directories. Pull requests must preserve the invariants documented in [`SECURITY.md`](SECURITY.md):
-
-- **Per-render CSP nonces** (`default-src 'none'`, `script-src 'nonce-<nonce>'`, `connect-src 'none'`).
-- **HTMLParser allowlist sanitization** in `mdviewer/sanitizer.py` (never regex HTML stripping).
-- **Default remote-image blocking** and backslash URL normalization.
-- **Strict Mermaid mode** (`securityLevel: "strict"`) with post-sanitization hydration.
-- **Agentic scanner denylists**, depth cap (4), head-read cap (2,048 bytes), and no config body reads.
-- **`shell=False`** for all local agent subprocesses.
-
-If you discover a security issue, please report it privately as described in [`SECURITY.md`](SECURITY.md) rather than opening a public issue.
-
 ## Pull request checklist
 
-- Keep PRs focused on a single bug fix, feature, or packaging target.
-- Add or update tests in `tests/` for any behavioral change or bug fix.
-- Verify `.venv/bin/python -m pytest -v` and `ruff check mdviewer/ tests/ md_viewer.py` pass locally.
-- If you change CLI flags, keybindings, or install steps, update `README.md` (and `skills/markveil/SKILL.md` if agent workflows change).
-- For UI changes, check the [README](README.md) against a running build. Update affected scenes and alt text. For a release, inspect the generated gallery and [demo](README.md#watch-and-review-demo) in the CI preview before merging.
+- Keep each PR focused. Add a test for a bug fix or behavior change and run the checks above.
+- Preserve the [security rules](SECURITY.md) for document rendering, agent file scans and CLI calls.
+- Update the [usage guide](docs/usage.md) for new commands or shortcuts, the [installation guide](docs/install.md) for setup changes and the [agent skill](skills/markveil/SKILL.md) for agent workflows.
+- For UI changes, follow the [design guidelines](DESIGN.md). Check a populated GTK window at 540 px and at desktop width. Update affected scenes, state checks, captions and alt text.
+- Keep version changes in release PRs. Follow the [release guide](docs/releases.md) and [inspect the preview](docs/appearance.md#release-previews) before merging. A version increase on `main` starts publication.

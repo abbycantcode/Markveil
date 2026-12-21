@@ -30,7 +30,7 @@ def test_release_triggers():
 
 @pytest.fixture
 def candidate(tmp_path, monkeypatch):
-    for name in [media.README, media.CLIPBOARD, *media.MEDIA]:
+    for name in [media.README, media.CLIPBOARD, *media.GUIDES, *media.MEDIA]:
         path = tmp_path / name
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(b"old media" if name in media.MEDIA else (media.ROOT / name).read_bytes())
@@ -87,7 +87,16 @@ def test_missing_screenshot_can_be_regenerated(candidate):
     assert missing.is_file() and ci.up_to_date()
 
 
-@pytest.mark.parametrize("name", [media.IMAGES[0], media.MEDIA[-1], media.MEDIA[-2]])
+@pytest.mark.parametrize("guide", media.GUIDES)
+def test_missing_guide_screenshot_stops_generation(candidate, guide):
+    path = candidate / guide
+    image = media.GUIDES[guide][0]
+    path.write_text(path.read_text().replace(f"screenshots/{image}.png", "missing.png"))
+    with pytest.raises(ValueError, match="Missing"):
+        media.refresh()
+
+
+@pytest.mark.parametrize("name", [media.MEDIA[-1], media.MEDIA[-2]])
 def test_missing_readme_reference_stops_generation(candidate, name):
     readme = candidate / media.README
     readme.write_text(readme.read_text().replace(name, "old-path"))

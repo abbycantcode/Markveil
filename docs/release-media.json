@@ -1,18 +1,18 @@
 {
   "version": "2.6.0",
-  "source_sha256": "1ef2b71f96ffde51fe5d551dc522809981cd4b7085bb02d135466ed0241b18a1",
+  "source_sha256": "2450ec7c5592fc0b917ea8f44a7c78d267cfd1cdc3c48e6e5b40837c2d1fcbf5",
   "files": {
+    "docs/screenshots/live-clipboard.png": "a7596d6e44022ca148e54abf9539e4ae26d693fa52e930f0af17a776d98ef484",
+    "docs/screenshots/clipboard-history.png": "927a4148b6e1d722ff7c0856650c020b5b8ec1c9307a9911ad8c7fdabdc77aef",
+    "docs/screenshots/message-boards.png": "513f5ffd658ca123f875e150686843892e1ff55d8c47a06583791a65c4580fe7",
     "docs/screenshots/folio-studio.png": "3fe50d1fdfa79c1a9d0d60739a8ffd8a7b81d3932a1d0729c2a588332317d424",
-    "docs/screenshots/message-boards.png": "3478b00e16ae7c6c3ad7e23ee8b16646947a337c7c45a646e6aa4a183da7b1d4",
-    "docs/screenshots/live-clipboard.png": "42d026ffd499ba7eed7846ff19a71477604c18189d61d786d06b78613aff6c8a",
-    "docs/screenshots/clipboard-history.png": "9a09d3d79fa91e079cadabb4c35a534a4f294b02b507b16d321be0da153c5062",
-    "docs/screenshots/documents.png": "feb0b872af4cae02ccf0cb93d0397bbfeeb43b5817dbc55b2f94f320647b58b0",
+    "docs/screenshots/documents.png": "3298588504e9b320231670aa922f913191c2f4e9bd3ec1bf3c7cf49473a31325",
     "docs/screenshots/agentic-env-folio.png": "bbd3d1f29349f849ded3cb00d7175b4ee884bc54e314c8dd42794f6e9fa7dad0",
     "docs/screenshots/rose-pine-review-comments.png": "48fadbeaf3d75dc52ab1fbe4ce32ee1dd475f3cb45edb5b863fda41ef6c84d03",
     "docs/screenshots/split-tokyo-night-editor.png": "62120c506876b4a0a51d7e4984a38026eca161caa39e53376ff3a68e2edc18a7",
     "docs/screenshots/visual-diff-review.png": "4d1cb0839506cc2d89add30bb4229517dbab17c1ba36d825276fbe9beadad824",
     "docs/screenshots/kanagawa-context.png": "bd5c9aedbf71ba36458651097d16a526eb417d9e7d588172aab0f49f4aaf7263",
-    "docs/demo/markveil-watch-review.mp4": "94d65ea2ef1ef57e9373a0484cd3b6ec42dce590e2c9e03316397b5c7e8506c4",
-    "docs/demo/markveil-watch-review.gif": "ea972c9bd9bbdc4ab4cc3e041839c3ae39b78638503cb2eb0f2ad067d92a77a5"
+    "docs/demo/markveil-clipboard-boards.mp4": "15e40522d9aadda9fcb26522259e423b7013a585915da557d730ee828db6fc5e",
+    "docs/demo/markveil-clipboard-boards.gif": "9c3e6521da7e7c76a267955d7ca287cb18a937b9be4404539b91ce0975b7ff8d"
   }
 }

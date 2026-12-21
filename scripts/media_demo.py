@@ -1,221 +1,164 @@
-"""Record the Watch scenario using the same GTK controls as the application."""
+"""Record a reply on a local board using a table from Live Clipboard."""
 
-import json
 import os
 from pathlib import Path
 import subprocess
 import time
 
-from test_gui_smoke import _run_app_scenario, _pump_events, _wait_for
-from mdviewer.app import MarkdownViewerApp
-from mdviewer.cli import LaunchOptions
-from mdviewer.controls import ActionMenu
-from mdviewer.review_comments import ReviewSession, default_review_path, export_markdown
 from gi.repository import Gdk, Gtk
-from release_media import SECONDS
+from test_gui_smoke import _pump_events, _wait_for
+from release_media import DEMO, SECONDS
 from media_widgets import buttons, check_button, check_window
 
-PLAN = """# Search rollout
 
-Move the library search to the new index in stages.
-
-## Pilot group
-
-Start with 10% of readers. Check the results after one hour.
-
-## Launch checklist
-
-- [x] Back up the current index
-- [x] Replay last week's queries
-- [ ] Confirm the Friday handoff
-
-## Rollback
-
-Restore the previous index if the error rate exceeds 1% for five minutes.
-"""
-
-
-def record(directory):
+def record(directory, studio, clips, check_board, timings):
     subprocess.run(["xsetroot", "-cursor_name", "left_ptr"], check=True)
-    p = Path.home() / "Library" / "Release plan.md"
-    p.parent.mkdir()
-    before = PLAN
-    second = before.replace("10%", "25%")
-    third = second.replace("Friday handoff", "Friday handoff with Sam")
-    p.write_text(before)
-    session = ReviewSession()
-    session.add("Launch checklist", "Confirm the Friday handoff", "Who is on call on Friday?")
-    Path(default_review_path(str(p))).write_text(export_markdown(p.name, session.list()))
+    studio.window.resize(1270, 738)
+    _pump_events(0.6)
+    screen = Gdk.Screen.get_default()
+    device = Gdk.Display.get_default().get_default_seat().get_pointer()
 
-    def verify(studio):
-        screen = Gdk.Screen.get_default()
-        device = Gdk.Display.get_default().get_default_seat().get_pointer()
+    def point(x, y):
+        device.warp(screen, round(x), round(y))
 
-        def point(x, y):
-            device.warp(screen, round(x), round(y))
+    point(1000, 245)
+    w = studio.window.get_window()
+    if (w.get_width(), w.get_height()) != (1280, 800):
+        studio.window.resize(1270 + 1280 - w.get_width(), 738 + 800 - w.get_height())
+        _pump_events(0.4)
+    x0, y0 = w.get_origin()[-2:]
+    assert (w.get_width(), w.get_height()) == (1280, 800)
+    check_window(studio.window)
 
-        point(1000, 245)
-        studio.window.move(12, 12)
-        studio.window.resize(1270, 738)
-        studio._main_paned.set_position(282)
-        tab = studio.get_active_tab()
-        studio.sidebar.set_active_tab("comments")
-        _wait_for(lambda: not tab.webview.is_loading(), "waiting for preview")
-        _pump_events(1.1)
-        assert tab.watch_enabled and tab.revision_count == 1
-        assert studio._rail.get_mapped() and studio.sidebar.get_active_tab() == "comments"
-        assert tab._watch_mark_btn.get_accessible().get_name() == "Mark reviewed"
-        assert len(tab.review_session.list()) == 1
-        w = studio.window.get_window()
-        if (w.get_width(), w.get_height()) != (1280, 800):
-            studio.window.resize(1270 + 1280 - w.get_width(), 738 + 800 - w.get_height())
-            _pump_events(0.4)
-        x0, y0 = w.get_origin()[-2:]
-        assert (w.get_width(), w.get_height()) == (1280, 800)
-        check_window(studio.window)
-
-        def target(btn):
-            x, y = btn.translate_coordinates(
-                studio.window, btn.get_allocated_width() // 2, btn.get_allocated_height() // 2
-            )
-            return (x + x0, y + y0)
-
-        def glide(dest, duration=0.52):
-            _, x, y = device.get_position()
-            dx, dy = dest
-            start = time.monotonic()
-            while (t := (time.monotonic() - start) / duration) < 1:
-                f = t * t * (3 - 2 * t)
-                point(x + (dx - x) * f, y + (dy - y) * f)
-                _pump_events(0.012)
-            point(dx, dy)
-            _pump_events(0.07)
-
-        def click(btn, pause=0):
-            check_button(studio.window, btn)
-            coords = target(btn)
-            print(round(time.monotonic() - start, 2), btn.get_accessible().get_name(), coords, flush=True)
-            assert btn.get_visible() and btn.get_sensitive()
-            glide(coords)
-            _pump_events(pause)
-            btn.set_state_flags(Gtk.StateFlags.ACTIVE, False)
-            _pump_events(0.10)
-            btn.unset_state_flags(Gtk.StateFlags.ACTIVE)
-            if isinstance(btn, Gtk.ToggleButton):
-                btn.set_active(True)
-            else:
-                btn.clicked()
-            _pump_events(0.09)
-
-        record = subprocess.Popen(
-            [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "x11grab",
-                "-draw_mouse",
-                "1",
-                "-framerate",
-                "24",
-                "-video_size",
-                "1280x800",
-                "-i",
-                os.environ["DISPLAY"] + f"+{x0},{y0}",
-                "-t",
-                str(SECONDS),
-                "-an",
-                "-c:v",
-                "libx264",
-                "-threads",
-                "4",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "12",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-                str(directory / "markveil-watch-review.mp4"),
-            ]
+    def target(btn):
+        x, y = btn.translate_coordinates(
+            studio.window, btn.get_allocated_width() // 2, btn.get_allocated_height() // 2
         )
+        return (x + x0, y + y0)
+
+    def glide(dest, duration=0.52):
+        _, x, y = device.get_position()
+        dx, dy = dest
         start = time.monotonic()
+        while (t := (time.monotonic() - start) / duration) < 1:
+            f = t * t * (3 - 2 * t)
+            point(x + (dx - x) * f, y + (dy - y) * f)
+            _pump_events(0.012)
+        point(dx, dy)
+        _pump_events(0.07)
 
-        def at(sec):
-            _pump_events(max(0, start + sec - time.monotonic()))
-            assert record.poll() is None and time.monotonic() - start < sec + 1.5, "Recording fell behind"
+    def click(btn, pause=0):
+        check_button(studio.window, btn)
+        coords = target(btn)
+        print(round(time.monotonic() - start, 2), btn.get_accessible().get_name(), coords, flush=True)
+        assert btn.get_visible() and btn.get_sensitive()
+        glide(coords)
+        _pump_events(pause)
+        btn.set_state_flags(Gtk.StateFlags.ACTIVE, False)
+        _pump_events(0.10)
+        btn.unset_state_flags(Gtk.StateFlags.ACTIVE)
+        if isinstance(btn, Gtk.ToggleButton):
+            btn.set_active(True)
+        else:
+            btn.clicked()
+        _pump_events(0.09)
 
-        def write(text, n):
-            p.write_text(text)
-            _wait_for(
-                lambda: tab.revision_count == n and tab.get_text() == text,
-                "Watch did not reload the file",
-            )
+    recorder = subprocess.Popen(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "x11grab",
+            "-draw_mouse",
+            "1",
+            "-framerate",
+            "24",
+            "-video_size",
+            "1280x800",
+            "-i",
+            os.environ["DISPLAY"] + f"+{x0},{y0}",
+            "-t",
+            str(SECONDS),
+            "-an",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "4",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "12",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            directory / Path(f"{DEMO}.mp4").name,
+        ]
+    )
+    start = time.monotonic()
 
-        try:
-            at(1)
-            click(tab._watch_mark_btn)
-            assert tab._reviewed.revision == 1
-            glide((1100, 345))
-            at(3.2)
-            write(second, 2)
-            at(5.6)
-            write(third, 3)
-            at(7.8)
-            click(tab._watch_since_btn)
-            assert tab.diff_active
-            glide((890, 184))
-            at(10.3)
-            click(tab._diff_layout)
-            _pump_events(0.1)
-            click(tab._diff_split_btn, pause=0.5)
-            assert tab._diff_mode == "split"
-            glide((892, 173))
-            at(15)
-            click(tab._diff_mark)
-            assert tab._reviewed.revision == 3 and not tab.diff_active
-            def comment_target():
-                if tab.webview.is_loading():
-                    return None
-                positions = []
-                tab._eval_js("""(() => {
-                    const marker = document.querySelector('.mdv-review-marker:not([hidden])');
-                    if (!marker) return null;
-                    const b = marker.getBoundingClientRect();
-                    return JSON.stringify([b.left + b.width / 2, b.top + b.height / 2]);
-                })()""", positions.append)
-                _wait_for(lambda: positions, "Marker measurement")
-                return positions[0]
+    def at(sec):
+        _pump_events(max(0, start + sec - time.monotonic()))
+        assert recorder.poll() is None and time.monotonic() - start < sec + 1.5, "Recording fell behind"
 
-            _wait_for(comment_target, "No marker for the handoff")
-            x, y = json.loads(comment_target())
-            assert 0 < x < tab.webview.get_allocated_width() and 0 < y < tab.webview.get_allocated_height()
-            ox, oy = tab.webview.translate_coordinates(studio.window, 0, 0)
-            glide((x0 + ox + x, y0 + oy + y))
-            tab._eval_js("document.querySelector('.mdv-review-marker').click()")
-            row = studio.sidebar._comments_list.get_row_at_index(0)
-            _wait_for(lambda: studio.sidebar._comments_list.get_selected_row() is row, "Comment not selected")
-            at(17)
-            (menu,) = [item for item in buttons(row) if isinstance(item, ActionMenu)]
-            click(menu)
-            _pump_events(0.1)
-            (resolve,) = [item for item in buttons(menu.items) if item.get_label() == "Resolve"]
-            click(resolve, pause=0.85)
-            assert tab.review_session.list()[0].resolved
-            assert studio.sidebar._comments_count_label.get_text() == "All resolved"
-            assert not comment_target()
-            glide((501, 620))
-            check_window(studio.window)
-            assert time.monotonic() - start < SECONDS - 1, "Missing resolved state"
-            _pump_events(3.3)
-            assert record.wait(timeout=5) == 0
-            print("Watch round trip complete")
-        finally:
-            if record.poll() is None:
-                record.kill()
-                record.wait()
+    try:
+        at(1.3)
+        click(clips.filter_menu)
+        at(2.6)
+        click(clips.filter_menu.items["Table"][0], pause=0.28)
+        _wait_for(lambda: len(clips.rows) == 1, "Expected one table")
+        assert clips.filter_menu.kind == "Table" and clips._selected().text == timings
+        assert clips.detail_text.get_buffer().props.text == timings
+        at(5)
+        click(clips.detail.copy_label.get_parent())
+        clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        _wait_for(lambda: clipboard.wait_for_text() == timings, "Copy clip lost the table")
+        glide((724, 364))
 
-    _run_app_scenario(MarkdownViewerApp(LaunchOptions(files=[str(p)], watch=True, theme="folio")), verify)
+        at(7)
+        click(studio._workspace_tabs._buttons["boards"])
+        board = check_board()
+        glide((667, 570))
+        question = board.rows[-1]
+        assert question["name"] == "Sam" and "both regions" in question["text"]
+        at(9)
+        (options,) = [btn for btn in buttons(board.feed.get_children()[-1])
+                      if btn.get_accessible().get_name() == f'Message {question["id"]} options']
+        click(options)
+        click(board._reply_action, pause=0.3)
+        assert board.reply == question and board.reply_bar.get_mapped()
+        glide(target(board.editor))
+        at(12)
+        board.editor.emit("paste-clipboard")
+        _wait_for(lambda: board._text() == timings, "Paste did not preserve the table")
+        at(13.4)
+        click(board.work)
+        (done,) = [btn for btn in buttons(board.work.items) if btn.get_label() == "Done"]
+        click(done, pause=0.35)
+        assert board.state == "done"
+        at(16)
+        click(board.send)
+        _wait_for(lambda: len(board.rows) == 7, "Missing board reply")
+        sent = board.rows[-1]
+        assert sent["text"] == timings and sent["reply_to"] == question["id"]
+        assert sent["state"] == "done" and not board._text()
+        assert board.panel.counts["done"].get_text() == "2"
+        glide((756, 518))
+        at(18.5)
+        click(board.expand)
+        _wait_for(lambda: board.panel.graph.expanded, "Team activity did not expand")
+        assert board.panel.graph.selection == sent["id"]
+        assert board.panel.post_text.get_text() == timings
+        assert board.panel.post_reply.get_text() == "Reply to Sam"
+        glide((914, 588))
+        check_window(studio.window)
+        assert time.monotonic() - start < SECONDS - 1, "Missing final activity view"
+        _pump_events(SECONDS - (time.monotonic() - start))
+        assert recorder.wait(timeout=5) == 0
+    finally:
+        if recorder.poll() is None:
+            recorder.kill()
+            recorder.wait()
