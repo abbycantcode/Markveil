@@ -93,7 +93,7 @@ Sending to an open clipboard project adds the batch in one undoable edit, even w
 Markveil also includes two everyday clipboard tools:
 
 - **Session clipboard history.** Press `Super+V` or run `mdv --clipboard-history` to search and reuse text you copied earlier in the session. Press `Enter` to copy a clip back to the clipboard, or press `Space` to preview it. History stays in memory, starts empty at each login, and defaults to 100 clips of up to 64 KiB each within a 16 MiB cap. Choose **Pause all capture** in the picker menu or the GNOME project dock menu to suspend history and project recording together. **Resume all capture** keeps each destination’s previous setting. This pause lasts for the current session.
-- **Paste web pages as Markdown.** Press `Ctrl+Shift+V` inside Markveil, press `Super+Shift+M` globally on GNOME, or run `mdv --clipboard` to convert copied HTML from browsers or docs into Markdown. If the copied text is already Markdown, Markveil keeps it as written. In Edit or Split, right-click and choose **Paste as Markdown here** for one undoable edit. To link selected words, copy an HTTP or HTTPS URL and choose **Make link from clipboard**.
+- **Paste web pages as Markdown.** Press `Ctrl+Shift+V` outside the editor and text inputs (or use **Clipboard → Open clipboard**), press `Super+Shift+M` globally on GNOME, or run `mdv --clipboard` to convert copied HTML from browsers or docs into Markdown. Inside the editor or a text input, `Ctrl+Shift+V` pastes plain text instead of opening a new clipboard tab. If the copied text is already Markdown, Markveil keeps it as written. In Edit or Split, right-click and choose **Paste as Markdown here** for one undoable edit. To link selected words, copy an HTTP or HTTPS URL and choose **Make link from clipboard**.
 
 <p align="center">
   <img src="docs/screenshots/clipboard-history.png" width="440" alt="The clipboard picker shows a type filter, six searchable clips and “All capture paused” above the Enter to copy hint" />
@@ -381,7 +381,8 @@ mdv --live-clipboard
 | Find Notes | `Ctrl+Shift+F` |
 | Find and replace | `Ctrl+H` |
 | Add review comment | `Ctrl+Shift+M` |
-| Open Clipboard Studio | `Ctrl+Shift+V` |
+| Paste plain text in editor or text input | `Ctrl+V` or `Ctrl+Shift+V` |
+| Open Clipboard Studio | `Ctrl+Shift+V` (outside editor and text inputs) |
 | Toggle Watch mode | `Ctrl+Shift+W` |
 | Choose what to compare | `Ctrl+D` |
 | Ask local agent | `Ctrl+Shift+A` |
