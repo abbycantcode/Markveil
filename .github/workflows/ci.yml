@@ -161,7 +161,7 @@ jobs:
           test "$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" = "$(git rev-parse HEAD)"
           git apply --index --include=README.md --include=docs/clipboard-history-verification.md \
             --include=docs/release-media.json --include='docs/screenshots/*.png' \
-            --include='docs/demo/markveil-watch-review.*' "$RUNNER_TEMP/review/media.patch"
+            --include='docs/demo/markveil-clipboard-boards.*' "$RUNNER_TEMP/review/media.patch"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m "Refresh the release screenshots, recording and documentation"

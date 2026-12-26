@@ -13,19 +13,16 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SECONDS = 22
-DEMO = "docs/demo/markveil-watch-review"
-GALLERY = (
-    "documents",
-    "agentic-env-folio",
-    "rose-pine-review-comments",
-    "split-tokyo-night-editor",
-    "visual-diff-review",
-    "kanagawa-context",
-)
-IMAGES = tuple(
-    f"docs/screenshots/{name}.png"
-    for name in ("folio-studio", "message-boards", "live-clipboard", "clipboard-history", *GALLERY)
-)
+DEMO = "docs/demo/markveil-clipboard-boards"
+GUIDES = {
+    "docs/clipboard.md": ("live-clipboard", "clipboard-history"),
+    "docs/message-boards.md": ("message-boards",),
+    "docs/documents.md": (
+        "folio-studio", "documents", "agentic-env-folio", "rose-pine-review-comments",
+        "split-tokyo-night-editor", "visual-diff-review", "kanagawa-context",
+    ),
+}
+IMAGES = tuple(f"docs/screenshots/{name}.png" for names in GUIDES.values() for name in names)
 MEDIA = (*IMAGES, f"{DEMO}.mp4", f"{DEMO}.gif")
 MANIFEST = "docs/release-media.json"
 README = "README.md"
@@ -149,25 +146,29 @@ def caption(text, marker, value):
     return result
 
 
+def check_image(body, path, document):
+    if not re.search(rf'<img\b[^>]*src="{re.escape(path)}"[^>]*alt="[^"]+"', body):
+        raise ValueError(f"Missing image or alt text in {document} for {path}")
+
+
 def documents(current):
     readme = caption(
         (ROOT / README).read_text(),
         "demo",
-        f"In this {SECONDS}-second recording of Markveil **v{current}**, the reviewer checks two edits "
-        "side by side, marks the revision reviewed and opens a margin comment to resolve it. The pilot expands from "
-        "10% to 25% of readers and Sam takes the Friday handoff.",
+        f"[Watch the {SECONDS}-second demo]({DEMO}.mp4) · Markveil v{current}",
     )
     clipboard = caption(
         (ROOT / CLIPBOARD).read_text(),
         "picker",
-        f"The [v{current} picker screenshot](screenshots/clipboard-history.png) shows "
-        "a note, list, table, Markdown, code and link with **All capture paused**. "
-        "The button beside search filters clips by type. In the picker menu, "
-        "**Resume all capture** restores the previous history and project settings.",
+        f"The [v{current} picker](screenshots/clipboard-history.png) shows six types of clips "
+        "with **All capture paused**. Choose **Resume all capture** to restore the previous settings "
+        "for history and projects.",
     )
-    for name in (*IMAGES, f"{DEMO}.gif"):
-        if not re.search(rf'<img\b[^>]*src="{re.escape(name)}"[^>]*alt="[^"]+"', readme):
-            raise ValueError(f"Missing image or alt text in README for {name}")
+    for guide, names in GUIDES.items():
+        body = (ROOT / guide).read_text()
+        for name in names:
+            check_image(body, f"screenshots/{name}.png", guide)
+    check_image(readme, f"{DEMO}.gif", README)
     if f"]({DEMO}.mp4)" not in readme or f'href="{DEMO}.mp4"' not in readme:
         raise ValueError("Missing demo link in README")
     return {README: readme, CLIPBOARD: clipboard}
@@ -237,7 +238,8 @@ def verify_media(path):
     if any(max(pane) - min(pane) < 30 for pane in panes):
         raise ValueError(f"Blank document pane: {path}")
     if video:
-        for a, b in [(0, 9), (9, 13), (13, 20)]:
+        # Note, filtered table, conversation, draft reply, posted reply, expanded activity.
+        for a, b in [(0, 4), (4, 8), (8, 13), (13, 17), (17, 20)]:
             if sum(abs(x - y) > 15 for x, y in zip(panes[a], panes[b])) < 90:
                 raise ValueError(f"Missing demo transition at {b}s: {path}")
 

@@ -1,5 +1,6 @@
 """Run a single scene in the disposable desktop created by release_media.py."""
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 import os
 from pathlib import Path
@@ -110,11 +111,13 @@ Quote the exact line that needs attention. Ask one question per comment so the a
 > Who takes over if the pilot runs past Friday?
 """
 
+TIMINGS = "Region\tp95\tTarget\nWest\t87 ms\t100 ms\nEast\t81 ms\t100 ms"
+
 CLIPS = (
     "https://example.org/search/preview",
     "SELECT p95 FROM search_latency",
     "## Launch checklist",
-    "Region\tPilot p95\tTarget\nWest\t87 ms\t100 ms\nEast\t81 ms\t100 ms",
+    TIMINGS,
     "- Confirm the Friday handoff\n- Compare the top ten results",
     """Search pilot · Friday handoff
 
@@ -217,7 +220,8 @@ def clipboard_service(studio_name):
     app.run(["markveil", "--service"])
 
 
-def live_clipboard(studio, directory):
+@contextmanager
+def live_clipboard(studio):
     from mdviewer import live_clipboard as client
     from mdviewer.history import picker_id
 
@@ -252,7 +256,7 @@ def live_clipboard(studio, directory):
         assert page.detail_text.get_buffer().get_start_iter().has_tag(page.detail._title_tag)
         assert len({row[3] for row in page.rows}) == len(CLIPS)
         assert page.history_panes.get_position() > 200
-        snapshot(studio.window, directory, "live-clipboard")
+        yield page
     finally:
         service.terminate()
         service.wait(timeout=5)
@@ -275,15 +279,14 @@ def board_fixture():
     store.post(board, writer, "Waiting for the pilot size before I update the guide.", state="blocked")
     store.post(board, reviewer, "The second run brought p95 down to 87 ms. Writing up the comparison.",
                state="working", reply_to=report["id"])
-    store.post(board, lead, "Keep the previous index online through Friday.", reply_to=checks["id"])
+    store.post(board, lead, "Can you post the pilot timings for both regions?", reply_to=checks["id"])
     return board, checks["id"]
 
 
-def message_boards(studio, directory, fixture):
+def check_board(studio, fixture):
     from mdviewer.board_team import Activity
 
     board, reply_to = fixture
-    studio._workspace_tabs._buttons["boards"].clicked()
     page = studio._tools["boards"]
     # GTK maps the team container before BoardPanes lays out its controls.
     _wait_for(
@@ -300,7 +303,7 @@ def message_boards(studio, directory, fixture):
     }
     threads = [line.byline.replies for line in page.feed.get_children() if line.byline.replies]
     assert len(threads) == 3 and all(button.get_label() == "1" for button in threads)
-    snapshot(studio.window, directory, "message-boards")
+    return page
 
 
 def review(studio, plan, directory):
@@ -371,12 +374,8 @@ def main(scene, directory):
         return clipboard_service(str(directory))
     if scene == "clipboard-history":
         return picker(directory)
-    if scene == "demo":
-        from media_demo import record
 
-        return record(directory)
-
-    board = board_fixture() if scene == "message-boards" else None
+    board = board_fixture() if scene in ("message-boards", "demo") else None
     library, skill = prepare_library()
     plan = library / "Release plan.md"
     files = [str(plan)]
@@ -392,7 +391,7 @@ def main(scene, directory):
     split = scene == "split-tokyo-night-editor"
     theme = {
         "review": "rose-pine", "split-tokyo-night-editor": "tokyo-night",
-        "message-boards": "nord", "live-clipboard": "catppuccin",
+        "demo": "catppuccin", "message-boards": "nord", "live-clipboard": "catppuccin",
     }.get(scene, "folio")
     app = MarkdownViewerApp(
         LaunchOptions(
@@ -415,10 +414,17 @@ def main(scene, directory):
             assert studio._navigate_btn.get_mapped()
         else:
             studio.window.resize(1290, 758)
-            if scene == "live-clipboard":
-                return live_clipboard(studio, directory)
+            if scene in ("live-clipboard", "demo"):
+                with live_clipboard(studio) as page:
+                    if scene == "live-clipboard":
+                        return snapshot(studio.window, directory, scene)
+                    from media_demo import record
+
+                    return record(directory, studio, page, lambda: check_board(studio, board), TIMINGS)
             if scene == "message-boards":
-                return message_boards(studio, directory, board)
+                studio._workspace_tabs._buttons["boards"].clicked()
+                check_board(studio, board)
+                return snapshot(studio.window, directory, scene)
             if scene == "review":
                 return review(studio, plan, directory)
             studio._main_paned.set_position(246 if split else 268 if scene == "folio-studio" else 284)
