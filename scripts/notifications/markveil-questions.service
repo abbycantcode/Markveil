@@ -1,0 +1,12 @@
+[Unit]
+Description=Forward native Codex and Antigravity questions to Markveil
+
+[Service]
+WorkingDirectory=%h/.local/share/markveil/notifications
+ExecStart=/usr/bin/python3 -E -s desktop.py
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

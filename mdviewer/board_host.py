@@ -31,7 +31,7 @@ def _dispatch(store, request):
     if not isinstance(args, dict):
         raise ValueError("Expected board arguments")
     operations = {
-        "boards": store.boards, "create": store.create, "read": store.read,
+        "alerts": store.alerts, "boards": store.boards, "create": store.create, "read": store.read,
         "team": store.team, "post": store.post, "archive": store.archive,
         "invite": store.invite, "grants": store.grants, "revoke": store.revoke,
     }
@@ -110,6 +110,9 @@ class OwnerClient:
         if "failure" in reply:
             raise OSError(reply["failure"])
         return reply["result"]
+
+    def alerts(self, board, after):
+        return self._request("alerts", board=board, after=after)
 
     def boards(self):
         return self._request("boards")

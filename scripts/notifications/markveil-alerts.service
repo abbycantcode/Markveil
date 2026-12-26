@@ -1,0 +1,13 @@
+[Unit]
+Description=Markveil desktop pings and private conversation links
+After=graphical-session.target
+
+[Service]
+WorkingDirectory=%h/Tools/md-viewer
+ExecStart=/usr/bin/python3 -Es -m mdviewer.board_alerts
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

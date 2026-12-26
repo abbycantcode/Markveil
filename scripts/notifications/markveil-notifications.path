@@ -1,0 +1,9 @@
+[Unit]
+Description=Deliver new Markveil notifications immediately
+
+[Path]
+PathChanged=%h/.local/share/markveil/notifications/queue
+Unit=markveil-notifications.service
+
+[Install]
+WantedBy=default.target

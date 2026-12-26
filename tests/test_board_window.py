@@ -706,3 +706,31 @@ def test_participant_details_keep_focus_and_disclosure_across_updates(workspace)
     assert "Benchmarks complete" in set(text(row))  # ordinary messages keep the last task
     row.clicked()
     assert "review · agent · local" not in set(text(row))
+
+
+def test_notification_chat_button_and_mute(workspace, monkeypatch, tmp_path):
+    from mdviewer import board_window
+    page = workspace
+    info = dict(chat="Review the preview", project="Atlas", machine="laptop",
+                session=str(uuid4()), client="desktop")
+    page.store.post(page.active, Sender("Codex", "laptop-a"), "Ready?",
+                    state="blocked", origin=info)
+    page._tick()
+    _pump()
+    message = page.feed.get_children()[-1]
+    action = message.message_text.get_parent().get_parent()
+    assert isinstance(action, Gtk.Button)
+    assert "Atlas" in action.get_tooltip_text()
+    opened = []
+    monkeypatch.setattr(board_window, "show_chat", lambda *args: opened.append(args))
+    action.clicked()
+    _pump(lambda: bool(opened))
+    assert opened == [("Codex", info)]
+    flag = tmp_path / "muted"
+    monkeypatch.setattr(board_window, "MUTED", flag)
+    if not hasattr(page, "pings"):
+        page.pings = page.menu.action(page._ping_label(), page._toggle_pings)
+    page.pings.clicked()
+    assert flag.exists() and page.pings.get_label().startswith("Enable")
+    page.pings.clicked()
+    assert not flag.exists() and page.pings.get_label().startswith("Mute")

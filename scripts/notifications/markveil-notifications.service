@@ -1,0 +1,7 @@
+[Unit]
+Description=Deliver queued agent notifications to Markveil
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/.local/share/markveil/notifications/notify.py --flush
+UMask=0077

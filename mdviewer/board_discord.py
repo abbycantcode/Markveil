@@ -13,6 +13,7 @@ from hashlib import sha256
 import aiohttp
 
 from mdviewer import __version__
+from mdviewer.board_notice import link, origin, subject
 from mdviewer.boards import Archived, Sender, STATES, label
 
 API = "https://discord.com/api/v10"
@@ -94,6 +95,23 @@ def _outgoing(message):
         "content": f'{name}{state}\n{message["text"]}',
         "allowed_mentions": NO_MENTIONS, "nonce": nonce, "enforce_nonce": True,
     }
+    info = origin(message)
+    if info:
+        question = message["state"] == "blocked"
+        title = subject(message["state"]) + "  ·  " + message["name"]
+        embed = {
+            "author": {"name": info["machine"] + "   /   " + info["project"]},
+            "title": title,
+            "description": message["text"],
+            "color": 0xF0A337 if question else 0x32B68A,
+            "footer": {"text": "Chat  ·  " + info["chat"]},
+        }
+        url = link(message["name"], info)
+        if url:
+            embed["url"] = url
+            embed["title"] += "  ↗"
+        payload.pop("content")
+        payload["embeds"] = [embed]
     if message["reply_discord_id"]:
         payload["message_reference"] = {
             "message_id": message["reply_discord_id"], "fail_if_not_exists": False,
@@ -135,7 +153,12 @@ async def sync(store, api, parent, project, bot_id):
                      channel=parent["id"], thread=thread["id"])
     errors = []
     for board in store.boards():
-        if board["closed"] or board["channel"] != parent["id"] or board["thread"] not in active:
+        if board["closed"] or board["channel"] != parent["id"] or not board["thread"]:
+            continue
+        # A new post wakes an unlocked, automatically archived Discord thread.
+        if board["thread"] not in active and not (
+            board["pending"] and board["id"] == os.getenv("MARKVEIL_NOTIFICATION_BOARD")
+        ):
             continue
         try:
             await sync_thread(store, api, board, bot_id)
