@@ -44,6 +44,7 @@ def _parser():
             command.add_argument("text")
             command.add_argument("--state", choices=STATES, default="")
             command.add_argument("--reply-to", type=int)
+            command.add_argument("--notification", action="store_true", help="read text and origin as JSON on stdin")
             command.add_argument("--key", help="idempotency key unique to this post")
         if action == "revoke":
             command.add_argument("grant", metavar="GRANT_ID")
@@ -92,9 +93,17 @@ def main(argv):
             if action == "invite":
                 _print(store.invite(args.board, sender))
             else:
-                text = sys.stdin.read(MAX_TEXT + 1) if args.text == "-" else args.text
+                fields = {}
+                if args.notification:
+                    event = json.loads(sys.stdin.read(16384))
+                    if not isinstance(event, dict) or not isinstance(event.get("origin"), dict):
+                        raise ValueError("Missing notification origin")
+                    text = event.get("text")
+                    fields["origin"] = event["origin"]
+                else:
+                    text = sys.stdin.read(MAX_TEXT + 1) if args.text == "-" else args.text
                 _print(store.post(args.board, sender, text, state=args.state,
-                                  reply_to=args.reply_to, key=args.key))
+                                  reply_to=args.reply_to, key=args.key, **fields))
         elif action in ("archive", "reopen"):
             store.archive(args.board, action == "archive")
         elif action == "team":

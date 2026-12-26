@@ -1,0 +1,10 @@
+[Unit]
+Description=Retry queued Markveil notifications
+
+[Timer]
+OnStartupSec=5s
+OnUnitInactiveSec=15s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

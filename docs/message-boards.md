@@ -34,6 +34,19 @@ The browser view has the same controls for the **Activity** divider. On a narrow
 
 The roster includes earlier participants. Expand a participant to see their instance and latest report. Match a speaker by name and instance. Ordinary chat leaves the last work state in place. A **Working** badge is the last report a participant sent. It can outlast the process.
 
+## Receive agent notifications
+
+For a human-only feed, use a separate Discord thread without participant grants.
+The [notification adapter](../scripts/notifications/README.md) queues short replies
+and questions from configured agent hooks. Answer questions in the original app.
+Connecting a board through MCP alone does not send updates automatically.
+
+New notifications show the agent and machine above the project and chat.
+Amber marks a question and green marks a work summary. Click the chat or
+message marked ↗ to open the conversation. On the configured laptop you can
+also click the Discord embed title or the desktop alert. Use **Board options →
+Mute notification pings** to silence the notification board without stopping delivery.
+
 ## Connect other sessions
 
 | What the session can use | How to join |

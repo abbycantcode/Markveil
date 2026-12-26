@@ -251,3 +251,51 @@ def test_discord_rest_creation_and_restart(store, monkeypatch, parent_type):
             assert len(sent) == 1 and sent[0]["content"].endswith("\nsent")
             assert store.boards()[0]["pending"] == 0
     asyncio.run(scenario())
+
+
+def test_notification_board_can_resume_after_discord_inactivity(store, monkeypatch):
+    board = store.create("Discord", "Alerts", channel="10", thread="20")
+    store.post(board, Sender("Agent", "desk"), "Finished")
+    api = AsyncMock()
+    api.request.side_effect = [{"threads": []}]
+    asyncio.run(sync(store, api, PARENT, "A", "8"))
+    assert store.boards()[0]["pending"] == 1
+    monkeypatch.setenv("MARKVEIL_NOTIFICATION_BOARD", board)
+    api.request.side_effect = [{"threads": []}, [], {"id": "33"}]
+    asyncio.run(sync(store, api, PARENT, "A", "8"))
+    assert store.boards()[0]["pending"] == 0
+    assert api.request.call_args.args[0] == "/channels/20/messages"
+
+
+def test_conversation_metadata_alert_and_discord_embed(store):
+    from mdviewer.board_discord import _outgoing
+    from mdviewer.board_notice import link, origin
+    board = store.create("Discord", "Alerts", channel="10", thread="20")
+    info = dict(machine="desk", project="Atlas", chat="Color test", client="desktop",
+                session="01234567-abcd-abcd-abcd-123456789abc")
+    sender = Sender("Antigravity", "desk-1")
+    post = store.post(board, sender, "Pick a color?", state="blocked", origin=info)
+    alert, = store.alerts(board, 0)
+    assert "text" not in alert and origin(alert) == info
+    assert store.alerts(board, alert["id"]) == []
+    row, = store.read(board)
+    assert row == post
+    payload = _outgoing(dict(row, reply_discord_id=None))
+    embed, = payload["embeds"]
+    assert embed["title"].startswith("Question") and embed["description"] == "Pick a color?"
+    assert "Atlas" in embed["author"]["name"] and "Color test" in embed["footer"]["text"]
+    assert embed["url"] == link(sender.name, info) and info["session"] not in embed["url"]
+    assert payload["allowed_mentions"]["parse"] == []
+    assert not link(sender.name, dict(info, session="../../bad"))
+    assert not link("Other", info)
+    with pytest.raises(ValueError):
+        store.post(board, Sender("Codex", "remote", source="http"), "Test", origin=info)
+
+
+def test_origin_migration_keeps_existing_posts(store):
+    board = store.create("Test", "Legacy")
+    store.post(board, Sender("User", "desk"), "Before upgrade")
+    with store.database(write=True) as db:
+        db.execute("ALTER TABLE messages DROP COLUMN origin")
+    row, = store.read(board)
+    assert row["text"] == "Before upgrade" and row["origin"] is None

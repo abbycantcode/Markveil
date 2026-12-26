@@ -13,6 +13,8 @@ import stat
 from threading import RLock
 import time
 
+from mdviewer.board_notice import encode_origin
+
 STATES = ("working", "blocked", "done", "idle")
 KINDS = ("human", "agent", "bot")
 MAX_TEXT = 1600
@@ -29,7 +31,7 @@ CREATE TABLE IF NOT EXISTS messages (
     sent INTEGER NOT NULL, source TEXT NOT NULL, name TEXT NOT NULL,
     instance TEXT NOT NULL, kind TEXT NOT NULL, team TEXT NOT NULL,
     text TEXT NOT NULL, state TEXT NOT NULL, reply_to INTEGER REFERENCES messages(id),
-    request_key TEXT, discord_id TEXT UNIQUE,
+    request_key TEXT, discord_id TEXT UNIQUE, origin TEXT,
     UNIQUE (board, source, name, instance, request_key)
 );
 CREATE INDEX IF NOT EXISTS timeline ON messages(board, id);
@@ -45,7 +47,7 @@ PRAGMA user_version = 1;
 
 # Replies carry a short preview even if their parent is outside the current page.
 _SELECT = """SELECT m.id, m.board, m.sent, m.source, m.name, m.instance, m.kind, m.team,
-    m.text, m.state, m.reply_to, m.discord_id, p.name AS reply_name,
+    m.text, m.state, m.reply_to, m.discord_id, m.origin, p.name AS reply_name,
     p.instance AS reply_instance, substr(p.text,1,90) AS reply_text, p.discord_id AS reply_discord_id
     FROM messages m LEFT JOIN messages p ON p.id=m.reply_to"""
 
@@ -119,6 +121,13 @@ class BoardStore:
                     db.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA + "COMMIT;")
                 elif version != 1:
                     raise OSError("Unsupported boards database version")
+                if version == 1 and not db.execute(
+                    "SELECT 1 FROM pragma_table_info('messages') WHERE name='origin'"
+                ).fetchone():
+                    with db:
+                        db.execute("BEGIN IMMEDIATE")
+                        if not db.execute("SELECT 1 FROM pragma_table_info('messages') WHERE name='origin'").fetchone():
+                            db.execute("ALTER TABLE messages ADD COLUMN origin TEXT")
                 with db:
                     db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                     yield db
@@ -169,7 +178,10 @@ class BoardStore:
 
     @staticmethod
     def _post(db, board, sender, text, *, state="", reply_to=None, key=None,
-              discord_id=None, sent=None):
+              discord_id=None, sent=None, origin=None):
+        if origin is not None and sender.source != "local":
+            raise ValueError("Only local agents can attach a conversation")
+        encoded = encode_origin(origin)
         BoardStore._board(db, board, active=True)
         if state != "" and state not in STATES:
             raise ValueError("Unknown work state")
@@ -192,10 +204,10 @@ class BoardStore:
                     raise ValueError("Request key already used for a different message")
                 return dict(previous)
         result = db.execute("""
-            INSERT INTO messages(board,sent,source,name,instance,kind,team,text,state,reply_to,request_key,discord_id)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            INSERT INTO messages(board,sent,source,name,instance,kind,team,text,state,reply_to,request_key,discord_id,origin)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (board, sent or int(time.time()), sender.source, sender.name, sender.instance,
-             sender.kind, sender.team, text, state, reply_to, key, discord_id))
+             sender.kind, sender.team, text, state, reply_to, key, discord_id, encoded))
         return dict(db.execute(_SELECT + " WHERE m.id=?", (result.lastrowid,)).fetchone())
 
     def post(self, board, sender, text, **fields):
@@ -211,6 +223,15 @@ class BoardStore:
         rows = db.execute(_SELECT + " WHERE m.board=? AND m.id<? ORDER BY m.id DESC LIMIT ?",
                           (board, cursor(before) if before is not None else 2**63-1, PAGE))
         return list(reversed(list(map(dict, rows))))
+
+    def alerts(self, board, after):
+        """Owner-only notification metadata. Never include the message body."""
+        with self.database() as db:
+            self._board(db, board, active=True)
+            return list(map(dict, db.execute("""
+                SELECT id, name, instance, source, state, origin FROM messages
+                WHERE board=? AND id>? ORDER BY id LIMIT 100
+            """, (board, cursor(after)))))
 
     def read(self, board, after=None, *, before=None):
         with self.database() as db:

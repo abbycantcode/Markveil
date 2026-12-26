@@ -100,6 +100,31 @@ def build_board_css(t: ThemeSpec) -> str:
 .boards .board-compact .board-message {{
     padding: 11px 6px 11px 11px;
 }}
+.boards .board-notice {{
+    margin: 4px 9px;
+    border-radius: 7px;
+    border-left-width: 3px;
+}}
+.boards .board-notice.question {{
+    background-color: alpha({t.warning_fg}, .085);
+    border-left-color: {t.warning_fg};
+}}
+.boards .board-notice.summary {{
+    background-color: alpha({t.tip_fg}, .055);
+    border-left-color: {t.tip_fg};
+}}
+.boards .board-notice.question .work-state {{ color: {t.warning_fg}; }}
+.boards .board-project-name {{ color: {t.heading}; font-weight: 600; font-size: 9.75pt; }}
+.boards .board-chat-title {{ color: {t.accent}; font-size: 9.75pt; }}
+.boards button.board-open-chat {{
+    padding: 2px 0;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+}}
+.boards button.board-open-chat:hover, .boards button.board-open-chat:focus {{
+    background-color: alpha({t.accent}, .09);
+}}
 .boards .board-message.board-highlighted {{
     background-color: {t.accent_soft};
     border-left-color: {t.accent};

@@ -14,6 +14,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from mdviewer.board_alerts import MUTED, show_chat  # noqa: E402
+from mdviewer.board_notice import destination, origin, subject  # noqa: E402
 from mdviewer.board_layout import BoardPanes  # noqa: E402
 from mdviewer.board_host import OwnerClient  # noqa: E402
 from mdviewer.boards import BoardStore, MAX_TEXT, PAGE, Sender, STATES  # noqa: E402
@@ -130,12 +132,15 @@ class _Byline(Gtk.Box):
         self.pack_start(self.who, True, True, 0)
         self.add(self.when)
         self.who.add(caption(row["name"], "board-author", max_width_chars=24))
-        instance = row["instance"]
+        info = origin(row)
+        instance = info["machine"] if info else row["instance"]
         if row["source"] != "local":
             instance = row["source"] + " · " + instance
         self.who.pack_start(identity_label(instance), True, True, 0)
         if row["state"]:
             state = badge(row["state"])
+            if info:
+                state.get_children()[-1].set_text(subject(row["state"]))
             state.set_halign(Gtk.Align.END)
             self.when.add(state)
         self.posted = Gtk.Box(spacing=8, halign=Gtk.Align.END)
@@ -225,6 +230,8 @@ class BoardPage(Gtk.Box):
         self.menu = styled(ActionMenu("Board options"), "board-icon")
         self.connect_action = self.menu.action("Connect agents…", self._connect_help)
         self.menu.action("Display name…", self._set_name)
+        if (MUTED.parent / "config.json").exists():
+            self.pings = self.menu.action(self._ping_label(), self._toggle_pings)
         self.archive_action = self.menu.action("Archive board", self._archive)
         self.team_button = Gtk.ToggleButton(relief=Gtk.ReliefStyle.NONE)
         activity = Gtk.Box(spacing=5)
@@ -462,6 +469,20 @@ class BoardPage(Gtk.Box):
         else:
             style.remove_class("board-composer-focused")
         return False
+
+    @staticmethod
+    def _ping_label():
+        return "Enable notification pings" if MUTED.exists() else "Mute notification pings"
+
+    def _toggle_pings(self):
+        try:
+            if MUTED.exists():
+                MUTED.unlink()
+            else:
+                MUTED.touch(mode=0o600)
+            self.pings.set_label(self._ping_label())
+        except OSError as exc:
+            self._warn(str(exc))
 
     def _tick(self):
         self._refresh()
@@ -841,10 +862,35 @@ class BoardPage(Gtk.Box):
             reply.set_tooltip_text(quoted)
             reply.connect("clicked", lambda _b: self._jump_to_message(row["reply_to"]))
             content.add(reply)
-        text = caption(row["text"], "board-message-text", wrap=True, selectable=True)
+        info = origin(row)
+        target = destination(row["name"], info)
+        body = content
+        if info:
+            styled(line, "board-notice", "question" if row["state"] == "blocked" else "summary")
+            body = _column(5)
+            if target:
+                action = styled(Gtk.Button(relief=Gtk.ReliefStyle.NONE), "board-open-chat")
+                action.add(body)
+                hint = f'Open {row["name"]} · {info["project"]} · {info["chat"]}'
+                action.set_tooltip_text(hint)
+                action.get_accessible().set_name(hint)
+                action.connect("clicked", lambda _b: Thread(
+                    target=show_chat, args=(row["name"], info), daemon=True).start())
+                content.pack_start(action, False, False, 0)
+            else:
+                content.add(body)
+            context = Gtk.Box(spacing=7)
+            context.add(caption(info["project"], "board-project-name", max_width_chars=18))
+            context.add(caption("›", "board-meta"))
+            context.pack_start(caption(info["chat"], "board-chat-title", max_width_chars=1),
+                               True, True, 0)
+            if target:
+                context.add(caption("↗", "board-chat-title"))
+            body.add(context)
+        text = caption(row["text"], "board-message-text", wrap=True, selectable=not target)
         text.get_accessible().set_name(f'Message {row["id"]} from {row["name"]}')
         line.message_text = text
-        content.add(text)
+        body.add(text)
         menu = icon_button("markveil-more-symbolic", f'Message {row["id"]} options')
         menu._opens_popover = True
         menu.connect("clicked", self._open_message_actions, row)
