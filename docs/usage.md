@@ -78,7 +78,8 @@ git diff --stat | mdv -
 | Find Notes | `Ctrl+Shift+F` |
 | Find and replace | `Ctrl+H` |
 | Add review comment | `Ctrl+Shift+M` |
-| Open Clipboard Studio | `Ctrl+Shift+V` |
+| Paste plain text in an editable field in Documents | `Ctrl+V` or `Ctrl+Shift+V` |
+| Open Clipboard Studio | `Ctrl+Shift+V` on Home or in Documents outside text inputs |
 | Toggle Watch mode | `Ctrl+Shift+W` |
 | Choose what to compare | `Ctrl+D` |
 | Ask local agent | `Ctrl+Shift+A` |

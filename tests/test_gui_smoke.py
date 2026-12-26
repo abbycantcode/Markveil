@@ -3697,3 +3697,158 @@ def test_compact_studio_dialogs_and_agent_answer_lifecycle(tmp_path, monkeypatch
             ask.destroy()
 
     _run_app_scenario(app, verify)
+
+
+def test_ctrl_shift_v_pastes_in_inputs_and_opens_clipboard_outside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl+Shift+V pastes into focused editors/inputs and opens Clipboard Studio elsewhere."""
+    from gi.repository import GObject
+
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+    from mdviewer.clipboard import ClipboardPayload
+
+    isolated_home = tmp_path / "home"
+    isolated_home.mkdir()
+    monkeypatch.setenv("HOME", str(isolated_home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+
+    doc = tmp_path / "notes.md"
+    doc.write_text("# Notes\n\nOriginal body.\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        "mdviewer.app.read_clipboard_smart",
+        lambda prefer_html_convert=True, **_kwargs: ClipboardPayload(text="from clipboard", was_html=False),
+    )
+    monkeypatch.setattr("mdviewer.history_ipc.share_entry", lambda *_args, **_kwargs: None)
+
+    app = MarkdownViewerApp(LaunchOptions(files=[str(doc)], mode="edit"))
+
+    def verify(a: MarkdownViewerApp) -> None:
+        tab = a.get_active_tab()
+        assert tab is not None
+        pasted: list[Gtk.Widget] = []
+        opened: list[int] = []
+        handlers: list[tuple[Gtk.Widget, int]] = []
+
+        def watch_paste(widget: Gtk.Widget) -> None:
+            if widget.get_mapped():
+                pasted.append(widget)
+            GObject.signal_stop_emission_by_name(widget, "paste-clipboard")
+
+        orig_open = a.action_open_clipboard
+
+        def track_open() -> None:
+            opened.append(len(a.get_all_tabs()))
+            orig_open()
+
+        monkeypatch.setattr(a, "action_open_clipboard", track_open)
+
+        def register(widget: Gtk.Widget) -> None:
+            handlers.append((widget, widget.connect("paste-clipboard", watch_paste)))
+
+        def press_ctrl_shift_v(keyval: int = Gdk.KEY_V) -> None:
+            event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+            event.window = a.window.get_window()
+            event.keyval = keyval
+            event.state = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+            assert a.window.emit("key-press-event", event)
+            _pump_events()
+
+        register(tab.source_view)
+        register(tab._search_entry)
+        register(tab._replace_entry)
+        register(a.sidebar.env_browser._search)
+        try:
+            # Edit mode: both KEY_V and KEY_v paste into the editor without opening a new tab.
+            tab.source_view.grab_focus()
+            _pump_events()
+            assert a.window.get_focus() is tab.source_view
+            press_ctrl_shift_v(Gdk.KEY_V)
+            press_ctrl_shift_v(Gdk.KEY_v)
+            assert pasted == [tab.source_view, tab.source_view]
+            assert opened == []
+            assert a.get_all_tabs() == [tab] and a.get_active_tab() is tab
+
+            # Split mode: editor focus still pastes in place.
+            pasted.clear()
+            tab.set_view_mode("split")
+            tab.source_view.grab_focus()
+            _pump_events()
+            press_ctrl_shift_v()
+            assert pasted == [tab.source_view]
+            assert opened == []
+            assert a.get_active_tab() is tab
+
+            # Vim editing: Normal mode swallows without pasting or opening Clipboard Studio;
+            # Insert mode pastes normally.
+            pasted.clear()
+            tab.vim_editor.set_enabled(True)
+            tab.source_view.grab_focus()
+            _pump_events()
+            assert tab.vim_editor.mode == "normal" and not tab.source_view.get_editable()
+            press_ctrl_shift_v()
+            assert pasted == [] and opened == []
+            assert tab.vim_editor.mode == "normal" and a.get_active_tab() is tab
+
+            tab.vim_editor._set_mode("insert")
+            assert tab.vim_editor.mode == "insert" and tab.source_view.get_editable()
+            press_ctrl_shift_v()
+            assert pasted == [tab.source_view] and opened == []
+            assert tab.vim_editor.mode == "insert" and a.get_active_tab() is tab
+            tab.vim_editor.set_enabled(False)
+
+            # Inline Replace entry pastes in place.
+            pasted.clear()
+            tab.open_search(replace=True)
+            tab._replace_entry.grab_focus()
+            _pump_events()
+            press_ctrl_shift_v()
+            assert pasted == [tab._replace_entry] and opened == []
+            assert a.get_active_tab() is tab
+
+            # Preview mode with inline Find entry open still pastes into Find.
+            pasted.clear()
+            tab.set_view_mode("preview")
+            tab.open_search(replace=False)
+            tab._search_entry.grab_focus()
+            _pump_events()
+            press_ctrl_shift_v()
+            assert pasted == [tab._search_entry] and opened == []
+            assert a.get_active_tab() is tab
+            tab.close_search()
+            _pump_events()
+
+            # Agents sidebar search entry pastes in place.
+            pasted.clear()
+            a.sidebar.show()
+            a.sidebar.set_active_tab("env")
+            a.sidebar.env_browser._search.grab_focus()
+            _pump_events()
+            press_ctrl_shift_v()
+            assert pasted == [a.sidebar.env_browser._search] and opened == []
+            assert a.get_active_tab() is tab
+
+            # Preview mode (outside text inputs) still opens Clipboard Studio.
+            pasted.clear()
+            tab.webview.grab_focus()
+            _pump_events()
+            assert a.window.get_focus() is tab.webview
+            press_ctrl_shift_v()
+            assert pasted == [] and len(opened) == 1
+            clip_tab = a.get_active_tab()
+            assert clip_tab is not tab and clip_tab.clipboard_mode
+
+            # Home workspace still opens Clipboard Studio.
+            a._show_workspace("home")
+            _pump_events()
+            press_ctrl_shift_v()
+            assert pasted == [] and len(opened) == 2
+            assert a.get_active_tab().clipboard_mode
+        finally:
+            for widget, hid in handlers:
+                widget.disconnect(hid)
+
+    _run_app_scenario(app, verify)

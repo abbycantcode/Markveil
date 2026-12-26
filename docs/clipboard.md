@@ -58,6 +58,8 @@ Sending a batch to an open project makes one undoable edit. It works while recor
 
 ## Paste web content or images
 
-Press `Ctrl+Shift+V` in Markveil, use `Super+Shift+M` on GNOME or run `mdv --clipboard` to convert copied HTML to Markdown. Markveil preserves text that's already Markdown. In Edit or Split, right-click and choose **Paste as Markdown here** for one undoable edit. To link selected words, copy an HTTP or HTTPS URL and choose **Make link from clipboard**.
+Press `Ctrl+Shift+V` on Home or in Documents outside text inputs, use `Super+Shift+M` on GNOME or run `mdv --clipboard` to convert copied HTML to Markdown. Markveil preserves text that's already Markdown. In Edit or Split, right-click and choose **Paste as Markdown here** for one undoable edit. To link selected words, copy an HTTP or HTTPS URL and choose **Make link from clipboard**.
+
+In Documents, `Ctrl+Shift+V` pastes plain text into the focused editor or text field. In Vim Normal mode it does nothing. Switch to Insert mode to paste.
 
 For a screenshot, open a saved Markdown file in Edit or Split. Copy an image of up to 32 megapixels, then choose **Paste image…** in the editor's context menu or the Clipboard menu. Check the preview, enter alternative text and choose **Insert**. Markveil writes a uniquely named PNG beside the file and inserts a relative link. Undo removes the link and keeps the PNG. Include the image when sharing the file.

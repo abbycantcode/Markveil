@@ -3096,6 +3096,15 @@ class MarkdownViewerApp(Gtk.Application):
     # ------------------------------------------------------------------
     # Keyboard Shortcuts
     # ------------------------------------------------------------------
+    def _paste_into_focused_input(self) -> bool:
+        """Paste plain text into a focused editor or text input instead of opening Clipboard Studio."""
+        focus = self.window.get_focus() if self.window is not None else None
+        if isinstance(focus, (Gtk.Editable, Gtk.TextView)) and focus.get_mapped():
+            if focus.is_sensitive() and focus.get_editable():
+                focus.emit("paste-clipboard")
+            return True
+        return False
+
     def _on_key_press(self, _win: Gtk.Window, event: Gdk.EventKey) -> bool:
         state = event.state & Gtk.accelerator_get_default_mod_mask()
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
@@ -3179,6 +3188,8 @@ class MarkdownViewerApp(Gtk.Application):
         if shift:
             if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
                 self.action_switch_tab(-1)
+                return True
+            if key_lower == Gdk.KEY_v and self._paste_into_focused_input():
                 return True
             action = {
                 Gdk.KEY_s: self.action_save_as,

@@ -1092,7 +1092,7 @@ class ShortcutsDialog(Gtk.Dialog):
                 ("Ctrl+Enter / Esc", "Save and close Quick Note"),
                 ("Ctrl+H", "Find & Replace (Edit / Split)"),
                 ("Ctrl+Shift+M", "Add review comment"),
-                ("Ctrl+Shift+V", "Open Clipboard Studio"),
+                ("Ctrl+Shift+V", "Open Clipboard Studio (outside text inputs)"),
                 ("Ctrl+Shift+W", "Toggle Agent Watch Mode"),
                 ("Ctrl+D", "Open Visual Diff picker"),
                 ("Ctrl+Shift+A", "Ask Local Agent"),
