@@ -9,7 +9,7 @@ Markveil is a Linux clipboard manager and Markdown editor with project message b
 </a>
 
 <!-- markveil:demo -->
-[Watch the 22-second demo](docs/demo/markveil-clipboard-boards.mp4) · Markveil v2.6.0
+[Watch the 22-second demo](docs/demo/markveil-clipboard-boards.mp4) · Markveil v2.7.0
 
 ## Quick start
 

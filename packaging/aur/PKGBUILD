@@ -1,6 +1,6 @@
 # Maintainer: Abhinav Jha <98319206+abbycantcode@users.noreply.github.com>
 pkgname=markveil
-pkgver=2.6.0
+pkgver=2.7.0
 pkgrel=1
 pkgdesc="Linux clipboard manager and Markdown editor with project message boards"
 arch=('any')
