@@ -1,8 +1,8 @@
 # Appearance and layout
 
-Choose the half-circle in the left rail or open **Preferences → Theme**. Hover over a palette or use the arrow keys to preview its text, syntax and current line. Click or press `Enter` to choose it. In Preferences, select **Apply** to save. Press `Esc` or click the same menu button to dismiss the chooser without changing the selection.
+Click the half-circle at the bottom left or open **Preferences → Theme**. Hover over a palette or use the arrow keys to preview its text, syntax and current line. Click or press `Enter` to choose it. In Preferences, select **Apply** to save. Press `Esc` or click the same menu button to dismiss the chooser without changing the selection.
 
-Press `Ctrl+T` to try the next palette in Studio. **Follow system** picks Folio on light desktops and Tokyo Night on dark desktops. It is a preference, separate from the seven palettes.
+Press `Ctrl+T` to try the next palette in Studio. **Follow system** picks Folio on light desktops and Tokyo Night on dark desktops.
 
 ## Colors and type
 
@@ -18,7 +18,7 @@ Press `Ctrl+T` to try the next palette in Studio. **Follow system** picks Folio 
 
 Try `mdv --theme kanagawa --split README.md`. Earlier settings and command lines still work. Paper, Sepia and Light select Folio. Obsidian and Dark select Tokyo Night. Nordic selects Nord.
 
-Folio pairs a warm page with dark ink and a pale green current line. The six dark palettes use adjusted secondary text and syntax colors so comments remain legible on the highlighted line. Custom preview CSS can override document styles. Printing uses a light palette in every theme.
+Custom preview CSS can override document styles. Printing uses a light palette in every theme.
 
 Changing the palette keeps your selection, expanded sections and scroll position in a loaded preview. An open comparison keeps the same revisions. Pages with Mermaid diagrams reload to apply new colors inside the diagram.
 
@@ -36,16 +36,16 @@ Press `Ctrl+K` anywhere in the main window, or click the path above your documen
 
 - **Home** opens recent files, agent environments and note shortcuts. Hover over a recent file or focus its row to reveal the pin. Pinned files stay above recent files and remain searchable. Dates show when each file was modified. An unavailable pin can still be removed. Use `Alt+Home` while working and `Esc` to return. The first button in the header opens the same workspace choices on small screens.
 - **Documents** keeps files and inspectors in one column. Drag a file to move its tab, or focus its row and press `Alt+Up` or `Alt+Down`. The tab strip appears when the navigator is hidden and several files are open.
-- **Split** remembers the proportion of the editor and preview. The dividers beside and below the file list control the navigator width and inspector height independently. On small windows the navigator can fill the window and Split places the preview below the editor.
+- **Split** remembers the proportion of the editor and preview. The dividers beside and below the file list control the navigator width and inspector height independently. In a narrow window, press `Ctrl+B` to open the navigator over the document. Select a heading or press `Esc` to return. Split places the preview below the editor.
 - **Review** matches open comments to unique, visible passages in the preview. Choose a numbered margin marker to open its comment or select the comment to return to its quote. If the passage changes or appears twice, select the right text and use **Reattach**. Resolved comments remain in the inspector. Margin markers are excluded from print.
 - **Message Boards** gives the conversation priority as the window narrows. Drag either edge of the conversation or focus a divider and press the arrow keys. See [board controls and the reply timeline](message-boards.md#arrange-the-board).
 - **Live Clipboard** remembers the list width. Press `Space` to read a full clip even when the preview pane is folded, then `Esc` to return. The icons describe the contents. Copy always returns the stored text.
 
 ## Implementation notes
 
-Search combines the cross-workspace navigation of [Linear search](https://linear.app/docs/search) with the action list in [Zed’s command palette](https://zed.dev/docs/command-palette). The line and section shortcuts take inspiration from [VS Code navigation](https://code.visualstudio.com/docs/editing/editingevolved).
+Search combines the cross-workspace navigation of [Linear search](https://linear.app/docs/search) with the action list in [Zed's command palette](https://zed.dev/docs/command-palette). The line and section shortcuts take inspiration from [VS Code navigation](https://code.visualstudio.com/docs/editing/editingevolved).
 
-The workspace uses a persistent rail and adapts its reading area to the available width. The [Linear interface redesign](https://linear.app/now/how-we-redesigned-the-linear-ui), [Apple split views](https://developer.apple.com/design/human-interface-guidelines/split-views) and [GNOME adaptive layouts](https://developer.gnome.org/hig/guidelines/adaptive.html) informed the navigation and folding behavior. Board replies keep their source in view, with work reports shown separately. See [Slack threads](https://slack.com/help/articles/115000769927-Use-threads-to-organize-discussions) and [Linear’s guidance on agent activity](https://linear.app/developers/agent-best-practices). The clipboard pairs immediate search with an optional reading pane, informed by [Raycast Clipboard History](https://manual.raycast.com/clipboard-history).
+The [Linear interface redesign](https://linear.app/now/how-we-redesigned-the-linear-ui), [Apple split views](https://developer.apple.com/design/human-interface-guidelines/split-views) and [GNOME adaptive layouts](https://developer.gnome.org/hig/guidelines/adaptive.html) informed the navigation and folding behavior. Board replies keep their source in view, with work reports shown separately. See [Slack threads](https://slack.com/help/articles/115000769927-Use-threads-to-organize-discussions) and [Linear's guidance on agent activity](https://linear.app/developers/agent-best-practices). The clipboard pairs immediate search with an optional reading pane, informed by [Raycast Clipboard History](https://manual.raycast.com/clipboard-history).
 
 The shared palette lives in `mdviewer/themes.py`. Each GtkSourceView scheme defines its own text, selection, line and syntax colors. GTK also sets the text node and gutter explicitly. The browser uses the same palette values and portrait shapes as the native board. Regenerate these assets from the project root after changing the palette or board artwork.
 
@@ -63,4 +63,4 @@ Use the [release workflow](releases.md) to capture the synthetic library and con
 - Check that the heading, table, Mermaid diagram and task labels fit. In Split, inspect the active line, the line numbers and both sides of the divider.
 - Check the board list, conversation, composer and Activity together. All four participants should appear in the timeline and roster.
 - Make sure the six sample clips and the capture status fit in the picker. The selected note in Live Clipboard should match the preview.
-- Play the recording through the end. Confirm that both edits appear in the comparison, that the reviewer marks the revision reviewed and that the final comment status reads **All resolved**.
+- Play the GIF and MP4 to the end. The **Tables** filter should leave one clip. Check that the reply to Sam contains both regions, that the **Done** count reaches two and that the expanded timeline selects the reply.
