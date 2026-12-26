@@ -5,7 +5,7 @@ For setup and everyday use, see [Live Clipboard](clipboard.md). These checks use
 ## Pause history and project recording
 
 <!-- markveil:picker -->
-The [v2.6.0 picker](screenshots/clipboard-history.png) shows six types of clips with **All capture paused**. Choose **Resume all capture** to restore the previous settings for history and projects.
+The [v2.7.0 picker](screenshots/clipboard-history.png) shows six types of clips with **All capture paused**. Choose **Resume all capture** to restore the previous settings for history and projects.
 
 The GTK picker test in `tests/test_history_picker_projects.py` checks the pause notice and the disabled recording controls. The service tests in `tests/test_clipboard_projects.py` cover pending copies, resuming with history disabled or paused, and closing a project while paused. These checks use an isolated session and simulated clipboard events.
 
