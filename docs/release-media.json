@@ -1,18 +1,18 @@
 {
-  "version": "2.7.0",
-  "source_sha256": "fb451315fd94cd860c21ce698c5c0c9cb585d92bfd5077c854434c522479fc1c",
+  "version": "2.8.0",
+  "source_sha256": "10c947c58d79053b1a38f485d7737855f1c03ffc0acbf2d06131351fd878882d",
   "files": {
     "docs/screenshots/live-clipboard.png": "13affe41fa4e89a825122b5d4939ae220abe407195e93119bd209b1796311413",
-    "docs/screenshots/clipboard-history.png": "aff482de488defa8df98a408cf82c241efd750ade646f2035fe37ca1dd147781",
-    "docs/screenshots/message-boards.png": "51bc92d92a5a0270d8f81c23aa95f651d50170e626cb8f7b42d176936b245ccd",
+    "docs/screenshots/clipboard-history.png": "ee25661d4438c848195c17809a72acdb0f133cfa405e6d5a2878d8dae615b511",
+    "docs/screenshots/message-boards.png": "548d6715d9ea17cfcdc89e4e304859dc02b70a55df9fb2fc13a2d2948d048c53",
     "docs/screenshots/folio-studio.png": "1b8ba3ef1ff3de423d1d6062e91e97315180ec2aa3e18054d8df552802d9be37",
     "docs/screenshots/documents.png": "dfb12159c9c28eeed97fcc6ee6ff61615e73f26e7391fb4475036c113df81fcf",
     "docs/screenshots/agentic-env-folio.png": "fbf5f0f8ee69e8dedba02a6debdb69a15f7d5082b9bd91a2d1bc5e81b86d4d0a",
-    "docs/screenshots/rose-pine-review-comments.png": "aa30fb51f7599b6a87b2a1748af82b718f96e444d5e7d58ed56835378c83b4a1",
+    "docs/screenshots/rose-pine-review-comments.png": "6c7eef0529bba8a1becbb65f3f391a53bac78396d96e92fcdf7d947adb2febcf",
     "docs/screenshots/split-tokyo-night-editor.png": "5d921149e53c0e869bc120fde65e7d758111e3fc60b3be5104b97bc9a30af134",
     "docs/screenshots/visual-diff-review.png": "a9094cf1d359a8abe411d4ad1dc247ee29619312797db81ecf97a3afd934b046",
     "docs/screenshots/kanagawa-context.png": "dce50704c9f6b652d4036243ec1bb0789dbea554c329d4bfa32291f7120b9129",
-    "docs/demo/markveil-clipboard-boards.mp4": "d04a45307cd2ddc9ee38c66113255cd46c0699144fcee7442a4c95cd54db4c0c",
-    "docs/demo/markveil-clipboard-boards.gif": "a702b561c7ca01e6ba07ae0679d2d9f93f6156c5455b7b4f23ea2ad243f8df28"
+    "docs/demo/markveil-clipboard-boards.mp4": "2d656289b8f6a553c1f639ee0c52aca45e0a46b049560ed7a3212f3c30e92533",
+    "docs/demo/markveil-clipboard-boards.gif": "b716b57617470231eca275bad55fe0b5133516b069c097acfbc147c6d55278c6"
   }
 }
