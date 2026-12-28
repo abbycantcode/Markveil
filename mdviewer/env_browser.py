@@ -12,7 +12,9 @@ gi.require_version("Gtk", "3.0")
 
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
-from mdviewer.controls import search_field  # noqa: E402
+from mdviewer.controls import icon_button, search_field  # noqa: E402
+from mdviewer.agent_sessions import NAMES, locations  # noqa: E402
+from mdviewer.session_browser import SessionBrowser  # noqa: E402
 from mdviewer.agentic_env import (  # noqa: E402
     AgenticArtifact,
     AgenticCatalog,
@@ -22,12 +24,7 @@ from mdviewer.agentic_env import (  # noqa: E402
 
 _ENV_NAMES = {
     "agents": "Shared agents",
-    "claude": "Claude Code",
-    "codex": "Codex",
-    "cursor": "Cursor",
-    "gemini": "Gemini",
-    "grok": "Grok",
-    "opencode": "OpenCode",
+    **NAMES,
     "project": "Project files",
 }
 _KIND_NAMES = {
@@ -81,6 +78,10 @@ class AgenticEnvBrowser(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         self.get_style_context().add_class("env-browser")
         self._compact = compact
+        self._history = False
+        self.sessions = None
+        self._browser = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        self.pack_start(self._browser, True, True, 0)
         self._on_open_file = on_open_file
         self._project_root = Path(project_root) if project_root is not None else None
         self._catalog: AgenticCatalog | None = None
@@ -110,12 +111,16 @@ class AgenticEnvBrowser(Gtk.Box):
             heading.pack_start(search_field(self._search), True, True, 0)
         self._count = _label(style="env-count")
         heading.pack_start(self._count, False, False, 0)
+        self._recent = icon_button("markveil-history-symbolic", "Browse sessions by agent")
+        self._recent.set_no_show_all(True)
+        self._recent.connect("clicked", self._show_providers)
+        heading.pack_start(self._recent, False, False, 0)
         self._refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU)
         self._refresh.set_tooltip_text("Refresh agent environments")
         self._refresh.get_accessible().set_name("Refresh agent environments")
         self._refresh.connect("clicked", lambda _button: self.refresh(force=True))
         heading.pack_start(self._refresh, False, False, 0)
-        self.pack_start(heading, False, False, 0)
+        self._browser.pack_start(heading, False, False, 0)
 
         self._scope = Gtk.ComboBoxText()
         for value, label in (("all", "All scopes"), ("project", "Project"), ("global", "Global")):
@@ -126,7 +131,7 @@ class AgenticEnvBrowser(Gtk.Box):
         for value, label in _KIND_NAMES.items():
             self._kind.append(value, label)
 
-        filters = Gtk.Box(spacing=6, homogeneous=compact)
+        filters = self._filters = Gtk.Box(spacing=6, homogeneous=compact)
         for combo, label in ((self._scope, "Filter by scope"), (self._kind, "Filter by file type")):
             combo.set_active_id("all")
             combo.set_tooltip_text(label)
@@ -135,8 +140,8 @@ class AgenticEnvBrowser(Gtk.Box):
             filters.pack_start(combo, compact, compact, 0)
 
         if compact:
-            self.pack_start(search_field(self._search), False, False, 0)
-        self.pack_start(filters, False, False, 0)
+            self._browser.pack_start(search_field(self._search), False, False, 0)
+        self._browser.pack_start(filters, False, False, 0)
         self._search.connect("search-changed", self._render)
 
         self._scrolled = Gtk.ScrolledWindow()
@@ -151,7 +156,7 @@ class AgenticEnvBrowser(Gtk.Box):
         self._list.set_placeholder(self._empty)
         self._empty.show()
         self._scrolled.add(self._list)
-        self.pack_start(self._scrolled, True, True, 0)
+        self._browser.pack_start(self._scrolled, True, True, 0)
 
         self.connect("map", lambda _widget: GLib.idle_add(self._ensure_catalog))
         self.connect("destroy", self._on_destroy)
@@ -210,19 +215,32 @@ class AgenticEnvBrowser(Gtk.Box):
         for row in self._list.get_children():
             row.destroy()
         self._refresh.set_sensitive(not self._loading)
-        self._back.set_visible(self._environment is not None)
-        self._title.set_visible(self._compact or self._environment is not None)
+        self._filters.set_visible(not self._history)
+        self._refresh.set_visible(not self._history)
+        self._recent.set_visible(not self._history and self._environment is None)
+        self._back.set_visible(self._history or self._environment is not None)
+        self._title.set_visible(self._history or self._compact or self._environment is not None)
         if self._scrolled.get_propagate_natural_height():
-            self._scrolled.set_max_content_height(260 if self._environment else -1)
+            self._scrolled.set_max_content_height(260 if self._environment or self._history else 350)
         title = "Environments" if self._compact else "Agent environments"
         if self._environment:
             title = _environment_name(self._environment)
+        if self._history:
+            title = "Sessions"
         self._title.set_text(title)
         self._title.set_tooltip_text(title)
 
         scope = self._scope.get_active_id() or "all"
         kind = self._kind.get_active_id() or "all"
         query = self._search.get_text().strip()
+        self._scrolled.get_vadjustment().set_value(0)
+        if self._history:
+            self._count.set_text("")
+            self._empty.set_text("No matching agents.")
+            for source in sorted(NAMES, key=_environment_name):
+                if query.casefold() in NAMES[source].casefold():
+                    self._append_sessions(source, NAMES[source] if source != "chatgpt" else "ChatGPT · Open export…")
+            return
         # Environment labels can differ from their directory names.
         if self._catalog:
             env_source = self._environment or "all"
@@ -257,9 +275,10 @@ class AgenticEnvBrowser(Gtk.Box):
             self._empty.set_text("No files in this environment.")
         else:
             self._empty.set_text("No agent files found.")
-        self._scrolled.get_vadjustment().set_value(0)
 
         if self._environment:
+            if self._environment in NAMES and query.casefold() in title.casefold():
+                self._append_sessions(self._environment, "Recent sessions")
             self._files = filtered
             self._shown_files = 0
             self._file_names = Counter(_artifact_title(art).casefold() for art in filtered)
@@ -268,8 +287,63 @@ class AgenticEnvBrowser(Gtk.Box):
             groups: dict[str, Counter[str]] = {}
             for art in filtered:
                 groups.setdefault(art.env_source, Counter())[art.scope] += 1
+            if self._catalog and scope == kind == "all":
+                for source, path in locations().items():
+                    if source not in groups and query.casefold() in NAMES[source].casefold() and path.exists():
+                        groups[source] = Counter()
             for source in sorted(groups, key=_environment_name):
-                self._append_environment(source, groups[source], scope)
+                if groups[source]:
+                    self._append_environment(source, groups[source], scope)
+                else:
+                    self._append_sessions(source, NAMES[source], subtitle="Sessions")
+
+    def _append_sessions(self, source, label, subtitle=""):
+        line = Gtk.Box(spacing=8)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        text.add(_label(label, "env-name"))
+        if subtitle:
+            text.add(_label(subtitle, "env-meta"))
+        line.pack_start(text, True, True, 0)
+        line.add(Gtk.Image.new_from_icon_name("go-next-symbolic", Gtk.IconSize.MENU))
+        row = self._add_row(line, "env-group", f"{NAMES[source]} sessions")
+        row.sessions = source
+
+    def _show_providers(self, _button):
+        self._history = True
+        self._file_query = self._search.get_text()
+        self._search.set_text("")
+        self._search.set_placeholder_text("Search agents")
+        self._search.get_accessible().set_name("Search agents")
+        self._render()
+        self._back.grab_focus()
+
+    def _show_sessions(self, source):
+        export = None
+        if source == "chatgpt":
+            chooser = Gtk.FileChooserNative.new("Open ChatGPT conversations JSON", self.get_toplevel(),
+                                                Gtk.FileChooserAction.OPEN, "Open", "Cancel")
+            if chooser.run() == Gtk.ResponseType.ACCEPT and chooser.get_filename():
+                export = Path(chooser.get_filename())
+            chooser.destroy()
+            if export is None:
+                return
+        self._browser.set_no_show_all(True)
+        self._browser.hide()
+        self.sessions = SessionBrowser(source, self._compact, self._close_sessions, export)
+        self.pack_start(self.sessions, True, True, 0)
+        self.sessions.show_all()
+        self.sessions.back.grab_focus()
+
+    def _close_sessions(self):
+        source = self.sessions.source
+        self.sessions.destroy()
+        self.sessions = None
+        self._browser.set_no_show_all(False)
+        self._browser.show()
+        for row in self._list.get_children():
+            if getattr(row, "sessions", None) == source:
+                row.grab_focus()
+                break
 
     def _append_environment(self, source: str, counts: Counter[str], scope: str) -> None:
         name = _environment_name(source)
@@ -280,7 +354,9 @@ class AgenticEnvBrowser(Gtk.Box):
             subtitle = " · ".join(f"{counts[key]:,} {key}" for key in ("project", "global") if counts[key])
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         text.pack_start(_label(name, "env-name"), False, False, 0)
-        if scope == "all" and subtitle:
+        if source in NAMES:
+            subtitle = " · ".join(filter(None, (subtitle if scope == "all" else "", "Sessions")))
+        if (scope == "all" or source in NAMES) and subtitle:
             text.pack_start(_label(subtitle, "env-meta"), False, False, 0)
 
         content = Gtk.Box(spacing=8)
@@ -336,7 +412,9 @@ class AgenticEnvBrowser(Gtk.Box):
         return row
 
     def _activate_row(self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
-        if row.environment is not None:
+        if hasattr(row, "sessions"):
+            self._show_sessions(row.sessions)
+        elif row.environment is not None:
             self._environment = row.environment
             self._render()
             self._back.grab_focus()
@@ -352,6 +430,14 @@ class AgenticEnvBrowser(Gtk.Box):
                 next_row.grab_focus()
 
     def _go_back(self, _button: Gtk.Button) -> None:
+        if self._history:
+            self._history = False
+            self._search.set_text(self._file_query)
+            self._search.set_placeholder_text("Search files")
+            self._search.get_accessible().set_name("Search agent files")
+            self._render()
+            self._recent.grab_focus()
+            return
         environment = self._environment
         self._environment = None
         self._render()

@@ -3852,3 +3852,89 @@ def test_ctrl_shift_v_pastes_in_inputs_and_opens_clipboard_outside(
                 widget.disconnect(hid)
 
     _run_app_scenario(app, verify)
+
+
+def test_session_picker_navigation_ranges_and_actions(tmp_path, monkeypatch):
+    import json
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.agentic_env import clear_catalog_cache
+    from mdviewer.cli import LaunchOptions
+
+    clear_catalog_cache()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    folder = tmp_path / ".codex/sessions/2025/01/02"
+    folder.mkdir(parents=True)
+    (tmp_path / ".codex/AGENTS.md").write_text("# Project instructions")
+    doc = tmp_path / "Plan.md"
+    doc.write_text("# Release plan")
+    for index, age in enumerate([.1, 2, 12, 35]):
+        uid = f"00000000-2222-4444-8888-00000000000{index}"
+        path = folder / f"rollout-{uid}.jsonl"
+        path.write_text(json.dumps({"type": "event_msg", "payload": {
+            "type": "user_message", "message": f"Check stage {index} of the rollout"}}))
+        modified = time.time() - age * 86400
+        os.utime(path, (modified, modified))
+
+    copied = []
+    launched = []
+    monkeypatch.setattr("mdviewer.session_browser._copy", copied.append)
+    monkeypatch.setattr("mdviewer.session_browser.resume", lambda *a, **kw: launched.append(a))
+    app = MarkdownViewerApp(LaunchOptions(files=[], theme="tokyo-night"))
+    app.config.window_width = 540
+
+    def verify(a):
+        welcome = a.welcome_view.env_browser
+        welcome.get_parent().set_visible_child(welcome)
+        _wait_for(lambda: welcome._catalog is not None, "agent list")
+        welcome._recent.clicked()
+        providers = {r.sessions: r for r in welcome._list.get_children()}
+        assert {"chatgpt", "t3code", "hermes", "agy", "antigravity"} <= providers.keys()
+        welcome._list.emit("row-activated", providers["codex"])
+        picker = welcome.sessions
+        _wait_for(lambda: picker.count.get_text() == "2 sessions", "session list")
+        _pump_events()
+        assert a.window.get_size()[0] <= 540
+        picker.ranges[1].clicked()
+        assert picker.count.get_text() == "1 session"
+        picker.ranges[30].clicked()
+        assert picker.count.get_text() == "3 sessions"
+        picker.search.set_text("stage 2")
+        _wait_for(lambda: picker.count.get_text() == "1 session", "search")
+        row = picker.list.get_row_at_index(1)
+        assert row.entry.id.endswith("002")
+        row.grab_focus()
+        assert row.has_focus() or a.window.get_focus() == row
+        row.activate()
+        _wait_for(lambda: row.menu.get_active(), "row menu")
+        actions = {b.get_label(): b for b in row.menu.items.get_children()}
+        actions["Copy resume command"].clicked()
+        assert copied == [f"codex resume {row.entry.id}"]
+        actions["Resume in terminal"].clicked()
+        _wait_for(lambda: bool(launched), "resume")
+        assert launched == [("codex", row.entry)]
+        picker.search.set_text("no such session")
+        _wait_for(lambda: not picker.list.get_children(), "no results")
+        assert picker.empty.get_mapped()
+        picker.refresh.clicked()
+        assert not picker.refresh.get_sensitive()
+        picker.back.clicked()
+        _pump_events()
+        assert welcome.sessions is None and welcome._history
+        welcome._back.clicked()
+        a.open_file(str(doc))
+        a.sidebar.set_active_tab("env")
+        _pump_events()
+        browser = a.sidebar.env_browser
+        _wait_for(lambda: browser._catalog is not None, "sidebar agents")
+        codex = next(r for r in browser._list.get_children() if r.environment == "codex")
+        browser._list.emit("row-activated", codex)
+        browser._list.emit("row-activated", browser._list.get_row_at_index(0))
+        _wait_for(lambda: browser.sessions.count.get_text() == "2 sessions", "sidebar history")
+        _pump_events()
+        assert browser.sessions.get_mapped()
+        assert a.window.get_size()[0] <= 540
+        browser.sessions.back.clicked()
+        assert browser._environment == "codex" and browser._list.get_mapped()
+
+    _run_app_scenario(app, verify)

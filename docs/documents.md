@@ -52,8 +52,35 @@ Use the Comments menu to copy open feedback, copy all feedback or export a `<nam
 
 Open **Agents** to browse global and project skills, rules, prompts and configuration files for Claude, Codex, Gemini, Cursor, OpenCode and Grok.
 
-<img src="screenshots/agentic-env-folio.png" alt="The Agents sidebar lists four environments beside a release review skill and its linked checklist.">
+Choose an environment and open **Recent sessions**. Environments with only history open their sessions directly. The history button beside Refresh lists every supported agent, including **ChatGPT · Open export…**. The same picker is available under **Agent environments** on Home.
+
+**7D** shows the last seven days. Switch to **1D** for the last 24 hours or **1M** for the last 30 days. Markveil groups sessions by local date, newest activity first. Search by ID, folder, title or preview. Hover for the full ID and folder. Click a row or press Enter to resume, copy the ID or copy a command. Refresh to pick up changes made in another app.
+
+<img src="screenshots/agentic-env-folio.png" alt="The Agents sidebar groups three recent Codex sessions by date beside a release review skill.">
 
 Press `Ctrl+Shift+A` to ask an installed agent about the current document. Choose **Presets** or type your question. Press `Enter` to send and `Shift+Enter` for a new line. Drag the divider to make more room for an answer.
 
 Markveil supports `claude`, `codex`, `agy`, `cursor-agent`, `opencode`, `kimi`, `gemini`, `cline` and `devin`. See the [agent skill](../skills/markveil/SKILL.md) for handling feedback and [Message Boards](message-boards.md) for posting progress.
+
+### Session sources and resume options
+
+The picker reads the selected history locally. It keeps previews in memory and leaves the source files in place. Previews can include sensitive prompts. Copying places the selected text on your system clipboard. Terminal launches use the saved working directory when available. If the project moved, copy the command and run it in the new folder.
+
+| Environment | Default Linux history | Resume |
+| --- | --- | --- |
+| Codex | `~/.codex/state_*.sqlite` and `sessions/YYYY/MM/DD/*.jsonl` | [`codex resume ID`](https://github.com/openai/codex/blob/main/codex-rs/tui/src/cli.rs) or Codex Desktop |
+| Claude Code | `~/.claude/projects/*/*.jsonl` | [`claude --resume ID`](https://code.claude.com/docs/en/cli-reference) |
+| Antigravity CLI | `~/.gemini/antigravity-cli/` summaries and transcript logs | [`agy --conversation ID`](https://antigravity.google/docs/cli/reference/) |
+| Antigravity | `~/.gemini/antigravity/` summaries and transcript logs | Markveil’s [desktop bridge](../scripts/notifications/README.md) |
+| Hermes | `~/.hermes/state.db` | [`hermes --resume ID`](https://github.com/NousResearch/hermes-agent/blob/main/skills/autonomous-ai-agents/hermes-agent/references/cli-reference.md) |
+| OpenCode | `~/.local/share/opencode/opencode.db` | [`opencode --session ID`](https://opencode.ai/docs/cli/) |
+| Gemini CLI | `~/.gemini/tmp/*/chats/` | [`gemini --resume ID`](https://geminicli.com/docs/cli/session-management/) |
+| Cursor | `~/.cursor/chats/` and `~/.cursor/projects/*/agent-transcripts/` | `cursor-agent --resume ID` for CLI chats. Copy the preview or ID for editor transcripts. |
+| Grok | `~/.grok/sessions/*/*/summary.json` | `grok --resume ID` |
+| Kimi Code | `~/.kimi-code/sessions/*/*/state.json` | [`kimi --session ID`](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/guides/sessions.md) |
+| Cline | `~/.cline/data/db/sessions.db` | [`cline --id ID`](https://github.com/cline/cline/blob/main/docs/cli/cli-reference.mdx) |
+| Devin | `~/.local/share/devin/cli/sessions.db` | `devin --resume ID` |
+| T3 Code | `~/.t3/userdata/state*.sqlite` | Open the thread in the browser with the local T3 server running |
+| ChatGPT | Select an extracted `conversations.json` or numbered JSON file up to 128 MiB from a [ChatGPT export](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) | **Open on chatgpt.com** uses the conversation ID and requires access to the original chat |
+
+The picker respects `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `HERMES_HOME` and `XDG_DATA_HOME`. Store layouts vary by version. Missing titles and previews fall back to IDs. Scanning is offline. Opening a session can connect to the provider.

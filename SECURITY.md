@@ -32,4 +32,6 @@ WebKit2 views set `allow_universal_access_from_file_urls = False` and `enable_pa
 - Excluded directories include `sessions`, `archived_sessions`, `brain`, `conversations`, `projects`, `chats`, `history`, `telemetry`, `cache`, `logs`, `.git`, `node_modules`, `.venv` and `worktrees`.
 - Excluded filename patterns include `*credentials*`, `*auth*`, `*secret*`, `*token*`, `*accounts*`, `*.env`, `.env`, `.env.*`, `*.sqlite*`, `*.db`, `*.jsonl`, `*.key` and `*.pem`.
 
+The [session picker](docs/documents.md#session-sources-and-resume-options) is separate from file discovery. Opening a provider reads its known stores on demand. It queries SQLite in read-only mode and reads bounded transcript excerpts. ChatGPT requires an explicitly selected export. Markveil does not save a transcript index, send previews to agents or inspect browser cookies. Previews and copied text may contain sensitive information. Only resume sessions from trusted projects, since an agent may load configuration from its saved working directory.
+
 Markveil runs agent commands with `shell=False`, rejects desktop GUI binaries and limits how much document text it sends.

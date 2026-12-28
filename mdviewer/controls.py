@@ -81,6 +81,7 @@ def search_field(entry: Gtk.Entry) -> Gtk.Overlay:
     hint = Gtk.Label(label=entry.get_placeholder_text(), xalign=0, valign=Gtk.Align.CENTER,
                      ellipsize=Pango.EllipsizeMode.END, margin_end=10)
     hint.get_style_context().add_class("search-prompt")
+    entry.connect("notify::placeholder-text", lambda entry, _: hint.set_text(entry.get_placeholder_text() or ""))
     hint.get_accessible().set_role(Atk.Role.REDUNDANT_OBJECT)
     hint.set_no_show_all(True)
     field.add_overlay(hint)
