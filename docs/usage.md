@@ -12,6 +12,8 @@
 
 In a narrow window, click the Markveil logo to choose a workspace. Switching keeps your tabs and unsent board replies. `Ctrl+W` in either tool returns to Documents.
 
+Open **Agents → Recent sessions** inside an environment to [find and resume a conversation](documents.md#session-sources-and-resume-options).
+
 ## Examples
 
 ```bash

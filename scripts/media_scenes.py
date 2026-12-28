@@ -2,10 +2,12 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+from uuid import NAMESPACE_URL, uuid5
 
 from test_gui_smoke import _pump_events, _run_app_scenario, _wait_for
 from gi.repository import Gdk, Gio, GLib
@@ -155,6 +157,23 @@ def prepare_library():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body)
     return library, Path.home() / ".agents/skills/release-review/SKILL.md"
+
+
+def sample_sessions():
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    for days, hour, prompt in (
+        (1, 15, "Compare pilot results with last week’s search benchmarks."),
+        (1, 10, "Review the rollback threshold and alert window."),
+        (3, 9, "Draft the Friday handoff for the support team."),
+    ):
+        stamp = today - timedelta(days=days) + timedelta(hours=hour)
+        uid = str(uuid5(NAMESPACE_URL, f"https://example.org/demo/{days}/{hour}"))
+        path = Path.home() / ".codex/sessions" / stamp.strftime("%Y/%m/%d") / f"rollout-{uid}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        meta = {"type": "session_meta", "payload": {"id": uid, "cwd": "/demo/Search"}}
+        event = {"type": "event_msg", "payload": {"type": "user_message", "message": prompt}}
+        path.write_text(f"{json.dumps(meta)}\n{json.dumps(event)}\n")
+        os.utime(path, (stamp.timestamp(), stamp.timestamp()))
 
 
 def visible_preview(tab, expression):
@@ -387,6 +406,7 @@ def main(scene, directory):
     elif scene == "review":
         plan.write_text(REVIEW)
     elif scene == "agentic-env-folio":
+        sample_sessions()
         files = [str(skill)]
     split = scene == "split-tokyo-night-editor"
     theme = {
@@ -434,6 +454,13 @@ def main(scene, directory):
                 studio.sidebar.set_active_tab("env")
                 browser = studio.sidebar.env_browser
                 _wait_for(lambda: len(browser._list.get_children()) == 4, "sample environments")
+                codex = next(row for row in browser._list.get_children() if row.environment == "codex")
+                browser._list.emit("row-activated", codex)
+                browser._list.emit("row-activated", browser._list.get_row_at_index(0))
+                picker = browser.sessions
+                _wait_for(lambda: picker.count.get_text() == "3 sessions", "recent Codex sessions")
+                assert picker.ranges[7].get_active()
+                assert "pilot results" in picker.list.get_row_at_index(1).entry.preview
                 visible_preview(tab, "document.body.innerText.includes('Release review')")
             else:
                 studio.sidebar.set_active_tab("outline")

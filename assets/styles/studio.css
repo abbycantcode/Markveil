@@ -992,3 +992,14 @@ menu.markveil-menu, .markveil-window menu {
 }
 .studio .navigator-footer button:hover { color: $heading; }
 .studio .navigator-accept { font-size: 9pt; font-weight: 600; color: $accent; }
+
+.markveil-window .session-ranges button {
+    min-height: 24px;
+    padding: 2px 6px;
+    color: $muted;
+}
+.markveil-window .session-ranges button:checked {
+    color: $accent;
+    background: mix($surface, $accent, .12);
+    font-weight: 600;
+}
