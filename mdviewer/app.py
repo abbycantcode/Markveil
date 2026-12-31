@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import signal
 import sys
 from collections import Counter, deque
 from copy import deepcopy
@@ -67,6 +68,9 @@ from mdviewer.themes import (  # noqa: E402
 
 _VIEW_MODE_CYCLE = ("preview", "split", "edit")
 _CONFIG_SAVE_DEBOUNCE_MS = 300
+_SESSION_SAVE_DEBOUNCE_MS = 600
+_SESSION_SAVE_STRUCTURAL_MS = 250
+_SESSION_SAVE_MAX_WAIT_MS = 5000
 _RAIL_WIDTH = 820
 _WORKSPACES = (
     ("home", "Home", "markveil-home-symbolic"),
@@ -234,7 +238,7 @@ class MarkdownViewerApp(Gtk.Application):
         flags = Gio.ApplicationFlags.NON_UNIQUE
         if application_id and share_files:
             flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE | Gio.ApplicationFlags.HANDLES_OPEN
-        super().__init__(application_id=application_id, flags=flags)
+        super().__init__(application_id=application_id, flags=flags, register_session=True)
         self.launch_options = options
         self.config: AppConfig = load_config()
         self._saved_config = deepcopy(self.config)
@@ -245,6 +249,12 @@ class MarkdownViewerApp(Gtk.Application):
         self._resumed_work: dict[str, Claim] = {}
         self._deferred_note_snapshots: list[TabSnapshot] = []
         self._session_saved_on_exit = False
+        self._session_save_timer: int = 0
+        self._session_max_wait_timer: int = 0
+        self._session_dirty: bool = False
+        self._restoring_session: bool = False
+        self._window_destroyed: bool = False
+        self._unix_signal_ids: list[int] = []
         if self.launch_options.theme:
             self.config.theme = theme_preference(self.launch_options.theme)
 
@@ -290,6 +300,12 @@ class MarkdownViewerApp(Gtk.Application):
         if app_id:
             GLib.set_prgname(app_id)
             Gdk.set_program_class(app_id)
+        self.connect("query-end", self._on_query_end)
+        if hasattr(GLib, "unix_signal_add"):
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                self._unix_signal_ids.append(
+                    GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, self._on_unix_signal)
+                )
 
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
         if self.window is None:
@@ -368,6 +384,7 @@ class MarkdownViewerApp(Gtk.Application):
         if not icon_loaded:
             win.set_icon_name("markveil")
         win.connect("delete-event", self._on_window_delete)
+        win.connect("destroy", self._on_window_destroy)
         win.connect("key-press-event", self._on_key_press)
         win.connect("configure-event", self._on_window_configure)
         win.connect("focus-in-event", self._refresh_active_note)
@@ -434,7 +451,7 @@ class MarkdownViewerApp(Gtk.Application):
         add.show()
         self.notebook.set_action_widget(add, Gtk.PackType.END)
         self.notebook.connect_after("switch-page", self._on_notebook_switch_page)
-        self.notebook.connect("page-reordered", lambda *_: self.sidebar.documents.invalidate_sort())
+        self.notebook.connect("page-reordered", self._on_notebook_page_reordered)
         self.sidebar.documents.set_sort_func(self._compare_document_rows)
         self.sidebar.documents.connect("row-activated", self._activate_document)
         self._content_stack.add_named(self.notebook, "tabs")
@@ -1046,27 +1063,31 @@ class MarkdownViewerApp(Gtk.Application):
             self.show_status_toast(f"Could not restore the previous session: {exc}")
             return
 
+        self._restoring_session = True
         selected_tab = None
-        for snapshot in snapshots:
-            active_tab = None
-            for index, saved in enumerate(snapshot.tabs):
-                if saved.note_id:
-                    tab = self._restore_note(saved)
-                    if tab is None:
-                        continue
-                else:
-                    if saved.file_path and not isfile(saved.file_path):
-                        if saved.text is None and not saved.resumed_members:
+        try:
+            for snapshot in snapshots:
+                active_tab = None
+                for index, saved in enumerate(snapshot.tabs):
+                    if saved.note_id:
+                        tab = self._restore_note(saved)
+                        if tab is None:
                             continue
-                        saved = self._missing_parked_file(saved)
-                    tab = self._add_tab(self._create_document_tab(restored=saved))
-                selected_tab = tab
-                if index == snapshot.active_tab:
-                    active_tab = tab
-            selected_tab = active_tab or selected_tab
+                    else:
+                        if saved.file_path and not isfile(saved.file_path):
+                            if saved.text is None and not saved.resumed_members:
+                                continue
+                            saved = self._missing_parked_file(saved)
+                        tab = self._add_tab(self._create_document_tab(restored=saved))
+                    selected_tab = tab
+                    if index == snapshot.active_tab:
+                        active_tab = tab
+                selected_tab = active_tab or selected_tab
 
-        if selected_tab is not None:
-            self.notebook.set_current_page(self.notebook.page_num(selected_tab))
+            if selected_tab is not None:
+                self.notebook.set_current_page(self.notebook.page_num(selected_tab))
+        finally:
+            self._restoring_session = False
 
     def _restore_note(self, saved: TabSnapshot) -> DocumentTab | None:
         try:
@@ -1193,6 +1214,7 @@ class MarkdownViewerApp(Gtk.Application):
             self.notebook.set_current_page(self.notebook.page_num(active))
         elif selected is not None:
             self.notebook.set_current_page(self.notebook.page_num(selected))
+        self._schedule_session_save(_SESSION_SAVE_STRUCTURAL_MS)
         return True
 
     def _resume_member(
@@ -1401,6 +1423,8 @@ class MarkdownViewerApp(Gtk.Application):
         self._update_tab_label(tab)
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
+        if not (tab.clipboard_mode and tab.current_file is None):
+            self._schedule_session_save(_SESSION_SAVE_STRUCTURAL_MS)
         return tab
 
     def _update_notebook_tab_bar(self) -> None:
@@ -1628,6 +1652,7 @@ class MarkdownViewerApp(Gtk.Application):
             split_ratio=self.config.split_ratio,
             on_split_resized=self._remember_split,
             on_state_changed=self._on_tab_state_changed,
+            on_buffer_edited=self._on_tab_buffer_edited,
             on_split_edit=self._on_tab_split_edit,
             on_heading_changed=self._on_tab_heading_changed,
             on_cursor_changed=self._on_tab_cursor_changed,
@@ -1751,6 +1776,8 @@ class MarkdownViewerApp(Gtk.Application):
 
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
+        if not (tab.clipboard_mode and tab.current_file is None):
+            self._schedule_session_save(_SESSION_SAVE_STRUCTURAL_MS)
         return True
 
     # ------------------------------------------------------------------
@@ -2832,12 +2859,24 @@ class MarkdownViewerApp(Gtk.Application):
         self._refresh_active_note()
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
+        self._schedule_session_save(_SESSION_SAVE_STRUCTURAL_MS)
+
+    def _on_notebook_page_reordered(self, *_args) -> None:
+        if self.sidebar is not None:
+            self.sidebar.documents.invalidate_sort()
+        self._schedule_session_save(_SESSION_SAVE_STRUCTURAL_MS)
 
     def _on_tab_state_changed(self, tab: DocumentTab) -> None:
         self._update_tab_label(tab)
         if tab is self.get_active_tab():
             self._sync_chrome_visibility()
             self._sync_ui_for_active_tab()
+        if not (tab.clipboard_mode and tab.current_file is None):
+            self._schedule_session_save(_SESSION_SAVE_STRUCTURAL_MS)
+
+    def _on_tab_buffer_edited(self, tab: DocumentTab) -> None:
+        if not (tab.clipboard_mode and tab.current_file is None):
+            self._schedule_session_save(_SESSION_SAVE_DEBOUNCE_MS)
 
     def _on_tab_cursor_changed(self, tab: DocumentTab) -> None:
         if tab is self.get_active_tab():
@@ -2872,11 +2911,13 @@ class MarkdownViewerApp(Gtk.Application):
             self._on_tab_comment_added(tab)
             self.sidebar.focus_comment(comment_id)
 
-    def _on_tab_comment_added(self, _tab: DocumentTab) -> None:
+    def _on_tab_comment_added(self, tab: DocumentTab) -> None:
         if not self.quick_mode and self.sidebar is not None:
             if not self.sidebar.get_visible():
                 self.action_toggle_sidebar()
             self.sidebar.set_active_tab("comments")
+        if not (tab.clipboard_mode and tab.current_file is None):
+            self._schedule_session_save(_SESSION_SAVE_STRUCTURAL_MS)
 
     def _on_sidebar_heading_clicked(self, heading: HeadingItem) -> None:
         self._return_to_document()
@@ -3003,6 +3044,95 @@ class MarkdownViewerApp(Gtk.Application):
                 if path and Path(path).is_file():
                     self.open_file(path)
 
+    def _build_session_snapshot(self, *, flush_note: bool) -> SessionSnapshot:
+        tabs = self.get_all_tabs()
+        active = self.get_active_tab()
+        restorable = [tab for tab in tabs if not tab.clipboard_mode or tab.current_file is not None]
+        return SessionSnapshot(
+            [tab.snapshot(flush_note=flush_note) for tab in restorable] + self._deferred_note_snapshots,
+            restorable.index(active) if active in restorable else max(0, len(restorable) - 1),
+        )
+
+    def _cancel_session_timers(self) -> None:
+        if self._session_save_timer:
+            GLib.source_remove(self._session_save_timer)
+            self._session_save_timer = 0
+        if self._session_max_wait_timer:
+            GLib.source_remove(self._session_max_wait_timer)
+            self._session_max_wait_timer = 0
+
+    def _schedule_session_save(self, delay_ms: int = _SESSION_SAVE_DEBOUNCE_MS) -> None:
+        if (
+            self._restoring_session
+            or self._session_saved_on_exit
+            or self._window_destroyed
+            or self.notebook is None
+        ):
+            return
+        self._session_dirty = True
+        if self._session_save_timer:
+            GLib.source_remove(self._session_save_timer)
+        self._session_save_timer = GLib.timeout_add(
+            delay_ms, self._flush_session_checkpoint_async
+        )
+        if not self._session_max_wait_timer:
+            self._session_max_wait_timer = GLib.timeout_add(
+                _SESSION_SAVE_MAX_WAIT_MS, self._flush_session_checkpoint_async
+            )
+
+    def _flush_session_checkpoint_async(self) -> bool:
+        self._cancel_session_timers()
+        if (
+            self._session_saved_on_exit
+            or self._window_destroyed
+            or self.notebook is None
+            or not self._session_dirty
+        ):
+            return False
+        if any(tab._cleaned_up for tab in self.get_all_tabs()):
+            return False
+        self._session_dirty = False
+        snapshot = self._build_session_snapshot(flush_note=False)
+        self._session_store.checkpoint(snapshot)
+        return False
+
+    def _save_session_for_shutdown(self) -> None:
+        """Flush unsaved session state without prompting on OS logout/signal."""
+        self._cancel_session_timers()
+        if self._session_saved_on_exit or self._window_destroyed or self.notebook is None:
+            return
+        tabs = self.get_all_tabs()
+        if any(tab._cleaned_up for tab in tabs):
+            return
+        for tab in tabs:
+            if tab.note_binding:
+                try:
+                    tab.note_binding.flush()
+                except Exception as exc:
+                    print(f"[markveil] Failed to flush note on shutdown: {exc}", file=sys.stderr)
+        try:
+            snapshot = self._build_session_snapshot(flush_note=False)
+            self._session_store.save(snapshot)
+        except OSError as exc:
+            print(f"[markveil] Failed to save session on shutdown: {exc}", file=sys.stderr)
+            return
+        self._session_dirty = False
+        self._session_saved_on_exit = True
+
+    def _on_query_end(self, _app: Gtk.Application) -> None:
+        self._save_session_for_shutdown()
+        self._save_config_safe()
+
+    def _on_unix_signal(self) -> bool:
+        self._save_session_for_shutdown()
+        self._save_config_safe()
+        self.quit()
+        return False
+
+    def _on_window_destroy(self, _win: Gtk.Widget) -> None:
+        self._window_destroyed = True
+        self._cancel_session_timers()
+
     def _on_window_delete(self, _win: Gtk.Window, _event: Gdk.Event) -> bool:
         if self._session_saved_on_exit:
             return False
@@ -3012,7 +3142,6 @@ class MarkdownViewerApp(Gtk.Application):
             return True
         assert self.notebook is not None
         tabs = self.get_all_tabs()
-        active = self.get_active_tab()
         transient = [tab for tab in tabs if tab.clipboard_mode and tab.current_file is None]
         for tab in transient:
             if not self._confirm_leave_tab(tab, closing=True):
@@ -3021,16 +3150,14 @@ class MarkdownViewerApp(Gtk.Application):
             if tab.note_binding and not self._flush_note(tab):
                 self.notebook.set_current_page(self.notebook.page_num(tab))
                 return True
-        restorable = [tab for tab in tabs if not tab.clipboard_mode or tab.current_file is not None]
+        self._cancel_session_timers()
         try:
-            snapshot = SessionSnapshot(
-                [tab.snapshot() for tab in restorable] + self._deferred_note_snapshots,
-                restorable.index(active) if active in restorable else max(0, len(restorable) - 1),
-            )
+            snapshot = self._build_session_snapshot(flush_note=True)
             self._session_store.save(snapshot)
         except OSError as exc:
             self.show_status_toast(f"Could not save the session. Markveil is still open. {exc}")
             return True
+        self._session_dirty = False
         for claim in self._resumed_work.values():
             try:
                 claim.finish()
@@ -3043,7 +3170,12 @@ class MarkdownViewerApp(Gtk.Application):
         return False
 
     def do_shutdown(self) -> None:
+        for source_id in self._unix_signal_ids:
+            GLib.source_remove(source_id)
+        self._unix_signal_ids.clear()
         try:
+            if not self._session_saved_on_exit and not self._window_destroyed and self._session_dirty:
+                self._save_session_for_shutdown()
             self._cleanup_and_save()
         finally:
             for claim in self._resumed_work.values():
@@ -3057,6 +3189,7 @@ class MarkdownViewerApp(Gtk.Application):
         Gtk.Application.do_shutdown(self)
 
     def _cleanup_and_save(self) -> None:
+        self._cancel_session_timers()
         self._release_project_document()
         self._cancel_pending_clipboard()
         if self._status_toast_timer:

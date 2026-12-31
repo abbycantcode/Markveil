@@ -302,6 +302,7 @@ class DocumentTab(Gtk.Box):
         initial_section: str | None = None,
         restored: TabSnapshot | None = None,
         on_state_changed: Callable[[DocumentTab], None] | None = None,
+        on_buffer_edited: Callable[[DocumentTab], None] | None = None,
         on_split_edit: Callable[[DocumentTab], None] | None = None,
         on_split_resized: Callable[[float], None] | None = None,
         on_heading_changed: Callable[[DocumentTab], None] | None = None,
@@ -422,6 +423,7 @@ class DocumentTab(Gtk.Box):
 
         # Callbacks
         self._on_state_changed = on_state_changed
+        self._on_buffer_edited = on_buffer_edited
         self._on_split_edit = on_split_edit
         self._on_heading_changed = on_heading_changed
         self._on_cursor_changed = on_cursor_changed
@@ -1080,6 +1082,7 @@ class DocumentTab(Gtk.Box):
 
     def mark_comments_exported(self) -> None:
         self.review_session.mark_exported()
+        self._notify_state_changed()
 
     def get_text(self) -> str:
         return self.source_buffer.get_text(
@@ -1716,6 +1719,8 @@ class DocumentTab(Gtk.Box):
             self._notify_state_changed()
         if self.note_binding:
             self.note_binding.edit(self.get_text())
+        if not self._cleaned_up and self._on_buffer_edited:
+            self._on_buffer_edited(self)
 
         if self.diff_active:
             self._update_review_controls()
