@@ -453,7 +453,6 @@
     color: $text;
     background: $editor_bg;
     caret-color: $accent;
-    font-feature-settings: "liga=0, calt=0";
     font: ${editor_pt}pt "Geist Mono", "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", monospace;
 }
 /* GtkSource 3 also paints the number gutter through the view's .left class. */
