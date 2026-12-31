@@ -4011,3 +4011,124 @@ def test_session_picker_navigation_ranges_and_actions(tmp_path, monkeypatch):
         assert browser._environment == "codex" and browser._list.get_mapped()
 
     _run_app_scenario(app, verify)
+
+
+def test_live_session_checkpoint_persists_untitled_edits_before_close(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.session import SessionSnapshot
+
+    for name in ("DATA", "CONFIG", "STATE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    db_path = tmp_path / "state" / "markveil" / "sessions.sqlite3"
+    transient_marker = "transient-clipboard-must-not-checkpoint-7c31"
+
+    def read_rows():
+        if not db_path.is_file():
+            return []
+        with closing(sqlite3.connect(db_path)) as db:
+            return db.execute("SELECT snapshot FROM sessions").fetchall()
+
+    def verify(app):
+        app.action_new_tab()
+        untitled = app.get_active_tab()
+        untitled.source_buffer.set_text("first untitled draft")
+        _wait_for(
+            lambda: any("first untitled draft" in row[0] for row in read_rows()),
+            "initial untitled draft was not checkpointed while window remained open",
+        )
+        assert untitled.dirty
+
+        # Edits after dirty is already True must also trigger checkpoints.
+        untitled.source_buffer.insert_at_cursor("\nsecond pasted line")
+        _wait_for(
+            lambda: any("second pasted line" in row[0] for row in read_rows()),
+            "subsequent untitled edit was not checkpointed while window remained open",
+        )
+
+        # Transient clipboard tabs remain excluded from live checkpoints.
+        app.open_text_tab(
+            text=transient_marker,
+            display_name="Clipboard.md",
+            mode="edit",
+            clipboard_mode=True,
+        )
+        _wait_for(
+            lambda: not app._session_dirty,
+            "session checkpoint stayed dirty",
+        )
+        app._session_store.flush()
+
+        rows = read_rows()
+        assert len(rows) == 1
+        assert transient_marker not in rows[0][0]
+        snap = SessionSnapshot.from_json(rows[0][0])
+        assert len(snap.tabs) == 1
+        assert snap.tabs[0].display_name == "Untitled.md"
+        assert snap.tabs[0].text == "first untitled draft\nsecond pasted line"
+        assert snap.tabs[0].dirty
+
+    _run_app_scenario(MarkdownViewerApp(), verify)
+
+
+def test_sigterm_flushes_unsaved_untitled_buffer_immediately(tmp_path, monkeypatch):
+    import os
+    import select
+    import signal
+    import subprocess
+    from mdviewer.session import SessionStore
+
+    env = os.environ.copy()
+    for name in ("DATA", "CONFIG", "STATE"):
+        d = tmp_path / name.lower()
+        d.mkdir(parents=True, exist_ok=True)
+        env[f"XDG_{name}_HOME"] = str(d)
+
+    script = """
+from gi.repository import GLib
+from mdviewer.app import MarkdownViewerApp
+
+app = MarkdownViewerApp()
+def setup():
+    app.action_new_tab()
+    tab = app.get_active_tab()
+    tab.source_buffer.set_text("typed right before sigterm")
+    print("READY", flush=True)
+    return False
+app.connect_after("activate", lambda _app: GLib.idle_add(setup))
+app.run(["mdv"])
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        assert select.select([proc.stdout], [], [], 10)[0], "app did not become ready"
+        assert proc.stdout.readline().strip() == "READY"
+        # Send SIGTERM immediately, before the 600ms debounce timer fires.
+        proc.send_signal(signal.SIGTERM)
+        ret = proc.wait(timeout=10)
+        stderr = proc.stderr.read()
+        assert ret == 0, f"unexpected exit {ret}: {stderr}"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        proc.stdout.close()
+        proc.stderr.close()
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    store = SessionStore()
+    try:
+        snapshots = store.restore()
+    finally:
+        store.close()
+    assert len(snapshots) == 1
+    assert len(snapshots[0].tabs) == 1
+    assert snapshots[0].tabs[0].display_name == "Untitled.md"
+    assert snapshots[0].tabs[0].text == "typed right before sigterm"
+    assert snapshots[0].tabs[0].dirty

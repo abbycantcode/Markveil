@@ -6,13 +6,18 @@ import fcntl
 import json
 import os
 import sqlite3
+import stat
 import sys
+import threading
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from mdviewer.review_comments import ReviewComment
+
+_writers = ThreadPoolExecutor(max_workers=1, thread_name_prefix="session-writer")
 
 
 @dataclass
@@ -98,7 +103,7 @@ class SessionSnapshot:
 
 
 class SessionStore:
-    """Keep one snapshot per closed window until a restored window replaces it."""
+    """Keep one snapshot per live or closed window until a restored window replaces it."""
 
     def __init__(self) -> None:
         xdg = os.environ.get("XDG_STATE_HOME", "").strip()
@@ -106,21 +111,40 @@ class SessionStore:
         self._path = base / "markveil" / "sessions.sqlite3"
         self._restore_lock: int | None = None
         self._restored_ids: list[int] = []
+        self._owned_id: int | None = None
+        self._io_lock = threading.Lock()
+        self._pending_lock = threading.Lock()
+        self._pending_snapshot: SessionSnapshot | None = None
+        self._worker_future: Future[None] | None = None
+        self._closed = False
 
     @contextmanager
     def _database(self) -> Iterator[sqlite3.Connection]:
         self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.close(os.open(self._path, os.O_CREAT | os.O_RDWR, 0o600))
+        # Create the regular file without opening/closing a descriptor, which
+        # would drop POSIX fcntl locks held by another in-process SQLite connection.
         try:
-            with closing(sqlite3.connect(self._path)) as db, db:
+            os.mknod(self._path, stat.S_IFREG | 0o600)
+        except FileExistsError:
+            pass
+        try:
+            with closing(sqlite3.connect(self._path, timeout=5.0)) as db:
+                db.execute("PRAGMA synchronous = EXTRA")
                 db.execute("PRAGMA secure_delete = ON")
-                db.execute(
-                    "CREATE TABLE IF NOT EXISTS sessions ("
-                    "id INTEGER PRIMARY KEY, snapshot TEXT NOT NULL)"
-                )
-                yield db
+                with db:
+                    db.execute(
+                        "CREATE TABLE IF NOT EXISTS sessions ("
+                        "id INTEGER PRIMARY KEY, snapshot TEXT NOT NULL)"
+                    )
+                with db:
+                    yield db
         except sqlite3.Error as exc:
             raise OSError(str(exc)) from exc
+
+    def _release_restore_lock(self) -> None:
+        if self._restore_lock is not None:
+            os.close(self._restore_lock)
+            self._restore_lock = None
 
     def restore(self) -> list[SessionSnapshot]:
         if not self._path.is_file():
@@ -142,7 +166,7 @@ class SessionStore:
         snapshots = []
         restored_ids = []
         try:
-            with self._database() as db:
+            with self._io_lock, self._database() as db:
                 for snapshot_id, payload in db.execute(
                     "SELECT id, snapshot FROM sessions ORDER BY id"
                 ):
@@ -153,29 +177,102 @@ class SessionStore:
                         continue
                     restored_ids.append(snapshot_id)
         except OSError:
-            self.close()
+            self._release_restore_lock()
             raise
         if not snapshots:
-            self.close()
+            self._release_restore_lock()
         self._restored_ids = restored_ids
         return snapshots
 
-    def save(self, snapshot: SessionSnapshot) -> None:
-        if not snapshot.tabs and not self._restored_ids:
+    def _write(self, snapshot: SessionSnapshot) -> None:
+        if not snapshot.tabs and self._owned_id is None and not self._restored_ids:
             return
 
+        payload = snapshot.to_json() if snapshot.tabs else ""
         # Replacing restored sessions in the same transaction preserves the previous
         # drafts if a write fails and leaves other windows' snapshots alone.
         with self._database() as db:
+            db.execute("BEGIN IMMEDIATE")
             if snapshot.tabs:
-                db.execute(
-                    "INSERT INTO sessions (snapshot) VALUES (?)",
-                    (snapshot.to_json(),),
-                )
-            db.executemany("DELETE FROM sessions WHERE id = ?", ((i,) for i in self._restored_ids))
+                if self._owned_id is not None:
+                    cursor = db.execute(
+                        "UPDATE sessions SET snapshot = ? WHERE id = ?",
+                        (payload, self._owned_id),
+                    )
+                    if cursor.rowcount == 0:
+                        cursor = db.execute(
+                            "INSERT INTO sessions (snapshot) VALUES (?)",
+                            (payload,),
+                        )
+                        new_owned_id = cursor.lastrowid
+                    else:
+                        new_owned_id = self._owned_id
+                else:
+                    cursor = db.execute(
+                        "INSERT INTO sessions (snapshot) VALUES (?)",
+                        (payload,),
+                    )
+                    new_owned_id = cursor.lastrowid
+                if self._restored_ids:
+                    db.executemany(
+                        "DELETE FROM sessions WHERE id = ?",
+                        ((i,) for i in self._restored_ids),
+                    )
+            else:
+                ids = list(self._restored_ids)
+                if self._owned_id is not None:
+                    ids.append(self._owned_id)
+                db.executemany("DELETE FROM sessions WHERE id = ?", ((i,) for i in ids))
+                new_owned_id = None
+        self._owned_id = new_owned_id
         self._restored_ids.clear()
 
+    def save(self, snapshot: SessionSnapshot) -> None:
+        with self._pending_lock:
+            self._pending_snapshot = None
+        with self._io_lock:
+            self._write(snapshot)
+
+    def checkpoint(self, snapshot: SessionSnapshot) -> None:
+        """Persist a live snapshot asynchronously without blocking the GTK loop."""
+        with self._pending_lock:
+            if self._closed:
+                return
+            self._pending_snapshot = snapshot
+            if self._worker_future is None or self._worker_future.done():
+                self._worker_future = _writers.submit(self._drain_checkpoints)
+
+    def _drain_checkpoints(self) -> None:
+        while True:
+            with self._pending_lock:
+                snap = self._pending_snapshot
+                self._pending_snapshot = None
+            if snap is None:
+                return
+            try:
+                with self._io_lock:
+                    self._write(snap)
+            except OSError as exc:
+                print(f"[markveil] Failed to checkpoint session: {exc}", file=sys.stderr)
+
+    def flush(self) -> None:
+        """Wait for any queued background checkpoint writes to finish."""
+        while True:
+            with self._pending_lock:
+                future = self._worker_future
+                if future is None:
+                    return
+            future.result()
+            with self._pending_lock:
+                if self._worker_future is future:
+                    if self._pending_snapshot is not None:
+                        self._worker_future = _writers.submit(self._drain_checkpoints)
+                    else:
+                        self._worker_future = None
+                        return
+
     def close(self) -> None:
-        if self._restore_lock is not None:
-            os.close(self._restore_lock)
-            self._restore_lock = None
+        with self._pending_lock:
+            self._closed = True
+        self.flush()
+        self._release_restore_lock()
