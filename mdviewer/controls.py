@@ -74,6 +74,13 @@ def icon_button(icon: str, name: str) -> Gtk.Button:
     return button
 
 
+def new_document_button(on_new: Callable[[], None]) -> Gtk.Button:
+    button = icon_button("list-add-symbolic", "New document")
+    button.set_tooltip_text("New document (Ctrl+N)")
+    button.connect("clicked", lambda _button: on_new())
+    return button
+
+
 def search_field(entry: Gtk.Entry) -> Gtk.Overlay:
     """Keep a search prompt visible on focus, without changing the editable text."""
     field = Gtk.Overlay()

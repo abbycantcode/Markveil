@@ -27,7 +27,9 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 from mdviewer import APP_ID, clipboard as _clipboard_mod  # noqa: E402
 from mdviewer.appearance import ThemeMenu  # noqa: E402
 from mdviewer.artwork import DocumentGlyph  # noqa: E402
-from mdviewer.controls import ActionMenu, attach_menu, fit_dialog_width, icon_button, register_icons, text_scale  # noqa: E402
+from mdviewer.controls import (  # noqa: E402
+    ActionMenu, attach_menu, fit_dialog_width, icon_button, new_document_button, register_icons, text_scale,
+)
 from mdviewer.cli import LaunchOptions, parse_args  # noqa: E402
 from mdviewer.clipboard import read_clipboard_smart, write_clipboard_text  # noqa: E402
 from mdviewer.config import (  # noqa: E402
@@ -428,6 +430,9 @@ class MarkdownViewerApp(Gtk.Application):
         self.notebook.set_scrollable(True)
         self.notebook.set_show_border(False)
         self.notebook.set_show_tabs(False)
+        add = new_document_button(self.action_new_tab)
+        add.show()
+        self.notebook.set_action_widget(add, Gtk.PackType.END)
         self.notebook.connect_after("switch-page", self._on_notebook_switch_page)
         self.notebook.connect("page-reordered", lambda *_: self.sidebar.documents.invalidate_sort())
         self.sidebar.documents.set_sort_func(self._compare_document_rows)
@@ -569,6 +574,9 @@ class MarkdownViewerApp(Gtk.Application):
         self._sidebar_btn.set_active(self.config.sidebar_visible and not self.quick_mode)
         self._sidebar_btn.connect("toggled", self._on_sidebar_btn_toggled)
         hb.pack_start(self._sidebar_btn)
+
+        self._new_btn = new_document_button(self.action_new_tab)
+        hb.pack_start(self._new_btn)
 
         self._open_btn = Gtk.Button.new_from_icon_name("markveil-folder-symbolic", Gtk.IconSize.BUTTON)
         self._open_btn.get_accessible().set_name("Open file")
@@ -1385,11 +1393,11 @@ class MarkdownViewerApp(Gtk.Application):
         row.show_all()
         self.notebook.set_tab_reorderable(tab, True)
         tab.show_all()
-        # Preserve single-render guarantee: sync pane visibility without re-rendering
-        tab.set_view_mode(tab.view_mode, rerender=False, notify=False)
         self.notebook.set_current_page(page_idx)
         self._content_stack.set_visible_child_name("tabs")
         self._update_notebook_tab_bar()
+        # Select the page before Edit grabs focus, or GTK can leave it on the tab strip.
+        tab.set_view_mode(tab.view_mode, rerender=False, notify=False)
         self._update_tab_label(tab)
         self._sync_chrome_visibility()
         self._sync_ui_for_active_tab()
@@ -1407,9 +1415,9 @@ class MarkdownViewerApp(Gtk.Application):
                 if self.notebook.child_get_property(first, "tab-expand") != (pages == 1):
                     self.notebook.child_set_property(first, "tab-expand", pages == 1)
             # At compact sizes even one file needs a visible name and dirty dot.
-            self.notebook.set_show_tabs(use_strip and (
-                pages > 1 or (pages == 1 and not self._location.get_visible())
-            ))
+            single_in_header = pages == 1 and self._location.get_visible()
+            self.notebook.set_show_tabs(use_strip and pages > 0 and not single_in_header)
+            self._new_btn.set_visible(use_strip and single_in_header)
 
     def _refresh_tab_titles(self) -> None:
         self._tab_paths = {tab: tab.current_file for tab in self._tab_labels}

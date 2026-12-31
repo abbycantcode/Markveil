@@ -17,7 +17,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from mdviewer.clipboard import write_clipboard_text  # noqa: E402
 from mdviewer.context_inspector import DocumentContextReport, SectionStats  # noqa: E402
-from mdviewer.controls import ActionMenu, icon_button  # noqa: E402
+from mdviewer.controls import ActionMenu, icon_button, new_document_button  # noqa: E402
 from mdviewer.env_browser import AgenticEnvBrowser  # noqa: E402
 from mdviewer.markdown_engine import HeadingItem  # noqa: E402
 from mdviewer.notes_store import NoteStore  # noqa: E402
@@ -244,11 +244,7 @@ class DocumentSidebar(Gtk.Box):
         self._document_count.get_style_context().add_class("document-count")
         heading.pack_start(self._document_count, False, False, 0)
         if on_new_document:
-            new = Gtk.Button.new_from_icon_name("list-add-symbolic", Gtk.IconSize.MENU)
-            new.set_tooltip_text("New document (Ctrl+N)")
-            new.get_accessible().set_name("New document")
-            new.connect("clicked", lambda _button: on_new_document())
-            heading.pack_end(new, False, False, 0)
+            heading.pack_end(new_document_button(on_new_document), False, False, 0)
         self._sections = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, wide_handle=True)
         self._sections.get_style_context().add_class("section-divider")
         self._sections.get_accessible().set_name("Documents and inspector")

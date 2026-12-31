@@ -101,6 +101,16 @@ _DESTRUCTIVE_CONTEXT_ACTIONS = frozenset(
 )
 
 
+def _style_source_insert(
+    buffer: Gtk.TextBuffer, end: Gtk.TextIter, text: str, _byte_count: int, tag: Gtk.TextTag
+) -> None:
+    # GTK 3's text layout ignores CSS font features. Without a text tag,
+    # Geist Mono can draw operators like "--" across the preceding space.
+    start = end.copy()
+    start.backward_chars(len(text))
+    buffer.apply_tag(tag, start, end)
+
+
 def _parse_line_anchor(fragment: str | None) -> tuple[int, int | None] | None:
     if not fragment:
         return None
@@ -792,6 +802,8 @@ class DocumentTab(Gtk.Box):
 
         # Source editor (GtkSourceView)
         self.source_buffer = GtkSource.Buffer()
+        literal = self.source_buffer.create_tag(None, font_features="liga=0, calt=0")
+        self.source_buffer.connect_after("insert-text", _style_source_insert, literal)
         self.source_buffer.set_highlight_syntax(True)
         self.source_buffer.set_highlight_matching_brackets(True)
         self.source_buffer.connect("changed", self._on_buffer_changed)

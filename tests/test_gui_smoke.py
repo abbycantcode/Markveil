@@ -772,6 +772,79 @@ def test_folio_document_navigation(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     _run_app_scenario(app, verify)
 
 
+def test_new_document_without_sidebar(tmp_path):
+    from mdviewer.app import MarkdownViewerApp
+    from mdviewer.cli import LaunchOptions
+
+    source = tmp_path / "commands.md"
+    source.write_text("# Commands", encoding="utf-8")
+    app = MarkdownViewerApp(LaunchOptions(files=[str(source)]))
+    app.config.sidebar_visible = False
+    app.config.window_width = 1200
+
+    def verify(a):
+        add = a.notebook.get_action_widget(Gtk.PackType.END)
+        assert add is not None
+        assert not add.get_mapped() and a._new_btn.get_mapped()
+        a._new_btn.clicked()
+        _pump_events()
+        assert add.get_mapped() and not a._new_btn.get_mapped()
+        assert add.get_accessible().get_name() == "New document"
+        assert a.notebook.get_n_pages() == 2
+        assert not a.sidebar.get_visible()
+        a.action_toggle_sidebar()
+        _pump_events()
+        assert a.sidebar.get_mapped() and not add.get_mapped() and not a._new_btn.get_mapped()
+
+        a.window.resize(400, 640)
+        _wait_for(add.get_mapped, "New document missing from compact tabs")
+        add.grab_focus()
+        assert a.window.get_focus() is add
+        add.clicked()
+        _pump_events()
+        assert a.notebook.get_n_pages() == 3
+        assert not a.sidebar.get_visible() and add.get_mapped()
+        draft = a.get_active_tab()
+        assert draft.view_mode == "edit" and draft.get_text() == ""
+        assert a.window.get_focus() is draft.source_view
+
+    _run_app_scenario(app, verify)
+
+
+def test_editor_preserves_command_spacing():
+    from mdviewer.app import MarkdownViewerApp
+
+    def verify(a):
+        tab = a.open_text_tab(text="python3 ", mode="edit")
+        buf = tab.source_buffer
+        buf.place_cursor(buf.get_end_iter())
+        for char in "--file test.txt":
+            buf.insert_at_cursor(char)
+        _pump_events()
+        assert tab.get_text() == "python3 --file test.txt"
+
+        # A ligature can swallow a column without changing the underlying text.
+        def width(offset):
+            return tab.source_view.get_iter_location(buf.get_iter_at_offset(offset)).width
+
+        assert width(0) > 0
+        assert all(width(i) == width(0) for i in range(len(tab.get_text())))
+        extra = "\nπ -> value != 0"
+        buf.begin_user_action()
+        buf.insert_at_cursor(extra)
+        buf.end_user_action()
+        buf.undo()
+        assert tab.get_text() == "python3 --file test.txt"
+        buf.redo()
+        _pump_events()
+        assert tab.get_text() == "python3 --file test.txt" + extra
+        for operator in ("->", "!="):
+            start = tab.get_text().index(operator)
+            assert width(start) == width(start + 1) == width(0)
+
+    _run_app_scenario(MarkdownViewerApp(), verify)
+
+
 def test_sidebar_moves_tabs_without_opening_the_dragged_draft(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
