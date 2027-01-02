@@ -148,7 +148,8 @@ def test_antigravity_cancelled_and_previous_tasks_do_not_hide_reply(tmp_path, mo
     assert antigravity_answer(event)["text"] == "Stopped"
 
 
-def test_antigravity_child_work_does_not_send_summaries(tmp_path, monkeypatch):
+@pytest.mark.parametrize("worker_status", [True, False])
+def test_antigravity_child_work_does_not_send_summaries(tmp_path, monkeypatch, worker_status):
     import sqlite3
     from scripts.notifications.notify import antigravity_answer
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -163,12 +164,17 @@ def test_antigravity_child_work_does_not_send_summaries(tmp_path, monkeypatch):
 
     app.mkdir(parents=True)
     with sqlite3.connect(app / "conversation_summaries.db") as db:
-        db.execute("CREATE TABLE conversation_summaries(conversation_id, parent_conversation_id, "
-                   "status, not_fully_idle, killed)")
-        db.execute("INSERT INTO conversation_summaries VALUES ('worker', 'main', 'CASCADE_RUN_STATUS_RUNNING', 1, 0)")
-        db.commit()
-        assert answer("main") is None
-        db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_IDLE', not_fully_idle=0")
+        if worker_status:
+            db.execute("CREATE TABLE conversation_summaries(conversation_id, parent_conversation_id, "
+                       "status, not_fully_idle, killed)")
+            db.execute("INSERT INTO conversation_summaries VALUES "
+                       "('worker', 'main', 'CASCADE_RUN_STATUS_RUNNING', 1, 0)")
+            db.commit()
+            assert answer("main") is None
+            db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_IDLE', not_fully_idle=0")
+        else:
+            db.execute("CREATE TABLE conversation_summaries(conversation_id, parent_conversation_id)")
+            db.execute("INSERT INTO conversation_summaries VALUES ('worker', 'main')")
         db.commit()
         assert answer("worker") is None
         assert answer("main")["text"] == "Ready"

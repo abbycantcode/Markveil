@@ -205,13 +205,16 @@ def _subagent_work(app, session):
     path = app / "conversation_summaries.db"
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.3)) as db:
+            # Some clients record parentage without the worker status columns.
+            if db.execute("SELECT 1 FROM conversation_summaries WHERE conversation_id=? "
+                          "AND coalesce(parent_conversation_id,'')!=''", (session,)).fetchone():
+                return True
             return db.execute("""
                 SELECT 1 FROM conversation_summaries
-                WHERE (conversation_id=? AND coalesce(parent_conversation_id,'')!='')
-                   OR (parent_conversation_id=? AND killed=0
-                       AND (not_fully_idle=1 OR status NOT IN ('', 'CASCADE_RUN_STATUS_IDLE')))
+                WHERE parent_conversation_id=? AND killed=0
+                  AND (not_fully_idle=1 OR status NOT IN ('', 'CASCADE_RUN_STATUS_IDLE'))
                 LIMIT 1
-            """, (session, session)).fetchone() is not None
+            """, (session,)).fetchone() is not None
     except sqlite3.Error:
         return False  # Older clients may only provide the transcript.
 
@@ -224,10 +227,13 @@ def antigravity_answer(event):
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", session):
         return
     path = Path(event["transcriptPath"]).expanduser().resolve()
-    if not any(path == Path.home() / ".gemini" / app / "brain" / session /
-               ".system_generated/logs" / filename
-               for app in ("antigravity", "antigravity-cli")
-               for filename in ("transcript.jsonl", "transcript_full.jsonl")):
+    if path.name not in ("transcript.jsonl", "transcript_full.jsonl"):
+        return
+    for folder in ("antigravity", "antigravity-cli"):
+        app = Path.home() / ".gemini" / folder
+        if path.parent == app / "brain" / session / ".system_generated/logs":
+            break
+    else:
         return
     # Read only a bounded tail. Never fall back to a previous turn.
     with path.open("rb") as stream:
@@ -241,7 +247,7 @@ def antigravity_answer(event):
         return
     if (last.get("type") == "PLANNER_RESPONSE" and last.get("status") == "DONE"
             and not last.get("tool_calls") and not _pending_tasks(lines[:-1])
-            and not _subagent_work(path.parents[4], session)):
+            and not _subagent_work(app, session)):
         return notice("Antigravity", dict(type="answer", last_assistant_message=last.get("content"),
                       session_id=session, turn_id=str(last["step_index"]), cwd=event.get("cwd")))
 
