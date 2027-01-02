@@ -102,6 +102,78 @@ def test_antigravity_only_completed_visible_final_text(tmp_path, monkeypatch):
         assert antigravity_answer(event) is None
 
 
+@pytest.mark.parametrize("app,filename", [("antigravity", "transcript.jsonl"),
+                                         ("antigravity-cli", "transcript_full.jsonl")])
+def test_antigravity_background_stops_queue_only_final_reply(tmp_path, monkeypatch, app, filename):
+    from scripts.notifications.notify import handle
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / ".gemini" / app / "brain/test/.system_generated/logs" / filename
+    path.parent.mkdir(parents=True)
+    event = dict(hookEventName="Stop", terminationReason="NO_TOOL_CALL", conversationId="test",
+                 transcriptPath=str(path))
+    root = tmp_path / "notifications"
+
+    def append(index, kind, content, status="DONE"):
+        with path.open("a") as stream:
+            stream.write(json.dumps(dict(step_index=index, type=kind, status=status, content=content)) + "\n")
+        if kind == "PLANNER_RESPONSE":
+            handle(root, "Antigravity", event)
+
+    append(0, "USER_INPUT", "Run the checks")
+    for index in (1, 2):
+        append(index, "GENERIC", f"Tool is running as a background task with task id: test/{index}", "RUNNING")
+    append(3, "PLANNER_RESPONSE", "Waiting for both")
+    append(4, "SYSTEM_MESSAGE", "[Message] sender=test/2 priority=normal")
+    append(5, "PLANNER_RESPONSE", "One left")
+    append(6, "SYSTEM_MESSAGE", "[Message] sender=test/1 priority=normal")
+    append(7, "PLANNER_RESPONSE", "All done\nBoth passed")
+    queued, = (root / "queue").iterdir()
+    assert json.loads(queued.read_text())["text"] == "All done\nBoth passed"
+
+
+def test_antigravity_cancelled_and_previous_tasks_do_not_hide_reply(tmp_path, monkeypatch):
+    from scripts.notifications.notify import antigravity_answer
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / ".gemini/antigravity/brain/test/.system_generated/logs/transcript.jsonl"
+    path.parent.mkdir(parents=True)
+    steps = [
+        dict(type="GENERIC", status="RUNNING", content="task id: test/1"),
+        dict(type="USER_INPUT"),
+        dict(type="GENERIC", status="RUNNING", content="task id: test/2"),
+        dict(type="GENERIC", status="DONE", content='Task "test/2" cancelled.'),
+        dict(type="PLANNER_RESPONSE", status="DONE", step_index=4, content="Stopped"),
+    ]
+    path.write_text("\n".join(map(json.dumps, steps)))
+    event = dict(terminationReason="NO_TOOL_CALL", conversationId="test", transcriptPath=str(path))
+    assert antigravity_answer(event)["text"] == "Stopped"
+
+
+def test_antigravity_child_work_does_not_send_summaries(tmp_path, monkeypatch):
+    import sqlite3
+    from scripts.notifications.notify import antigravity_answer
+    monkeypatch.setenv("HOME", str(tmp_path))
+    app = tmp_path / ".gemini/antigravity"
+
+    def answer(session):
+        path = app / "brain" / session / ".system_generated/logs/transcript.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(step_index=3, type="PLANNER_RESPONSE", status="DONE", content="Ready")))
+        return antigravity_answer(dict(terminationReason="NO_TOOL_CALL", conversationId=session,
+                                       transcriptPath=str(path)))
+
+    app.mkdir(parents=True)
+    with sqlite3.connect(app / "conversation_summaries.db") as db:
+        db.execute("CREATE TABLE conversation_summaries(conversation_id, parent_conversation_id, "
+                   "status, not_fully_idle, killed)")
+        db.execute("INSERT INTO conversation_summaries VALUES ('worker', 'main', 'CASCADE_RUN_STATUS_RUNNING', 1, 0)")
+        db.commit()
+        assert answer("main") is None
+        db.execute("UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_IDLE', not_fully_idle=0")
+        db.commit()
+        assert answer("worker") is None
+        assert answer("main")["text"] == "Ready"
+
+
 def test_desktop_observes_only_new_question_calls(tmp_path):
     from scripts.notifications.desktop import scan
     root = tmp_path / "notify"

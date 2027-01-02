@@ -36,7 +36,7 @@ as an argument. Preserve existing hooks when merging configuration.
 | Claude Code | User settings command hooks for Stop, PreToolUse matching AskUserQuestion, and Notification matching permission_prompt. Use Claude as agent name. |
 | Grok | Claude compatibility hooks in trusted folders. |
 | Devin Local | Claude-compatible Stop hook with DEVIN_PROJECT_DIR. |
-| Antigravity | Configure a named Stop command in ~/.gemini/config/hooks.json with agent name Antigravity. The adapter reads the last completed response in the current transcript. |
+| Antigravity | Configure a named Stop command in ~/.gemini/config/hooks.json with agent name Antigravity. The adapter skips intermediate stops while background tasks or subagents are working. |
 | Cursor | Register both afterAgentResponse and stop in user hooks. Only completed generations post. |
 | Hermes | Install hermes.py as the enabled user plugin's __init__.py alongside plugin.yaml. Restart the gateway when idle. The plugin forwards clarify questions and final replies. |
 | OpenCode | Copy opencode.js to ~/.config/opencode/plugins/markveil.js. OpenCode v2 observes form.created and session.execution.succeeded. |
@@ -51,6 +51,12 @@ Restart clients to load changes. A final response is a completed turn, even if
 the project continues. Explicit questions and replies ending in a question mark
 are marked blocked. Answer in the original session. Only hooks that expose
 mid-turn questions can deliver them immediately.
+
+Antigravity can report a completed response while it waits for background work.
+The hook checks the last 256 KiB of the current transcript for running tasks and
+their completion or cancellation records. When the local conversation database
+is available, it also skips child sessions and parents with active children.
+Native questions still come through the desktop listener.
 
 ## Privacy and operations
 
