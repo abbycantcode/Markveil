@@ -169,6 +169,56 @@ def flush(root):
         path.unlink()
 
 
+def _pending_tasks(lines):
+    # A background command leaves a RUNNING record even after it finishes.
+    # Its result arrives later as a system message from that task ID.
+    completed = set()
+    for line in reversed(lines):
+        try:
+            step = json.loads(line)
+        except ValueError:
+            continue  # The bounded read can start in the middle of a record.
+        if not isinstance(step, dict):
+            continue
+        kind = step.get("type")
+        if kind == "USER_INPUT":
+            break
+        content = step.get("content")
+        header = content[:512] if isinstance(content, str) else ""
+        if kind == "SYSTEM_MESSAGE":
+            sender = re.search(r"\bsender=(\S+)", header)
+            if sender:
+                completed.add(sender[1])
+        elif kind == "GENERIC" and step.get("status") == "DONE":
+            cancelled = re.search(r'(?m)^Task "(\S+)" cancelled\.', header)
+            if cancelled:
+                completed.add(cancelled[1])
+        elif kind == "GENERIC" and step.get("status") == "RUNNING":
+            task = re.search(r"\btask id: (\S+)", header)
+            if not task or task[1] not in completed:
+                return True
+    return False
+
+
+def _subagent_work(app, session):
+    # Only the parent reports completion, after its workers have stopped.
+    path = app / "conversation_summaries.db"
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.3)) as db:
+            # Some clients record parentage without the worker status columns.
+            if db.execute("SELECT 1 FROM conversation_summaries WHERE conversation_id=? "
+                          "AND coalesce(parent_conversation_id,'')!=''", (session,)).fetchone():
+                return True
+            return db.execute("""
+                SELECT 1 FROM conversation_summaries
+                WHERE parent_conversation_id=? AND killed=0
+                  AND (not_fully_idle=1 OR status NOT IN ('', 'CASCADE_RUN_STATUS_IDLE'))
+                LIMIT 1
+            """, (session,)).fetchone() is not None
+    except sqlite3.Error:
+        return False  # Older clients may only provide the transcript.
+
+
 def antigravity_answer(event):
     """Only accept a completed final response in the current conversation."""
     if event.get("terminationReason") != "NO_TOOL_CALL":
@@ -177,10 +227,13 @@ def antigravity_answer(event):
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", session):
         return
     path = Path(event["transcriptPath"]).expanduser().resolve()
-    if not any(path == Path.home() / ".gemini" / app / "brain" / session /
-               ".system_generated/logs" / filename
-               for app in ("antigravity", "antigravity-cli")
-               for filename in ("transcript.jsonl", "transcript_full.jsonl")):
+    if path.name not in ("transcript.jsonl", "transcript_full.jsonl"):
+        return
+    for folder in ("antigravity", "antigravity-cli"):
+        app = Path.home() / ".gemini" / folder
+        if path.parent == app / "brain" / session / ".system_generated/logs":
+            break
+    else:
         return
     # Read only a bounded tail. Never fall back to a previous turn.
     with path.open("rb") as stream:
@@ -193,7 +246,8 @@ def antigravity_answer(event):
     except (ValueError, UnicodeError):
         return
     if (last.get("type") == "PLANNER_RESPONSE" and last.get("status") == "DONE"
-            and not last.get("tool_calls")):
+            and not last.get("tool_calls") and not _pending_tasks(lines[:-1])
+            and not _subagent_work(app, session)):
         return notice("Antigravity", dict(type="answer", last_assistant_message=last.get("content"),
                       session_id=session, turn_id=str(last["step_index"]), cwd=event.get("cwd")))
 
